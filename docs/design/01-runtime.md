@@ -86,7 +86,7 @@ the slot is released only by `int.reaped`.
 | T2 | `queued`/`ready` | `int.slot_free` / tick | slot free; no project fault; mode ≠ `capped`; FIFO head (`ready` first) among threads with `ready_at ≤ now` (D64); a `worktree` workspace is `active` (else stays `queued(workspace_creating)`, D68); a `shared` workspace takes its lease here (busy → stays `queued(workspace_busy)`, 02 §5) | `admit` (slot + cost guard, one tx, §7); `ChildHost.spawn` | `running/launching` | pd |
 | T3 | `running/launching` | `rpc.ready` (after `rpc.hello` passed) | tool set == expected for role/type; bash override present (03 §1.6) | `dispatch` next prompt (coalesced inbox) | `running/dispatching` | pd |
 | T4 | `running/launching` | `rpc.hello` or `rpc.ready` mismatch, spawn ENOENT/EACCES | — | kill; `int.fault_set(config)` | `ready` (no budget used) | pd |
-| T5 | `running/dispatching` | `rpc.prompt_failed` | class `auth`, `model`, `extension`, `config` | kill; `int.fault_set(class)` | `ready` (no budget used) | pd |
+| T5 | `running/dispatching` | `rpc.prompt_failed` | class `auth`, `model`, `extension`, `config` (spike S5: pi 1.7.0 yields only `auth` by text, "No API key found for the selected model", also for an unknown model with no other provider; an unknown model with another provider available is caught at launch by 03 §1.6 check 5; a throwing extension factory makes pi exit during startup, T4; a throwing handler only emits `extension_error`, audited) | kill; `int.fault_set(class)` | `ready` (no budget used) | pd |
 | T6 | `running/dispatching` | `rpc.prompt_failed` | class `busy` (already processing) or unknown | `wd.R0` path: kill + respawn, counted | `stalled` | wd |
 | T7 | `running/dispatching` | `rpc.agent_start` | — | set watchdog baselines | `running/streaming` | pd |
 | T8 | `running/streaming` | `tool.report(kind)` | schema valid; first report this run_gen; kind rules (§1.4) | accept; store checkpoint (report + HEAD sha + session entry id) | unchanged, `report_accepted` | pd |
@@ -337,7 +337,12 @@ Steps, each with its own deadline; the fallback for any failed or late step is s
 
 Successors: `resume` (in place if step 3 settled and the process lives, else respawn with `--session`), `finalize`,
 `wait:<state,cause>`, `cancel`, `recover` (coordinator). Successor prompts are inbox events; a resume reuses the event
-id of the interrupted run and lists completed tool calls since the checkpoint (best-effort parse, S9).
+id of the interrupted run and lists completed tool calls since the checkpoint. The list comes from projectd's own
+RPC log (`rpc.tool_end` ids after the accepted checkpoint report), not from the session file: pi emits a tool's events
+before it appends the tool result to the session file, so after a kill the file can lag the RPC stream by one call
+(spike S9: the session-file list was right 7/10 on Linux and 6/10 on macOS; this is the S9 fallback). The session file is used only for the `--session` resume itself (no
+corruption in 20/20 kills). A call killed mid-execution has no tool result in the resumed session; the resume prompt
+names it as interrupted.
 
 ### 3.6 Restart budget (P10)
 

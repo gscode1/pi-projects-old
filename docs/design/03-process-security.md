@@ -23,8 +23,12 @@ only. State enums are **owned by `design/01-runtime.md`**; names are aligned wit
   `stdio[3]` carries the agent stream (§3).
 - On Linux with a reachable systemd user manager, the command is wrapped in a transient scope (§4.3).
 - The run row is committed in `run_state=launching` at 01 T-admit. Its id is the 128-bit `run_token` (02 §3:
-  `thread_runs.id`, a ULID). The token appears in argv only as part of the agent-dir path, so an orphan from a crash
-  between spawn and the pid commit is findable by scanning `ps -eo pid,args` for `<state>/agents/<run_token>/` (P21)
+  `thread_runs.id`, a ULID). The token appears in argv only as part of the agent-dir path. pi 1.7.0 sets
+  `process.title = "pi"`, so `ps` shows `pi` as the args on Linux and macOS (spike S10) and an argv scan cannot find
+  the token. An orphan from a projectd crash between spawn and the pid commit is instead taken down by the package's
+  fd-3 EOF rule (§2.1 step 4; S22: the child exited 4-12 ms after the parent end closed, before `welcome`),
+  and its shells were never ungated (D35). Startup additionally lists `pi`-titled processes with `ppid` 1 whose
+  `PI_CODING_AGENT_DIR` (Linux `/proc/<pid>/environ`) lies under `<state>/agents/`, as a best-effort check (P21)
   [code].
 
 ### 1.2 argv (pi 1.7.0)
@@ -111,8 +115,9 @@ used) [code]:
    provider via `models.json` (S1 fallback), so the release argv is covered without pp-faux.
 4. For roles with `bash`: in `pi.getAllTools()` (types.ts:1826, reported in `ready.tools`) the `bash` entry's `sourceInfo.path` is the package,
    not the built-in (F6) **[spike S10b]**.
-5. RPC `get_state` (rpc-mode.ts:466) shows a model, `isStreaming:false`, and `sessionFile` under the expected
-   session dir. RPC `get_commands` lists no `skill` or `prompt` entries (pi merges extension skills without checking
+5. RPC `get_state` (rpc-mode.ts:466) shows exactly the model-map `provider`/`id` of the role, `isStreaming:false`,
+   and `sessionFile` under the expected session dir. Exact, because pi silently falls back to another available model
+   when the configured one is unknown (spike S5); a mismatch is `launch_rejected(model)`. RPC `get_commands` lists no `skill` or `prompt` entries (pi merges extension skills without checking
    `-ns`, reviews/06 §4.2.6).
 
 Only then does projectd `dispatch` (01 T3: `launching` → `dispatching`; coordinator K2).
@@ -217,7 +222,9 @@ tool call id (bash.ts:79-95), so the override's `execute(toolCallId, …)` build
   this hook (#36); projectd covers them. The memory save nudge is cut (D1, P38).
 - **Compaction (D14, P28).** Coordinator: `session_before_compact` → `{ cancel: true }` for every reason
   (extensions.md:539-546) and `compaction_blocked{reason}` on fd 3; projectd rotates (01 K5) at once on `overflow`,
-  else at settle, and at 80 % context (#25). Threads keep pi auto-compaction (observed as a span). `RpcBackend` has
+  else at settle, and at 80 % context (#25). pi calls the hook only when it finds history to compact (spike S13); with
+  too little history the overflow surfaces directly as an assistant error stop, so projectd also rotates on an error
+  stop that pi-ai's `isContextOverflow` matches. Threads keep pi auto-compaction (observed as a span). `RpcBackend` has
   no `setAutoCompaction`; a test asserts `set_auto_compaction` is never written to a child [code; S13].
 - **Dialogs.** The package opens no UI. `RpcBackend` auto-cancels every `extension_ui_request`, including `editor`
   (no timeout, rpc-mode.ts:259-285) and unknown methods, and audits it (F10, P30) [code].
