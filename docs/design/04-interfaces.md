@@ -632,7 +632,8 @@ carries the stable ids of §7.2; `pp eval` writes `eval_run_id`, `scenario_id`, 
   script from `getAgentDir()` when it loads and advances the cursor as each provider call starts (so a step that hung
   or wedged the child is consumed), so a respawn, resume or rotation continues the script where the dead child
   stopped. The copy and link are `stageFauxScript` in `@pp/faux/placement`, which the test build's spawn path (`prepareSpawn` in `projectd/src/host/spawn-spec.ts`, under `if (__PP_TEST__)`) calls; the owner is `coordinator` or `t<thread seq>`. `expect(...)` steps are a declarative JSON predicate
-  DSL (`prompt_contains`, `prompt_lists_completed_calls`, `delivered_event_ids`), never JS functions.
+  DSL (`prompt_contains`, `prompt_lists_completed_calls`, `delivered_event_ids`), never JS functions (`expectPrompt`
+  in `@pp/faux/script`; semantics D127).
 - **Fault points (D78; the only definition: 02 §10 and 06 §2.2 cite this).** `PP_FAULT=<op>:<boundary>[@<n>][:<action>]`,
   comma-separated. `<op>` = an 02 §7.1 row kind (`dispatch`, `reply`, `thread_start`, `worktree_create`, `admit`,
   `shell_start`, `report`, `run_end`, `reap`, `files_put`, `push_send`, `snapshot`, `branch_push`, `decision`,

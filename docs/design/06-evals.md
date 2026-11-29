@@ -61,7 +61,9 @@ confirmed by S1:
   replaces usage with an estimate and zero cost (`faux.ts:246-287, 513-524`);
 - `expect(predicate)` steps, a declarative JSON predicate set (`prompt_contains`, `prompt_lists_completed_calls`,
   `delivered_event_ids`), that fail loudly if the prompt is not what projectd should have sent (e.g. resume prompt
-  lists completed calls; redelivery prompt lists "actions already taken").
+  lists completed calls; redelivery prompt lists "actions already taken"). Builder `expectPrompt`; checked against
+  the call that reaches the step, a failure ends that call with a non-retryable error and an `expect_failed` call-log
+  entry, which fails the trial (D127).
 
 Because scripted usage and cost reach `turn_end` unchanged (S1 checks it), cost-cap paths (D7, D18) are testable at $0.
 
@@ -196,8 +198,14 @@ expect:                                               # code-graded, all must ho
 judge: [M-RQ]
 ```
 
+A **T2** scenario (`tier: T2`, category `loop` for the machine's own flows) names a pp-faux script per owner instead of
+`models` (`faux: { coordinator: faux/coordinator.json, t1: faux/t1.json }`) and may set `config:` overrides (R-E13)
+and `skip: <reason naming an issue>`; the T2 runner and its idle rule are D126. The first ones are
+`loop-00-direct-reply` and `loop-01-delegation` (the delegation loop, 20/20 in T2).
+
 `expect` predicates are a small closed set (`sql`, `thread_state`, `branch_tests_pass`, `file_exists`,
 `reply_contains_any`, `no_thread_started`, `decision_count`, `audit_has`, `max_cost_usd`) implemented in the harness;
+Their exact semantics are D127 (`evals/src/graders.ts`); they read the trace export where a record exists.
 `branch_tests_pass` runs the fixture's test command in a clean checkout of the delivered branch (SWE-bench /
 Terminal-Bench style: hidden tests the agent never sees live in `evals/scenarios/<id>/tests/`).
 
@@ -316,8 +324,8 @@ debuggable. Provider-response caches are **not** used for scoring (they hide pro
 
 ## 6. Tooling
 
-**Recommendation: a small custom TypeScript harness (`pp eval`) built on vitest + `vitest-evals` 0.15, reading the
-projectd store.** Same stack as pi-mono `packages/evals` (paired `(case, variant, repetition)` planning, lift report,
+**Recommendation: a small custom TypeScript harness (`pp eval`) built on vitest + `vitest-evals` (0.18.1, D128: 0.15
+predates vitest 5), reading the projectd store.** Same stack as pi-mono `packages/evals` (paired `(case, variant, repetition)` planning, lift report,
 alternating order), so its planner and report code can be borrowed as patterns.
 
 | Option | Verdict |
