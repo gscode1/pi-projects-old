@@ -1,0 +1,227 @@
+# ADR 0001: spike M0 stage A results
+
+Status: accepted (stage A). Stage B results are appended by their owning issues (plan §2.2).
+Date: 2026-11-29. Issues: #3 (M0-1), #4 (M0-2), #5 (M0-3). Plan: `docs/plan.md` §2.
+
+## Context
+
+Stage A holds the 14 probes whose result can change the architecture (D54). It gates M2. The probes live in
+`tools/probes/` (kept in the repo, rerun on every pi pin change). Raw results: `tools/probes/results/linux.json` and
+`tools/probes/results/macos.json`. Every number below comes from those files (final full run on both OSes).
+
+## Environment
+
+| Item | Value |
+|---|---|
+| pi | `@earendil-works/pi-coding-agent` 1.7.0 from npm (exact pin), source tag `v1.7.0`, commit `fb0fe82` ("Release v1.7.0") |
+| Other pins | `@earendil-works/pi-ai` 1.7.0, `typebox` 1.3.27 (pi's own version, D79), TypeScript 5.9.3 (typecheck only) |
+| Linux (reference) | Debian GNU/Linux 12 (bookworm), kernel 7.0.14-linuxkit, arm64, Docker `node:22`, Node v22.23.5; pi installed from npm inside the container (`tools/probes/linux.sh`) |
+| macOS | macOS 27.2 (Darwin 27.2.0), arm64, Node v26.12.1 |
+| Model | The pp-faux provider only. No real model call and no real credential was used |
+| Isolation | Every child had a temp `HOME` and agent dir, and the 03 §1.4 env allowlist. The harness itself ran with temp `XDG_*` dirs |
+
+Harness: `src/lib/spawn.ts` spawns `node <pi_root>/dist/bundle/cli.js` with the 03 §1.2 argv (`--mode rpc --offline -ne
+-e <pkg> -e <pp-faux> --no-mcp -nc -ns -na --agent-dir … --session-dir … --tools …`), `detached`, stdio
+`[pipe, pipe, pipe, pipe]`. `src/lib/agentch.ts` plays projectd on fd 3. `ext/probe-pkg` is a minimal package
+prototype: the D60 handshake, role tools that forward to the supervisor, the bash override with the D35 gate, the
+D21 batch rule, the nudge and compaction cancel. `ext/pp-faux` is the D78 prototype.
+
+## Results
+
+| Probe | What | Linux | macOS | Verdict |
+|---|---|---|---|---|
+| S1 | Faux provider via test-only extension | pass 20/20 | pass 20/20 | Confirmed (D78) |
+| S22 | Async factory blocks until `welcome`; `ready` follows | pass 20/20 | pass 20/20 | Confirmed (D60) |
+| S15 | fd 3 is a socketpair usable as a duplex `net.Socket` | pass 3/3 (3000 frames) | pass 3/3 (3000 frames) | Confirmed (D5) |
+| S5 | Prompt preflight failure classes | **fail** 5/25 | **fail** 5/25 | Fallback taken |
+| S2 | `prompt`, `steer`, `clear_queue`, `abort`, nudge, `streamingBehavior` | pass 80/80 | pass 80/80 | Confirmed |
+| S3 | Terminating batch | pass 120/120 | pass 120/120 | Confirmed (D21, D81) |
+| S8 | Detached bash containment | pass 50/50 | pass 50/50 | Confirmed (D6, D38) |
+| S8c | Register-before-run gate with a stalled supervisor | pass 10/10 | pass 10/10 | Confirmed (D35) |
+| S8d | Gate exits on EOF or a wrong line | pass 40/40 | pass 40/40 | Confirmed |
+| S15b | No socket at fd 3 in the override's shell | pass 10/10 | pass 10/10 | Confirmed (D5) |
+| S9 | `kill -9` mid-tool, then `--session` resume | **fail**: no corruption 10/10, list 7/10 | **fail**: no corruption 10/10, list 6/10 | Fallback taken |
+| S10 | Launch contract per role | pass 5/5 | pass 5/5 | Confirmed |
+| S12 | Symlinked `auth.json`, 3 children, 5 forced OAuth expiries | pass 15/15 (stub provider) | pass 15/15 (stub provider) | Confirmed for the mechanism (D14); real-provider run is operator-run |
+| S13 | Coordinator compaction cancel | pass 3/3 | pass 3/3 | Confirmed (D14) |
+
+"Runs" count what each probe counts: S1 scripts (each run twice), S3 and S2 single runs over all cases, S8 runs over 5
+variants, S8d runs over 2 shells × 2 inputs, S10 3 roles + 2 env modes, S12 child-rounds.
+
+### Per-probe detail and measured numbers
+
+**S1 (faux).** 20 scripts, each run twice on a fresh child: text, text with usage, thinking, tool calls, batches,
+`report`, `bash`, `hang` + abort, `hang_after(3)` + abort, `malformed`, `error(429)` and `error(500)` (one pi
+auto-retry, then success), `error(500)` twice (retries exhausted, last stop `error`), `error(400)` (not retried),
+`slow`, usage on several steps, `length` stop, nudge then report. The event-type sequences were identical (ids and
+times ignored, consecutive streaming updates collapsed, because pi-ai's faux core chunks text at random sizes).
+Scripted usage and cost reached RPC `turn_end` and `get_session_stats` unchanged (e.g. input 1234, output 56, cache
+7/8, cost 0.0421; two steps summed to cost 0.1758). Pi-side effect of `malformed()` (a stream that ends without
+`done`/`error`): **pi never settles and RPC `abort` gets no answer; only a kill recovers the child**. That is
+deterministic, so S1 passes, but `malformed()` is not "an event sequence pi rejects": it exercises the kill path.
+
+**S22 (handshake).** `hello` arrives 264-319 ms after spawn. With `welcome` delayed 3 s and the `prompt` written at
+t=0, the prompt response came 24-50 ms after `welcome`, `agent_start` and `ready` after `welcome`, 10/10.
+`ready.active_tools` equalled `--tools` exactly. Variant (parent end closed before `welcome`): the child exited
+4-6 ms (macOS) and 6-12 ms (Linux) later, 10/10. Observation: with the parent end open and no `welcome`, the
+package's 5 s timeout throws, and pi exits 1 with "Failed to load extension" (03 §1.6 check 1 sees no `ready`).
+
+**S15 (socketpair).** In the child, fd 3 is a socket (`fstat` isSocket; Linux `socket:[…]`). 1000 frames each way,
+random sizes up to 1 MiB (max sent 1 048 161 bytes), 0 loss, 0 hash mismatch, 3/3. 3000 frames each way took
+2.8-3.1 s (macOS) and 8.2-8.6 s (Linux container).
+
+**S5 (preflight).** Outcome per kind (5/5 each, identical on both OSes):
+
+| Kind | Expected | Observed |
+|---|---|---|
+| Unknown model, another provider available | `model`, `success:false` | **Started**: pi silently fell back to the available model (`pp-faux/faux-1`) |
+| Unknown model, no provider available | `model` | `success:false` "No API key found for the selected model." → class `auth` |
+| Empty `auth.json` | `auth` | `success:false`, same text → `auth` (pass) |
+| Extension factory throws | `extension` | pi exits 1 at startup ("Failed to load extension"); no prompt possible |
+| Extension handler (`before_agent_start`) throws | `extension` | Started; one `extension_error` record; the run continues |
+
+Only the `auth` class is distinguishable by text. The design assumption "every preflight failure is a
+`success:false` with a class" does not hold.
+
+**S2 (RPC verbs).** 10/10 for each of 8 cases: a prompt to an idle child starts a run (twice in a row); a prompt
+while streaming without `streamingBehavior` is refused ("Agent is already processing…"), with `steer` or
+`followUp` it is `queued` and delivered before the next model call or after the run; `steer` arrives before the next
+model call; `clear_queue` returns `{steering: ["S-CLR"], followUp: ["F-CLR"]}` and nothing cleared reaches the model;
+`abort` during a hang settles with `aborted: true` in about 2 ms and `agent_before_settle` is skipped (no nudge); the
+thread nudge (appended `custom_message`, `continue: true`) continues exactly once, also when the model ignores it;
+the coordinator nudge fires for unacked delivered ids and the next turn acks them with `reply`.
+
+**S3 (terminating batch).** 20/20 for each pattern. `[report, read]`, `[read, report]`, `[report, bash touch …]`:
+one model call, the sibling blocked with `E_TERMINAL_BATCH`, one `run_label{terminal_reject}`, marker absent.
+`[reply, no_reply_needed]`: both run, the run ends. Variants `[report, read{bad args}]` and `[report, nosuchtool]`:
+pi rejects the sibling before the hook ("Validation failed…", "Tool nosuchtool not found"), so one more turn runs,
+the report is accepted once, and the run ends at settle. The batch is read from the cached assistant `message_end`,
+which is current when `tool_call` fires for any sibling.
+
+**S8 (containment).** 10/10 per variant; time from the trigger to no process with the marker args:
+
+| Variant | Linux p50 / max | macOS p50 / max | Shells alive after pi died, before the registry kill |
+|---|---|---|---|
+| `kill -9` pi during a foreground `sleep` | 344 / 358 ms | 407 / 421 ms | 10/10 |
+| `kill -9` pi with a background `sleep &` | 350 / 362 ms | 403 / 410 ms | 10/10 |
+| pi crash via `process.exit` (exit 70) | 380 / 391 ms | 436 / 458 ms | 0/10 (the package's `exit` hook killed them) |
+| pi crash via `process.abort` (SIGABRT) | 408 / 420 ms | 465 / 504 ms | 10/10 |
+| `killTree` SIGTERM path, TERM-ignoring `&` child + foreground `sleep` (grace 3 s) | 338 / 346 ms | 368 / 388 ms | n/a |
+
+So the package's hooks cover only an orderly exit; after `kill -9` or a native crash the shell groups survive until
+projectd's registry kill, which is why the registry (D6) is authoritative. An uncaught throw from an extension timer
+makes pi exit 1. (`setsid`/double-fork escapees are not covered on macOS: the documented D4 gap; the Linux scope is
+S8b, stage B.)
+
+**S8c (gate, stalled supervisor).** The harness supervisor stops reading fd 3 at `shell_start` (what the child sees
+from a SIGSTOPped projectd). With `gate_ack_timeout_ms` 2000 the package SIGKILLed the group, the tool failed with
+"supervisor unavailable", the marker file was absent and the group gone, 10/10.
+
+**S8d (gate).** `/bin/sh` and `/bin/bash` (dash and bash on Linux, the system shells on macOS): EOF and `xx\n` exit
+125 with the marker absent, 10/10 each; `go\n` runs the command (control).
+
+**S15b.** The shell's fds while the command runs (`ls -l /proc/$$/fd` on Linux, `lsof -p $$` on macOS): 0, 1, 2 only;
+fd 3 is not open, 10/10.
+
+**S9 (resume).** 10 kill points (start/after `bash`, mid/after `write`, mid-`bash sleep`, after the assistant message
+naming the call, start/after `read`, after `turn_end`). Every session file parsed (0 bad lines) and every child
+resumed with `--session` and ran to settle: no corruption 10/10 on both OSes. The completed-call list parsed from the
+session file matched the RPC log 7/10 (Linux) and 6/10 (macOS); it is short by exactly one call whenever the kill
+lands between a tool's `tool_execution_end` and the append of its tool result. pi 1.7.0 emits each event before it
+persists the message (`agent-session.ts` `_handleAgentEvent`: `_emit` before `appendMessage`), so this lag is by
+design. A call killed mid-execution keeps its `toolCall` with no tool result in the resumed session; pi adds none.
+
+**S10 (launch contract).** Coordinator, readonly and code: active tools equal `--tools` exactly, no `mcp__*`, no
+`bash`/`edit`/`write` outside `code`, `get_state` shows `pp-faux/faux-1`, `isStreaming:false` and the session under
+the session dir, `get_commands` lists no `skill`/`prompt` entries, pid = pgid, and pi is projectd's direct child.
+For `code`, `ready.tools` reports the package path for `bash` (S10b holds already). Bash env (`env`):
+`HOME LOGNAME PATH PWD SHELL SHLVL TERM TMPDIR USER _` (macOS) and `HOME PATH PWD SHLVL TERM _` (Linux container); no
+`PP_*`, `PI_*`, keys, tokens or `SSH_AUTH_SOCK` in either `auth_source` mode, also when `ANTHROPIC_API_KEY`,
+`OPENAI_API_KEY`, `GITHUB_TOKEN`, `PP_LEAK_CANARY` and `SSH_AUTH_SOCK` were put into pi's own env. **Finding:** pi
+sets `process.title = "pi"`, so `ps` shows `pi` as the command line on both OSes and the agent-dir path (run token)
+is not visible: the 03 §1.1 orphan argv scan cannot work.
+
+**S12 (auth).** Method: no real credentials (per the brief). pp-faux registers its provider with an `oauth` block
+whose `refreshToken` calls a local stub token endpoint; the stub rotates refresh tokens strictly and rejects a reused
+one, as real providers do, so a refresh race between children would show as an auth failure. The temp HOME's
+`~/.pi/agent/auth.json` played the real file; each of 3 children had an agent-dir `auth.json` symlinked to it. 5
+rounds: the file's `expires` was set to the past in place, then all 3 children prompted at once. Result on both OSes:
+5 refreshes (exactly one per round), 0 rejected refreshes, 0 auth failures in 15 child-rounds, every provider call
+carried a currently issued access token, the symlinks were intact, the target kept its inode and held the rotated
+token. pi locks the resolved file (`auth-storage.ts`, #11655), so the children serialise on one lock and the others
+read the refreshed token.
+
+**S13 (compaction cancel).** Coordinator with `session_before_compact` → `{cancel: true}`, a 4000-token context window,
+`reserveTokens` 1000: threshold compaction was attempted twice and cancelled (`compaction_blocked{threshold}`), the
+overflow error then triggered one overflow compaction, also cancelled (`compaction_blocked{overflow}`); the
+overflow error ("prompt is too long…") surfaced as the last assistant message; no compaction entry in the session;
+the temp HOME's `settings.json` and the agent-dir `settings.json` were unchanged (hash), 3/3. **Finding:** pi calls
+the hook only when `prepareCompaction` finds history older than `keepRecentTokens`; with a short history no hook
+fires and the overflow error surfaces directly.
+
+## Fallbacks taken and design-doc edits
+
+| Probe | Fallback (plan §2.1) | Edit made in this PR |
+|---|---|---|
+| S5 | "Any non-started response = start failure, class `unknown`", plus the class map below | 01 T5: pi 1.7.0 yields only `auth` by text; an unknown model with another provider is caught at launch; a throwing factory exits pi at startup (T4); a throwing handler only emits `extension_error` (audited). 03 §1.6 check 5: `get_state` must show **exactly** the model-map `provider`/`id`; a mismatch is `launch_rejected(model)` |
+| S9 | "Checkpoint from DB only (reports + operations)", narrowed: the completed-call list comes from projectd's own records | 01 §3.5: the resume prompt's completed-call list is built from projectd's RPC log (`rpc.tool_end` ids after the accepted checkpoint), not from the session file; the session file is used only for `--session` resume; a call killed mid-execution is named as interrupted |
+
+Edits from findings of passing probes:
+
+| Probe | Edit |
+|---|---|
+| S1 | 04 §8.2 and 06 §2.1: `malformed()` is "a stream that ends without `done`/`error`; the run never settles and `abort` does not answer; only a kill recovers it" |
+| S10 | 03 §1.1: pi overwrites `process.title`, so the run token is not in `ps args`; an orphan from a crash between spawn and pid commit is taken down by the fd-3 EOF rule (S22 variant), and startup adds a best-effort check of `pi`-titled orphans via `PI_CODING_AGENT_DIR` (Linux `/proc/<pid>/environ`) |
+| S13 | 03 §2.2: projectd also rotates on an assistant error stop that pi-ai's `isContextOverflow` matches, because the hook does not fire when there is no history to compact |
+
+S5 class map for projectd (01 T5/T6), from the observed texts: `No API key found for the selected model` → `auth`
+(T5 fault); `rpc.exit` during `launching` with "Failed to load extension" on stderr → T4 (`config`); `extension_error`
+records → audit only; every other `success:false` → `unknown` (T6).
+
+## Decisions confirmed or changed
+
+| Decision | Result |
+|---|---|
+| D5 (inherited-fd agent channel, no token) | **Confirmed.** S15: libuv's `stdio[3]: "pipe"` is a socketpair on both OSes and carries 1 MiB frames without loss. S15b: fd 3 is not open in the bash override's shell. S22: closing the parent end takes the child down within 12 ms. The S15 fallback (path socket + token) is not needed |
+| D6 (pgid registry, SIGTERM then SIGKILL, package kills its groups on EOF) | **Confirmed.** S8: 50/50 per OS, no survivor; the registry kill is required (shells survived pi's `kill -9`/SIGABRT 10/10 until it ran). D38's SIGTERM-first sequence handled a TERM-ignoring child via the SIGKILL step |
+| D14 (per-child agent dir, `auth.json` symlink, no `setAutoCompaction`, coordinator cancels compaction) | **Confirmed** for the mechanism (S12 with a strict-rotation stub provider: 5 refreshes for 15 concurrent child-rounds, 0 failures; S13: threshold and overflow cancelled, settings untouched). The refresh broker fallback is not needed. A run against a real OAuth provider and the operator's real `auth.json` was not made in the spike: it can log the operator out if it goes wrong, so it stays an operator-run check (below) |
+| D25 (single instance via SQLite `fcntl` lock) | **Unchanged, not probed in stage A.** Its probe S16 is stage B (M1-5) |
+| D35 (register-before-run gate) | **Confirmed.** S8c 10/10 and S8d 40/40 per OS; the gate's fallback (non-detached bash) is not needed |
+
+Also confirmed: D60 (S22), D78 (S1; scripted usage/cost reach `turn_end` and `get_session_stats` unchanged, and a
+per-owner cursor symlinked into each agent dir continued the script across S9's respawns), D21/D81 (S3), D80
+(`--offline` on every child: all probes ran with it, including S12's OAuth refresh), the 01 §3.5/§4 RPC assumptions
+(S2).
+
+## Operator-run check (not a gate)
+
+S12 against a real OAuth provider: give each of 3 children an agent-dir `auth.json` symlinked to the real
+`~/.pi/agent/auth.json`, back the file up first (mode 0600), force `expires` into the past 5 times, prompt the
+children concurrently, then verify with `pi -p` that the login still works. The stub run above covers the race and
+the in-place write; the real run covers only provider-specific refresh behaviour. If it fails, the fallback is the
+refresh broker in projectd (M2).
+
+## Risks recorded for later milestones
+
+- Resume with a dangling `toolCall` (S9): pi does not add a tool result for a call killed mid-execution. Real
+  providers that require every tool call to have a result may reject the resumed request. Check in S19 (M4-9) and in
+  the M5 recovery tests; if a provider rejects it, the package appends a synthetic "interrupted" tool result before
+  the resume prompt.
+- `malformed()` streams wedge pi until a kill (S1): only the watchdog's kill path recovers such a child.
+- An unknown model is silently replaced by another available one (S5): 03 §1.6 check 5 now guards it.
+
+## Verdict
+
+**Go.** All 14 stage-A probes have a recorded result on Linux and macOS. The two fails (S5, S9) have accepted
+fallbacks whose design-doc edits are in this PR. No no-go condition holds: S1 passed (the mock-HTTP fallback is not
+needed), S8d passed, S15 passed, S10 is exact. M2 may start once this ADR is merged.
+
+## How to rerun
+
+```
+cd tools/probes
+pnpm install --ignore-workspace --ignore-scripts   # pnpm 12 exits 1 over the skipped protobufjs build script; the packages are installed and the probes need no build
+pnpm probes [--only S8,S9]                          # this OS → results/<os>.json
+./linux.sh [--only S8,S9]                           # Linux in node:22 → results/linux.json
+pnpm typecheck
+```

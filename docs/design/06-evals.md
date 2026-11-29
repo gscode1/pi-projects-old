@@ -54,7 +54,8 @@ confirmed by S1:
 - `tool(name, args, id)`, `text(s)`, `terminal(report|reply, args)`, `batch([...])` (for D21 sibling tests); ids are
   always explicit (pi's faux draws them from `Math.random`);
 - `hang()` (no bytes until abort; rejects on `options.signal`), `hang_after(n)` (n text deltas, then nothing until
-  abort), `malformed()` (an event sequence pi rejects), `error(status)` (an `errorMessage` that pi-ai's
+  abort), `malformed()` (a stream that ends without `done`/`error`; S1: the run never settles and `abort` does not
+  answer, only a kill recovers it), `error(status)` (an `errorMessage` that pi-ai's
   `isRetryableAssistantError` classifies as that status), `slow(tps)`;
 - `usage({input, output, cache, cost})` on a message: pp-faux writes it onto the final message, because pi's faux
   replaces usage with an estimate and zero cost (`faux.ts:246-287, 513-524`);

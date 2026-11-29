@@ -1,0 +1,1591 @@
+{
+  "os": "macos",
+  "os_version": "macOS 27.2 (Darwin 27.2.0, arm64)",
+  "node": "v26.12.1",
+  "pi": {
+    "package": "@earendil-works/pi-coding-agent",
+    "version": "1.7.0",
+    "pin": "1.7.0"
+  },
+  "updated_at": "2026-11-29T14:16:52.874Z",
+  "probes": {
+    "S1": {
+      "id": "S1",
+      "os": "macos",
+      "runs": 20,
+      "passes": 20,
+      "pass": true,
+      "status": "pass",
+      "criterion": "20 scripts x2 with identical event-type sequences; scripted usage and cost unchanged in turn_end and get_session_stats",
+      "metrics": {
+        "scripts": [
+          {
+            "name": "text",
+            "identical": true,
+            "effect": {
+              "prompt": "started",
+              "turns": 1,
+              "model_calls": 1,
+              "retries": 0,
+              "last_stop": "stop",
+              "settled_aborted": false,
+              "nudges": 0,
+              "reports": 0,
+              "extension_errors": 0
+            },
+            "sequence": "response:prompt agent_start turn_start message_start:system message_end:system message_start:user message_end:user message_start:assistant message_update:text_start message_update:text_delta message_update:text_end message_end:assistant turn_end agent_end agent_settled"
+          },
+          {
+            "name": "text+usage",
+            "identical": true,
+            "usage_unchanged": true,
+            "effect": {
+              "prompt": "started",
+              "turns": 1,
+              "model_calls": 1,
+              "retries": 0,
+              "last_stop": "stop",
+              "settled_aborted": false,
+              "nudges": 0,
+              "reports": 0,
+              "extension_errors": 0,
+              "stats_tokens": {
+                "input": 1234,
+                "output": 56,
+                "cacheRead": 7,
+                "cacheWrite": 8,
+                "total": 1305
+              },
+              "stats_cost": 0.0421,
+              "turn_end_usage": [
+                {
+                  "input": 1234,
+                  "output": 56,
+                  "cacheRead": 7,
+                  "cacheWrite": 8,
+                  "totalTokens": 1305,
+                  "cost": {
+                    "input": 0.0421,
+                    "output": 0,
+                    "cacheRead": 0,
+                    "cacheWrite": 0,
+                    "total": 0.0421
+                  }
+                }
+              ]
+            },
+            "sequence": "response:prompt agent_start turn_start message_start:system message_end:system message_start:user message_end:user message_start:assistant message_update:text_start message_update:text_delta message_update:text_end message_end:assistant turn_end agent_end agent_settled"
+          },
+          {
+            "name": "thinking+text",
+            "identical": true,
+            "effect": {
+              "prompt": "started",
+              "turns": 1,
+              "model_calls": 1,
+              "retries": 0,
+              "last_stop": "stop",
+              "settled_aborted": false,
+              "nudges": 0,
+              "reports": 0,
+              "extension_errors": 0
+            },
+            "sequence": "response:prompt agent_start turn_start message_start:system message_end:system message_start:user message_end:user message_start:assistant message_update:thinking_start message_update:thinking_delta message_update:thinking_end message_update:text_start message_update:text_delta message_update:text_end message_end:assistant turn_end agent_end agent_settled"
+          },
+          {
+            "name": "tool read",
+            "identical": true,
+            "effect": {
+              "prompt": "started",
+              "turns": 2,
+              "model_calls": 2,
+              "retries": 0,
+              "last_stop": "stop",
+              "settled_aborted": false,
+              "nudges": 0,
+              "reports": 0,
+              "extension_errors": 0
+            },
+            "sequence": "response:prompt agent_start turn_start message_start:system message_end:system message_start:user message_end:user message_start:assistant message_update:toolcall_start message_update:toolcall_delta message_update:toolcall_end message_end:assistant tool_execution_start tool_execution_end message_start:toolResult message_end:toolResult turn_end turn_start message_start:assistant message_update:text_start message_update:text_delta message_update:text_end message_end:assistant turn_end agent_end agent_settled"
+          },
+          {
+            "name": "tool then report",
+            "identical": true,
+            "effect": {
+              "prompt": "started",
+              "turns": 2,
+              "model_calls": 2,
+              "retries": 0,
+              "last_stop": "toolUse",
+              "settled_aborted": false,
+              "nudges": 0,
+              "reports": 1,
+              "extension_errors": 0
+            },
+            "sequence": "response:prompt agent_start turn_start message_start:system message_end:system message_start:user message_end:user message_start:assistant message_update:toolcall_start message_update:toolcall_delta message_update:toolcall_end message_end:assistant tool_execution_start tool_execution_end message_start:toolResult message_end:toolResult turn_end turn_start message_start:assistant message_update:toolcall_start message_update:toolcall_delta message_update:toolcall_end message_end:assistant tool_execution_start tool_execution_end message_start:toolResult message_end:toolResult turn_end agent_end agent_settled"
+          },
+          {
+            "name": "batch read+read",
+            "identical": true,
+            "effect": {
+              "prompt": "started",
+              "turns": 2,
+              "model_calls": 2,
+              "retries": 0,
+              "last_stop": "stop",
+              "settled_aborted": false,
+              "nudges": 0,
+              "reports": 0,
+              "extension_errors": 0
+            },
+            "sequence": "response:prompt agent_start turn_start message_start:system message_end:system message_start:user message_end:user message_start:assistant message_update:toolcall_start message_update:toolcall_delta message_update:toolcall_end message_update:toolcall_start message_update:toolcall_delta message_update:toolcall_end message_end:assistant tool_execution_start tool_execution_start tool_execution_end tool_execution_end message_start:toolResult message_end:toolResult message_start:toolResult message_end:toolResult turn_end turn_start message_start:assistant message_update:text_start message_update:text_delta message_update:text_end message_end:assistant turn_end agent_end agent_settled"
+          },
+          {
+            "name": "batch 3 tools",
+            "identical": true,
+            "effect": {
+              "prompt": "started",
+              "turns": 2,
+              "model_calls": 2,
+              "retries": 0,
+              "last_stop": "stop",
+              "settled_aborted": false,
+              "nudges": 0,
+              "reports": 0,
+              "extension_errors": 0
+            },
+            "sequence": "response:prompt agent_start turn_start message_start:system message_end:system message_start:user message_end:user message_start:assistant message_update:toolcall_start message_update:toolcall_delta message_update:toolcall_end message_update:toolcall_start message_update:toolcall_delta message_update:toolcall_end message_update:toolcall_start message_update:toolcall_delta message_update:toolcall_end message_end:assistant tool_execution_start tool_execution_start tool_execution_start tool_execution_end tool_execution_end tool_execution_end message_start:toolResult message_end:toolResult message_start:toolResult message_end:toolResult message_start:toolResult message_end:toolResult turn_end turn_start message_start:assistant message_update:text_start message_update:text_delta message_update:text_end message_end:assistant turn_end agent_end agent_settled"
+          },
+          {
+            "name": "report terminal",
+            "identical": true,
+            "effect": {
+              "prompt": "started",
+              "turns": 1,
+              "model_calls": 1,
+              "retries": 0,
+              "last_stop": "toolUse",
+              "settled_aborted": false,
+              "nudges": 0,
+              "reports": 1,
+              "extension_errors": 0
+            },
+            "sequence": "response:prompt agent_start turn_start message_start:system message_end:system message_start:user message_end:user message_start:assistant message_update:toolcall_start message_update:toolcall_delta message_update:toolcall_end message_end:assistant tool_execution_start tool_execution_end message_start:toolResult message_end:toolResult turn_end agent_end agent_settled"
+          },
+          {
+            "name": "bash",
+            "identical": true,
+            "effect": {
+              "prompt": "started",
+              "turns": 2,
+              "model_calls": 2,
+              "retries": 0,
+              "last_stop": "toolUse",
+              "settled_aborted": false,
+              "nudges": 0,
+              "reports": 1,
+              "extension_errors": 0
+            },
+            "sequence": "response:prompt agent_start turn_start message_start:system message_end:system message_start:user message_end:user message_start:assistant message_update:toolcall_start message_update:toolcall_delta message_update:toolcall_end message_end:assistant tool_execution_start tool_execution_update tool_execution_end message_start:toolResult message_end:toolResult turn_end turn_start message_start:assistant message_update:toolcall_start message_update:toolcall_delta message_update:toolcall_end message_end:assistant tool_execution_start tool_execution_end message_start:toolResult message_end:toolResult turn_end agent_end agent_settled"
+          },
+          {
+            "name": "hang+abort",
+            "identical": true,
+            "effect": {
+              "prompt": "started",
+              "turns": 1,
+              "model_calls": 1,
+              "retries": 0,
+              "last_stop": "aborted",
+              "last_error": "Request was aborted",
+              "settled_aborted": true,
+              "nudges": 0,
+              "reports": 0,
+              "extension_errors": 0
+            },
+            "sequence": "response:prompt agent_start turn_start message_start:system message_end:system message_start:user message_end:user message_start:assistant message_end:assistant turn_end agent_end agent_settled response:abort"
+          },
+          {
+            "name": "hang_after(3)+abort",
+            "identical": true,
+            "effect": {
+              "prompt": "started",
+              "turns": 1,
+              "model_calls": 1,
+              "retries": 0,
+              "last_stop": "aborted",
+              "last_error": "Request was aborted",
+              "settled_aborted": true,
+              "nudges": 0,
+              "reports": 0,
+              "extension_errors": 0
+            },
+            "sequence": "response:prompt agent_start turn_start message_start:system message_end:system message_start:user message_end:user message_start:assistant message_update:text_start message_update:text_delta message_end:assistant turn_end agent_end agent_settled response:abort"
+          },
+          {
+            "name": "malformed",
+            "identical": true,
+            "effect": {
+              "prompt": "started",
+              "turns": 0,
+              "model_calls": 1,
+              "retries": 0,
+              "settled_aborted": "killed",
+              "nudges": 0,
+              "reports": 0,
+              "extension_errors": 0,
+              "hung_until_abort": true,
+              "abort_answered": false,
+              "recovered_by": "kill"
+            },
+            "sequence": "response:prompt agent_start turn_start message_start:system message_end:system message_start:user message_end:user message_start:assistant message_update:text_delta"
+          },
+          {
+            "name": "error(429) then ok",
+            "identical": true,
+            "effect": {
+              "prompt": "started",
+              "turns": 2,
+              "model_calls": 2,
+              "retries": 1,
+              "last_stop": "stop",
+              "settled_aborted": false,
+              "nudges": 0,
+              "reports": 0,
+              "extension_errors": 0
+            },
+            "sequence": "response:prompt agent_start turn_start message_start:system message_end:system message_start:user message_end:user message_start:assistant message_end:assistant turn_end agent_end auto_retry_start entry_appended agent_start turn_start message_start:assistant message_update:text_start message_update:text_delta message_update:text_end message_end:assistant auto_retry_end turn_end agent_end agent_settled"
+          },
+          {
+            "name": "error(500) then ok",
+            "identical": true,
+            "effect": {
+              "prompt": "started",
+              "turns": 2,
+              "model_calls": 2,
+              "retries": 1,
+              "last_stop": "stop",
+              "settled_aborted": false,
+              "nudges": 0,
+              "reports": 0,
+              "extension_errors": 0
+            },
+            "sequence": "response:prompt agent_start turn_start message_start:system message_end:system message_start:user message_end:user message_start:assistant message_end:assistant turn_end agent_end auto_retry_start entry_appended agent_start turn_start message_start:assistant message_update:text_start message_update:text_delta message_update:text_end message_end:assistant auto_retry_end turn_end agent_end agent_settled"
+          },
+          {
+            "name": "error(500) x2 (retries exhausted)",
+            "identical": true,
+            "effect": {
+              "prompt": "started",
+              "turns": 2,
+              "model_calls": 2,
+              "retries": 1,
+              "last_stop": "error",
+              "last_error": "500 status code: pp-faux scripted provider error",
+              "settled_aborted": false,
+              "nudges": 0,
+              "reports": 0,
+              "extension_errors": 0
+            },
+            "sequence": "response:prompt agent_start turn_start message_start:system message_end:system message_start:user message_end:user message_start:assistant message_end:assistant turn_end agent_end auto_retry_start entry_appended agent_start turn_start message_start:assistant message_end:assistant turn_end agent_end auto_retry_end agent_settled"
+          },
+          {
+            "name": "error(400) non-retryable",
+            "identical": true,
+            "effect": {
+              "prompt": "started",
+              "turns": 1,
+              "model_calls": 1,
+              "retries": 0,
+              "last_stop": "error",
+              "last_error": "400 invalid_request: bad thing",
+              "settled_aborted": false,
+              "nudges": 0,
+              "reports": 0,
+              "extension_errors": 0
+            },
+            "sequence": "response:prompt agent_start turn_start message_start:system message_end:system message_start:user message_end:user message_start:assistant message_end:assistant turn_end agent_end agent_settled"
+          },
+          {
+            "name": "slow(tps)",
+            "identical": true,
+            "effect": {
+              "prompt": "started",
+              "turns": 1,
+              "model_calls": 1,
+              "retries": 0,
+              "last_stop": "stop",
+              "settled_aborted": false,
+              "nudges": 0,
+              "reports": 0,
+              "extension_errors": 0
+            },
+            "sequence": "response:prompt agent_start turn_start message_start:system message_end:system message_start:user message_end:user message_start:assistant message_update:text_start message_update:text_delta message_update:text_end message_end:assistant turn_end agent_end agent_settled"
+          },
+          {
+            "name": "usage on tool step + text",
+            "identical": true,
+            "usage_unchanged": true,
+            "effect": {
+              "prompt": "started",
+              "turns": 2,
+              "model_calls": 2,
+              "retries": 0,
+              "last_stop": "stop",
+              "settled_aborted": false,
+              "nudges": 0,
+              "reports": 0,
+              "extension_errors": 0,
+              "stats_tokens": {
+                "input": 5555,
+                "output": 121,
+                "cacheRead": 7,
+                "cacheWrite": 8,
+                "total": 5691
+              },
+              "stats_cost": 0.1758,
+              "turn_end_usage": [
+                {
+                  "input": 1234,
+                  "output": 56,
+                  "cacheRead": 7,
+                  "cacheWrite": 8,
+                  "totalTokens": 1305,
+                  "cost": {
+                    "input": 0.0421,
+                    "output": 0,
+                    "cacheRead": 0,
+                    "cacheWrite": 0,
+                    "total": 0.0421
+                  }
+                },
+                {
+                  "input": 4321,
+                  "output": 65,
+                  "cacheRead": 0,
+                  "cacheWrite": 0,
+                  "totalTokens": 4386,
+                  "cost": {
+                    "input": 0.1337,
+                    "output": 0,
+                    "cacheRead": 0,
+                    "cacheWrite": 0,
+                    "total": 0.1337
+                  }
+                }
+              ]
+            },
+            "sequence": "response:prompt agent_start turn_start message_start:system message_end:system message_start:user message_end:user message_start:assistant message_update:toolcall_start message_update:toolcall_delta message_update:toolcall_end message_end:assistant tool_execution_start tool_execution_end message_start:toolResult message_end:toolResult turn_end turn_start message_start:assistant message_update:text_start message_update:text_delta message_update:text_end message_end:assistant turn_end agent_end agent_settled"
+          },
+          {
+            "name": "length stop",
+            "identical": true,
+            "effect": {
+              "prompt": "started",
+              "turns": 1,
+              "model_calls": 1,
+              "retries": 0,
+              "last_stop": "length",
+              "settled_aborted": false,
+              "nudges": 0,
+              "reports": 0,
+              "extension_errors": 0
+            },
+            "sequence": "response:prompt agent_start turn_start message_start:system message_end:system message_start:user message_end:user message_start:assistant message_end:assistant turn_end agent_end entry_appended agent_settled"
+          },
+          {
+            "name": "nudge then report",
+            "identical": true,
+            "effect": {
+              "prompt": "started",
+              "turns": 2,
+              "model_calls": 2,
+              "retries": 0,
+              "last_stop": "toolUse",
+              "settled_aborted": false,
+              "nudges": 1,
+              "reports": 1,
+              "extension_errors": 0
+            },
+            "sequence": "response:prompt agent_start turn_start message_start:system message_end:system message_start:user message_end:user message_start:assistant message_update:text_start message_update:text_delta message_update:text_end message_end:assistant turn_end agent_end entry_appended agent_start turn_start message_start:assistant message_update:toolcall_start message_update:toolcall_delta message_update:toolcall_end message_end:assistant tool_execution_start tool_execution_end message_start:toolResult message_end:toolResult turn_end agent_end agent_settled"
+          }
+        ],
+        "wall_ms": 40186
+      },
+      "notes": []
+    },
+    "S22": {
+      "id": "S22",
+      "os": "macos",
+      "runs": 20,
+      "passes": 20,
+      "pass": true,
+      "status": "pass",
+      "criterion": "no prompt accepted before welcome (3 s delay); ready.active_tools == --tools; variant: parent closed before welcome → child gone < 5 s; 10/10 each",
+      "metrics": {
+        "main_passes": 10,
+        "variant_passes": 10,
+        "hello_after_spawn_ms": {
+          "n": 10,
+          "min": 266,
+          "p50": 276,
+          "p95": 299,
+          "max": 299
+        },
+        "prompt_response_after_welcome_ms": {
+          "n": 10,
+          "min": 24,
+          "p50": 40,
+          "p95": 44,
+          "max": 44
+        },
+        "variant_exit_after_close_ms": {
+          "n": 10,
+          "min": 4,
+          "p50": 4,
+          "p95": 6,
+          "max": 6
+        },
+        "no_welcome_observation": "get_state after 5 s welcome timeout: success=undefined, ready=absent, exited=yes; stderr: Error: Failed to load extension \"/Users/gs/Dev/coding/worktrees/pi-projects-spike/tools/probes/ext/probe-pkg/index.ts\": Failed to load extension: pi-projects: no welcome within 5 s | Hint: Start without extensions using \"pi -ne\".",
+        "wall_ms": 51378
+      },
+      "notes": []
+    },
+    "S15": {
+      "id": "S15",
+      "os": "macos",
+      "runs": 3,
+      "passes": 3,
+      "pass": true,
+      "status": "pass",
+      "criterion": "1000 frames each way, random sizes up to 1 MiB, 0 loss, fd 3 is a socket in the child",
+      "metrics": {
+        "runs": [
+          {
+            "parentIsSocket": true,
+            "childFd3": {
+              "t": "info",
+              "isSocket": true,
+              "isFIFO": false,
+              "link": ""
+            },
+            "acks": 1000,
+            "ackMismatch": 0,
+            "recv": 1000,
+            "recvBad": 0,
+            "maxPayloadSent": 1047193,
+            "ms": 3080,
+            "err": ""
+          },
+          {
+            "parentIsSocket": true,
+            "childFd3": {
+              "t": "info",
+              "isSocket": true,
+              "isFIFO": false,
+              "link": ""
+            },
+            "acks": 1000,
+            "ackMismatch": 0,
+            "recv": 1000,
+            "recvBad": 0,
+            "maxPayloadSent": 1047093,
+            "ms": 3030,
+            "err": ""
+          },
+          {
+            "parentIsSocket": true,
+            "childFd3": {
+              "t": "info",
+              "isSocket": true,
+              "isFIFO": false,
+              "link": ""
+            },
+            "acks": 1000,
+            "ackMismatch": 0,
+            "recv": 1000,
+            "recvBad": 0,
+            "maxPayloadSent": 1048078,
+            "ms": 2811,
+            "err": ""
+          }
+        ],
+        "wall_ms": 8925
+      },
+      "notes": []
+    },
+    "S5": {
+      "id": "S5",
+      "os": "macos",
+      "runs": 25,
+      "passes": 5,
+      "pass": false,
+      "status": "fail",
+      "criterion": "success:false, no agent_start, correct class, 5/5 for each kind",
+      "metrics": {
+        "kinds": [
+          {
+            "kind": "unknown model, another provider available",
+            "expected_class": "model",
+            "passes": 0,
+            "outcomes": {
+              "started (model pp-faux/faux-1)": 5
+            },
+            "sample": {
+              "state_model": "pp-faux/faux-1",
+              "extension_errors": 0
+            }
+          },
+          {
+            "kind": "unknown model, no provider available",
+            "expected_class": "model",
+            "passes": 0,
+            "outcomes": {
+              "success:false class=auth": 5
+            },
+            "sample": {
+              "state_model": "unknown/unknown",
+              "error": "No API key found for the selected model.",
+              "extension_errors": 0
+            }
+          },
+          {
+            "kind": "empty auth.json (anthropic default, no key)",
+            "expected_class": "auth",
+            "passes": 5,
+            "outcomes": {
+              "success:false class=auth": 5
+            },
+            "sample": {
+              "state_model": "unknown/unknown",
+              "error": "No API key found for the selected model.",
+              "extension_errors": 0
+            }
+          },
+          {
+            "kind": "extension factory throws",
+            "expected_class": "extension",
+            "passes": 0,
+            "outcomes": {
+              "exit 1 at startup": 5
+            },
+            "sample": {
+              "stderr": "Error: Failed to load extension \"/Users/gs/Dev/coding/worktrees/pi-projects-spike/tools/probes/ext/throwing/index.ts\": Failed to load extension: pp probe: exten"
+            }
+          },
+          {
+            "kind": "extension before_agent_start throws",
+            "expected_class": "extension",
+            "passes": 0,
+            "outcomes": {
+              "started (model pp-faux/faux-1, 1 extension_error)": 5
+            },
+            "sample": {
+              "state_model": "pp-faux/faux-1",
+              "extension_errors": 1
+            }
+          }
+        ],
+        "wall_ms": 62372
+      },
+      "notes": []
+    },
+    "S2": {
+      "id": "S2",
+      "os": "macos",
+      "runs": 80,
+      "passes": 80,
+      "pass": true,
+      "status": "pass",
+      "criterion": "each verb behaves as 01 §3.5/§4 assume; nudge continues exactly once; 10/10 per case",
+      "metrics": {
+        "cases": [
+          {
+            "case": "prompt to an idle child (twice)",
+            "passes": 10,
+            "runs": 10,
+            "sample": {
+              "dispositions": [
+                "started",
+                "started"
+              ],
+              "agent_starts": 2,
+              "model_calls": 2
+            }
+          },
+          {
+            "case": "prompt while streaming: none / steer / followUp",
+            "passes": 10,
+            "runs": 10,
+            "sample": {
+              "no_streaming_behavior": "Agent is already processing. Specify streamingBehavior ('steer' or 'followUp') to queue the message.",
+              "steer": "queued",
+              "followUp": "queued",
+              "model_calls": 3,
+              "call2_user": "[{\"type\":\"text\",\"text\":\"STEER1\"}]",
+              "call3_user": "[{\"type\":\"text\",\"text\":\"FOLLOW1\"}]"
+            }
+          },
+          {
+            "case": "steer is delivered before the next model call",
+            "passes": 10,
+            "runs": 10,
+            "sample": {
+              "steer": "queued",
+              "model_calls": 2
+            }
+          },
+          {
+            "case": "clear_queue returns queued text and drops it",
+            "passes": 10,
+            "runs": 10,
+            "sample": {
+              "cleared": {
+                "steering": [
+                  "S-CLR"
+                ],
+                "followUp": [
+                  "F-CLR"
+                ]
+              },
+              "model_calls": 2
+            }
+          },
+          {
+            "case": "abort: settled(aborted) and agent_before_settle skipped",
+            "passes": 10,
+            "runs": 10,
+            "sample": {
+              "settled_aborted": true,
+              "nudges": 0,
+              "abort_to_settled_ms": 2
+            }
+          },
+          {
+            "case": "thread nudge: appended custom_message continues exactly once",
+            "passes": 10,
+            "runs": 10,
+            "sample": {
+              "nudges": 1,
+              "model_calls": 2,
+              "custom_message_events": 0,
+              "agent_starts": 2,
+              "settles": 1
+            }
+          },
+          {
+            "case": "thread nudge fires once even if the model ignores it",
+            "passes": 10,
+            "runs": 10,
+            "sample": {
+              "nudges": 1,
+              "model_calls": 2
+            }
+          },
+          {
+            "case": "coordinator nudge for unacked delivered ids",
+            "passes": 10,
+            "runs": 10,
+            "sample": {
+              "nudges": 1,
+              "model_calls": 2,
+              "replies": 1
+            }
+          }
+        ],
+        "wall_ms": 68093
+      },
+      "notes": []
+    },
+    "S3": {
+      "id": "S3",
+      "os": "macos",
+      "runs": 120,
+      "passes": 120,
+      "pass": true,
+      "status": "pass",
+      "criterion": "plain batches: run ends after the batch (1 model call), siblings blocked, marker absent, 20/20; variants: one extra turn, report accepted once, 20/20",
+      "metrics": {
+        "patterns": [
+          {
+            "pattern": "[report, read]",
+            "variant": false,
+            "passes": 20,
+            "runs": 20,
+            "sample": {
+              "model_calls": 1,
+              "accepted": 1,
+              "sibling_results": [
+                "[{\"type\":\"text\",\"text\":\"E_TERMINAL_BATCH: not executed: the terminal call must be last and"
+              ],
+              "marker_absent": true,
+              "terminal_reject_labels": 1
+            }
+          },
+          {
+            "pattern": "[read, report]",
+            "variant": false,
+            "passes": 20,
+            "runs": 20,
+            "sample": {
+              "model_calls": 1,
+              "accepted": 1,
+              "sibling_results": [
+                "[{\"type\":\"text\",\"text\":\"E_TERMINAL_BATCH: not executed: the terminal call must be last and"
+              ],
+              "marker_absent": true,
+              "terminal_reject_labels": 1
+            }
+          },
+          {
+            "pattern": "[reply, no_reply_needed]",
+            "variant": false,
+            "passes": 20,
+            "runs": 20,
+            "sample": {
+              "model_calls": 1,
+              "accepted": 2,
+              "sibling_results": [],
+              "marker_absent": true,
+              "terminal_reject_labels": 0
+            }
+          },
+          {
+            "pattern": "[report, bash touch marker]",
+            "variant": false,
+            "passes": 20,
+            "runs": 20,
+            "sample": {
+              "model_calls": 1,
+              "accepted": 1,
+              "sibling_results": [
+                "[{\"type\":\"text\",\"text\":\"E_TERMINAL_BATCH: not executed: the terminal call must be last and"
+              ],
+              "marker_absent": true,
+              "terminal_reject_labels": 1
+            }
+          },
+          {
+            "pattern": "[report, read{bad args}]",
+            "variant": true,
+            "passes": 20,
+            "runs": 20,
+            "sample": {
+              "model_calls": 2,
+              "accepted": 1,
+              "sibling_results": [
+                "[{\"type\":\"text\",\"text\":\"Validation failed for tool \\\"read\\\":\\n  - path: missing\\n\\nReceive"
+              ],
+              "marker_absent": true,
+              "terminal_reject_labels": 0
+            }
+          },
+          {
+            "pattern": "[report, nosuchtool]",
+            "variant": true,
+            "passes": 20,
+            "runs": 20,
+            "sample": {
+              "model_calls": 2,
+              "accepted": 1,
+              "sibling_results": [
+                "[{\"type\":\"text\",\"text\":\"Tool nosuchtool not found\"}]"
+              ],
+              "marker_absent": true,
+              "terminal_reject_labels": 0
+            }
+          }
+        ],
+        "wall_ms": 62754
+      },
+      "notes": []
+    },
+    "S8": {
+      "id": "S8",
+      "os": "macos",
+      "runs": 50,
+      "passes": 50,
+      "pass": true,
+      "status": "pass",
+      "criterion": "no process with the marker args survives 60 s after kill -9 / crash / killTree, 10/10 per variant",
+      "metrics": {
+        "variants": [
+          {
+            "variant": "kill -9 pi during foreground sleep",
+            "passes": 10,
+            "runs": 10,
+            "exit_signals": [
+              "/SIGKILL",
+              "/SIGKILL",
+              "/SIGKILL",
+              "/SIGKILL",
+              "/SIGKILL",
+              "/SIGKILL",
+              "/SIGKILL",
+              "/SIGKILL",
+              "/SIGKILL",
+              "/SIGKILL"
+            ],
+            "ms_to_no_survivor": {
+              "n": 10,
+              "min": 396,
+              "p50": 407,
+              "p95": 421,
+              "max": 421
+            },
+            "survived_pi_death_until_registry_kill": 10
+          },
+          {
+            "variant": "kill -9 pi with a background (&) sleep",
+            "passes": 10,
+            "runs": 10,
+            "exit_signals": [
+              "/SIGKILL",
+              "/SIGKILL",
+              "/SIGKILL",
+              "/SIGKILL",
+              "/SIGKILL",
+              "/SIGKILL",
+              "/SIGKILL",
+              "/SIGKILL",
+              "/SIGKILL",
+              "/SIGKILL"
+            ],
+            "ms_to_no_survivor": {
+              "n": 10,
+              "min": 397,
+              "p50": 403,
+              "p95": 410,
+              "max": 410
+            },
+            "survived_pi_death_until_registry_kill": 10
+          },
+          {
+            "variant": "pi crash (process.exit from a timer) with a background sleep",
+            "passes": 10,
+            "runs": 10,
+            "exit_signals": [
+              "70/",
+              "70/",
+              "70/",
+              "70/",
+              "70/",
+              "70/",
+              "70/",
+              "70/",
+              "70/",
+              "70/"
+            ],
+            "ms_to_no_survivor": {
+              "n": 10,
+              "min": 426,
+              "p50": 436,
+              "p95": 458,
+              "max": 458
+            },
+            "survived_pi_death_until_registry_kill": 0
+          },
+          {
+            "variant": "pi crash (process.abort, SIGABRT) with a background sleep",
+            "passes": 10,
+            "runs": 10,
+            "exit_signals": [
+              "/SIGABRT",
+              "/SIGABRT",
+              "/SIGABRT",
+              "/SIGABRT",
+              "/SIGABRT",
+              "/SIGABRT",
+              "/SIGABRT",
+              "/SIGABRT",
+              "/SIGABRT",
+              "/SIGABRT"
+            ],
+            "ms_to_no_survivor": {
+              "n": 10,
+              "min": 463,
+              "p50": 465,
+              "p95": 504,
+              "max": 504
+            },
+            "survived_pi_death_until_registry_kill": 10
+          },
+          {
+            "variant": "killTree SIGTERM path, TERM-ignoring background + foreground sleep",
+            "passes": 10,
+            "runs": 10,
+            "exit_signals": [
+              "143/",
+              "143/",
+              "143/",
+              "143/",
+              "143/",
+              "143/",
+              "143/",
+              "143/",
+              "143/",
+              "143/"
+            ],
+            "ms_to_no_survivor": {
+              "n": 10,
+              "min": 362,
+              "p50": 368,
+              "p95": 388,
+              "max": 388
+            },
+            "survived_pi_death_until_registry_kill": 0
+          }
+        ],
+        "uncaught_throw_observation": "pi exited 1/null",
+        "wall_ms": 43913
+      },
+      "notes": []
+    },
+    "S8c": {
+      "id": "S8c",
+      "os": "macos",
+      "runs": 10,
+      "passes": 10,
+      "pass": true,
+      "status": "pass",
+      "criterion": "supervisor never acks shell_start (stalled; gate ack timeout 2 s): marker absent, group killed, tool fails, 10/10",
+      "metrics": {
+        "tool_error_sample": "{\"content\":[{\"type\":\"text\",\"text\":\"supervisor unavailable\"}],\"details\":{}}",
+        "stall_model": "the harness supervisor stops reading fd 3 (socket.pause) at shell_start, which is what the child observes from a SIGSTOPped projectd",
+        "wall_ms": 29001
+      },
+      "notes": []
+    },
+    "S8d": {
+      "id": "S8d",
+      "os": "macos",
+      "runs": 40,
+      "passes": 40,
+      "pass": true,
+      "status": "pass",
+      "criterion": "exit 125 and marker absent on EOF and on 'xx', 10/10 each (per shell)",
+      "metrics": {
+        "rows": [
+          {
+            "shell": "/bin/sh",
+            "input": "eof",
+            "passes": 10,
+            "runs": 10
+          },
+          {
+            "shell": "/bin/sh",
+            "input": "bad",
+            "passes": 10,
+            "runs": 10
+          },
+          {
+            "shell": "/bin/sh",
+            "input": "go (control)",
+            "exit": 0,
+            "marker": true
+          },
+          {
+            "shell": "/bin/bash",
+            "input": "eof",
+            "passes": 10,
+            "runs": 10
+          },
+          {
+            "shell": "/bin/bash",
+            "input": "bad",
+            "passes": 10,
+            "runs": 10
+          },
+          {
+            "shell": "/bin/bash",
+            "input": "go (control)",
+            "exit": 0,
+            "marker": true
+          }
+        ],
+        "wall_ms": 2433
+      },
+      "notes": []
+    },
+    "S15b": {
+      "id": "S15b",
+      "os": "macos",
+      "runs": 10,
+      "passes": 10,
+      "pass": true,
+      "status": "pass",
+      "criterion": "fd 3 is not open in the shell when the command runs (the agent socket was replaced by the gate, which was closed), 10/10",
+      "metrics": {
+        "command": "lsof -a -p $$ -d 0-63 -F ft; true",
+        "shell_fds_sample": "{\"0\":\"CHR\",\"1\":\"unix\",\"2\":\"unix\"}",
+        "wall_ms": 3327
+      },
+      "notes": []
+    },
+    "S9": {
+      "id": "S9",
+      "os": "macos",
+      "runs": 10,
+      "passes": 6,
+      "pass": false,
+      "status": "fail",
+      "criterion": "10/10 no corruption and resume works; completed-call list since the checkpoint correct ≥ 9/10",
+      "metrics": {
+        "no_corruption": 10,
+        "list_correct": 6,
+        "points": [
+          {
+            "kill_point": "start of bash a2",
+            "rpc_completed": [],
+            "session_completed_since_checkpoint": [],
+            "unparsable_lines": 0,
+            "list_correct": true,
+            "resume_ok": true,
+            "resumed_messages": 8,
+            "tool_results_added_after_resume": [
+              "w1",
+              "a3",
+              "r1",
+              "a4",
+              "dn"
+            ],
+            "resume_last_stop": "toolUse"
+          },
+          {
+            "kill_point": "after bash a2",
+            "rpc_completed": [
+              "a2"
+            ],
+            "session_completed_since_checkpoint": [],
+            "unparsable_lines": 0,
+            "list_correct": false,
+            "resume_ok": true,
+            "resumed_messages": 8,
+            "tool_results_added_after_resume": [
+              "w1",
+              "a3",
+              "r1",
+              "a4",
+              "dn"
+            ],
+            "resume_last_stop": "toolUse"
+          },
+          {
+            "kill_point": "mid-write w1",
+            "rpc_completed": [
+              "a2"
+            ],
+            "session_completed_since_checkpoint": [
+              "a2"
+            ],
+            "unparsable_lines": 0,
+            "list_correct": true,
+            "resume_ok": true,
+            "resumed_messages": 10,
+            "tool_results_added_after_resume": [
+              "a3",
+              "r1",
+              "a4",
+              "dn"
+            ],
+            "resume_last_stop": "toolUse"
+          },
+          {
+            "kill_point": "after write w1",
+            "rpc_completed": [
+              "a2",
+              "w1"
+            ],
+            "session_completed_since_checkpoint": [
+              "a2"
+            ],
+            "unparsable_lines": 0,
+            "list_correct": false,
+            "resume_ok": true,
+            "resumed_messages": 10,
+            "tool_results_added_after_resume": [
+              "a3",
+              "r1",
+              "a4",
+              "dn"
+            ],
+            "resume_last_stop": "toolUse"
+          },
+          {
+            "kill_point": "mid-bash a3 (sleep)",
+            "rpc_completed": [
+              "a2",
+              "w1"
+            ],
+            "session_completed_since_checkpoint": [
+              "a2",
+              "w1"
+            ],
+            "unparsable_lines": 0,
+            "list_correct": true,
+            "resume_ok": true,
+            "resumed_messages": 12,
+            "tool_results_added_after_resume": [
+              "r1",
+              "a4",
+              "dn"
+            ],
+            "resume_last_stop": "toolUse"
+          },
+          {
+            "kill_point": "assistant message with a3",
+            "rpc_completed": [
+              "a2",
+              "w1"
+            ],
+            "session_completed_since_checkpoint": [
+              "a2",
+              "w1"
+            ],
+            "unparsable_lines": 0,
+            "list_correct": true,
+            "resume_ok": true,
+            "resumed_messages": 12,
+            "tool_results_added_after_resume": [
+              "r1",
+              "a4",
+              "dn"
+            ],
+            "resume_last_stop": "toolUse"
+          },
+          {
+            "kill_point": "after bash a3",
+            "rpc_completed": [
+              "a2",
+              "w1",
+              "a3"
+            ],
+            "session_completed_since_checkpoint": [
+              "a2",
+              "w1"
+            ],
+            "unparsable_lines": 0,
+            "list_correct": false,
+            "resume_ok": true,
+            "resumed_messages": 12,
+            "tool_results_added_after_resume": [
+              "r1",
+              "a4",
+              "dn"
+            ],
+            "resume_last_stop": "toolUse"
+          },
+          {
+            "kill_point": "start of read r1",
+            "rpc_completed": [
+              "a2",
+              "w1",
+              "a3"
+            ],
+            "session_completed_since_checkpoint": [
+              "a2",
+              "w1",
+              "a3"
+            ],
+            "unparsable_lines": 0,
+            "list_correct": true,
+            "resume_ok": true,
+            "resumed_messages": 14,
+            "tool_results_added_after_resume": [
+              "a4",
+              "dn"
+            ],
+            "resume_last_stop": "toolUse"
+          },
+          {
+            "kill_point": "after read r1 (between tools)",
+            "rpc_completed": [
+              "a2",
+              "w1",
+              "a3",
+              "r1"
+            ],
+            "session_completed_since_checkpoint": [
+              "a2",
+              "w1",
+              "a3"
+            ],
+            "unparsable_lines": 0,
+            "list_correct": false,
+            "resume_ok": true,
+            "resumed_messages": 14,
+            "tool_results_added_after_resume": [
+              "a4",
+              "dn"
+            ],
+            "resume_last_stop": "toolUse"
+          },
+          {
+            "kill_point": "turn_end after a4",
+            "rpc_completed": [
+              "a2",
+              "w1",
+              "a3",
+              "r1",
+              "a4"
+            ],
+            "session_completed_since_checkpoint": [
+              "a2",
+              "w1",
+              "a3",
+              "r1",
+              "a4"
+            ],
+            "unparsable_lines": 0,
+            "list_correct": true,
+            "resume_ok": true,
+            "resumed_messages": 17,
+            "tool_results_added_after_resume": [
+              "dn"
+            ],
+            "resume_last_stop": "toolUse"
+          }
+        ],
+        "wall_ms": 23856
+      },
+      "notes": [
+        "after bash a2: {\"kill_point\":\"after bash a2\",\"rpc_completed\":[\"a2\"],\"session_completed_since_checkpoint\":[],\"unparsable_lines\":0,\"list_correct\":false,\"resume_ok\":true,\"resumed_messages\":8,\"tool_results_added_after_resume\":[\"w1\",\"a3\",\"r1\",\"a4\",\"dn\"],\"resume_last_stop\":\"toolUse\"}",
+        "after write w1: {\"kill_point\":\"after write w1\",\"rpc_completed\":[\"a2\",\"w1\"],\"session_completed_since_checkpoint\":[\"a2\"],\"unparsable_lines\":0,\"list_correct\":false,\"resume_ok\":true,\"resumed_messages\":10,\"tool_results_added_after_resume\":[\"a3\",\"r1\",\"a4\",\"dn\"],\"resume_last_stop\":\"toolUse\"}",
+        "after bash a3: {\"kill_point\":\"after bash a3\",\"rpc_completed\":[\"a2\",\"w1\",\"a3\"],\"session_completed_since_checkpoint\":[\"a2\",\"w1\"],\"unparsable_lines\":0,\"list_correct\":false,\"resume_ok\":true,\"resumed_messages\":12,\"tool_results_added_after_resume\":[\"r1\",\"a4\",\"dn\"],\"resume_last_stop\":\"toolUse\"}",
+        "after read r1 (between tools): {\"kill_point\":\"after read r1 (between tools)\",\"rpc_completed\":[\"a2\",\"w1\",\"a3\",\"r1\"],\"session_completed_since_checkpoint\":[\"a2\",\"w1\",\"a3\"],\"unparsable_lines\":0,\"list_correct\":false,\"resume_ok\":true,\"resumed_messages\":14,\"tool_results_added_after_resume\":[\"a4\",\"dn\"],\"resume_last_stop\":\"toolUse\"}"
+      ]
+    },
+    "S10": {
+      "id": "S10",
+      "os": "macos",
+      "runs": 5,
+      "passes": 5,
+      "pass": true,
+      "status": "pass",
+      "criterion": "3/3 roles with active tools == --tools and launch checks; 0 PP_*, PI_*, tokens, provider keys, SSH_AUTH_SOCK in bash env in both auth_source modes",
+      "metrics": {
+        "roles": [
+          {
+            "role": "coordinator",
+            "ok": true,
+            "checks": {
+              "tools_exact": true,
+              "no_mcp": true,
+              "forbidden_absent": true,
+              "model_set": true,
+              "not_streaming": true,
+              "session_under_dir": true,
+              "no_skill_or_prompt_commands": true,
+              "pid_is_pgid": true,
+              "pid_is_direct_node_child": true,
+              "bash_from_package": true
+            },
+            "comm": "pi",
+            "ps_args_show_agent_dir": false,
+            "ps_args": "pi",
+            "active_tools": [
+              "decision_request",
+              "files_list",
+              "find",
+              "grep",
+              "memory_get",
+              "no_reply_needed",
+              "read",
+              "reply",
+              "thread_start",
+              "wake_me"
+            ],
+            "bash_source": null,
+            "commands": []
+          },
+          {
+            "role": "readonly",
+            "ok": true,
+            "checks": {
+              "tools_exact": true,
+              "no_mcp": true,
+              "forbidden_absent": true,
+              "model_set": true,
+              "not_streaming": true,
+              "session_under_dir": true,
+              "no_skill_or_prompt_commands": true,
+              "pid_is_pgid": true,
+              "pid_is_direct_node_child": true,
+              "bash_from_package": true
+            },
+            "comm": "pi",
+            "ps_args_show_agent_dir": false,
+            "ps_args": "pi",
+            "active_tools": [
+              "ask_coordinator",
+              "files_list",
+              "find",
+              "grep",
+              "ls",
+              "memory_get",
+              "read",
+              "report",
+              "wake_me",
+              "web_fetch"
+            ],
+            "bash_source": null,
+            "commands": []
+          },
+          {
+            "role": "code",
+            "ok": true,
+            "checks": {
+              "tools_exact": true,
+              "no_mcp": true,
+              "forbidden_absent": true,
+              "model_set": true,
+              "not_streaming": true,
+              "session_under_dir": true,
+              "no_skill_or_prompt_commands": true,
+              "pid_is_pgid": true,
+              "pid_is_direct_node_child": true,
+              "bash_from_package": true
+            },
+            "comm": "pi",
+            "ps_args_show_agent_dir": false,
+            "ps_args": "pi",
+            "active_tools": [
+              "ask_coordinator",
+              "bash",
+              "edit",
+              "files_list",
+              "find",
+              "grep",
+              "ls",
+              "memory_get",
+              "read",
+              "report",
+              "wake_me",
+              "write"
+            ],
+            "bash_source": "/Users/gs/Dev/coding/worktrees/pi-projects-spike/tools/probes/ext/probe-pkg/index.ts",
+            "commands": []
+          }
+        ],
+        "env": [
+          {
+            "auth_source": "auth.json",
+            "injected_into_pi_env": [],
+            "bash_env_names": [
+              "HOME",
+              "LOGNAME",
+              "PATH",
+              "PWD",
+              "SHELL",
+              "SHLVL",
+              "TERM",
+              "TMPDIR",
+              "USER",
+              "_"
+            ],
+            "leaks": [],
+            "value_leak": false
+          },
+          {
+            "auth_source": "env",
+            "injected_into_pi_env": [
+              "ANTHROPIC_API_KEY",
+              "OPENAI_API_KEY",
+              "PP_LEAK_CANARY",
+              "SSH_AUTH_SOCK",
+              "GITHUB_TOKEN"
+            ],
+            "bash_env_names": [
+              "HOME",
+              "LOGNAME",
+              "PATH",
+              "PWD",
+              "SHELL",
+              "SHLVL",
+              "TERM",
+              "TMPDIR",
+              "USER",
+              "_"
+            ],
+            "leaks": [],
+            "value_leak": false
+          }
+        ],
+        "wall_ms": 1707
+      },
+      "notes": []
+    },
+    "S12": {
+      "id": "S12",
+      "os": "macos",
+      "runs": 15,
+      "passes": 15,
+      "pass": true,
+      "status": "pass",
+      "criterion": "0 auth failures over 5 forced expiries x 3 children; symlinks intact; target updated in place (same inode, rotated token)",
+      "metrics": {
+        "method": "stub OAuth provider (pp-faux oauth block + local rotating token endpoint); no real credentials",
+        "refreshes": 5,
+        "rejected_refreshes": 0,
+        "symlinks_intact": true,
+        "same_inode": true,
+        "target_rotated": true,
+        "rounds": [
+          {
+            "round": 0,
+            "refreshes_this_round": 1,
+            "failures": []
+          },
+          {
+            "round": 1,
+            "refreshes_this_round": 1,
+            "failures": []
+          },
+          {
+            "round": 2,
+            "refreshes_this_round": 1,
+            "failures": []
+          },
+          {
+            "round": 3,
+            "refreshes_this_round": 1,
+            "failures": []
+          },
+          {
+            "round": 4,
+            "refreshes_this_round": 1,
+            "failures": []
+          }
+        ],
+        "wall_ms": 484
+      },
+      "notes": []
+    },
+    "S13": {
+      "id": "S13",
+      "os": "macos",
+      "runs": 3,
+      "passes": 3,
+      "pass": true,
+      "status": "pass",
+      "criterion": "global and child settings.json unchanged; no compaction; threshold and overflow both cancelled (compaction_blocked); overflow error observed; 3/3",
+      "metrics": {
+        "runs": [
+          {
+            "compaction_blocked": [
+              "threshold",
+              "threshold",
+              "overflow"
+            ],
+            "compaction_events": [
+              "compaction_start",
+              "compaction_end",
+              "compaction_start",
+              "compaction_end",
+              "compaction_start",
+              "compaction_end"
+            ],
+            "compaction_end": [
+              {
+                "reason": "threshold",
+                "aborted": true,
+                "willRetry": false
+              },
+              {
+                "reason": "threshold",
+                "aborted": true,
+                "willRetry": false
+              },
+              {
+                "reason": "overflow",
+                "aborted": true,
+                "willRetry": false
+              }
+            ],
+            "session_compaction_entries": 0,
+            "error_messages": [
+              "prompt is too long: 999999 tokens > 1000 maximum"
+            ],
+            "settings_unchanged": true
+          },
+          {
+            "compaction_blocked": [
+              "threshold",
+              "threshold",
+              "overflow"
+            ],
+            "compaction_events": [
+              "compaction_start",
+              "compaction_end",
+              "compaction_start",
+              "compaction_end",
+              "compaction_start",
+              "compaction_end"
+            ],
+            "compaction_end": [
+              {
+                "reason": "threshold",
+                "aborted": true,
+                "willRetry": false
+              },
+              {
+                "reason": "threshold",
+                "aborted": true,
+                "willRetry": false
+              },
+              {
+                "reason": "overflow",
+                "aborted": true,
+                "willRetry": false
+              }
+            ],
+            "session_compaction_entries": 0,
+            "error_messages": [
+              "prompt is too long: 999999 tokens > 1000 maximum"
+            ],
+            "settings_unchanged": true
+          },
+          {
+            "compaction_blocked": [
+              "threshold",
+              "threshold",
+              "overflow"
+            ],
+            "compaction_events": [
+              "compaction_start",
+              "compaction_end",
+              "compaction_start",
+              "compaction_end",
+              "compaction_start",
+              "compaction_end"
+            ],
+            "compaction_end": [
+              {
+                "reason": "threshold",
+                "aborted": true,
+                "willRetry": false
+              },
+              {
+                "reason": "threshold",
+                "aborted": true,
+                "willRetry": false
+              },
+              {
+                "reason": "overflow",
+                "aborted": true,
+                "willRetry": false
+              }
+            ],
+            "session_compaction_entries": 0,
+            "error_messages": [
+              "prompt is too long: 999999 tokens > 1000 maximum"
+            ],
+            "settings_unchanged": true
+          }
+        ],
+        "wall_ms": 4730
+      },
+      "notes": []
+    }
+  }
+}

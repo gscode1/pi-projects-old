@@ -1,4 +1,5 @@
 {
+  // tools/probes is outside the workspace and has its own pins and tsconfig (`pnpm -C tools/probes typecheck`).
   "files": [],
   "references": [
     { "path": "packages/protocol" },

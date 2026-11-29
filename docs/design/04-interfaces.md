@@ -563,8 +563,9 @@ carries the stable ids of §7.2; `pp eval` writes `eval_run_id`, `scenario_id`, 
   only. Its `streamSimple` is pp-faux's own, built on `createAssistantMessageEventStream`: it delegates normal steps to
   the faux core but writes the scripted `usage` and `cost` onto the final `done`/`error` message (pi's faux replaces
   usage with an estimate and zero cost, `faux.ts:246-287, 513-524`), and implements `hang()` (rejects on
-  `options.signal` abort), `hang_after(n)` (n text deltas, then no bytes until abort), `malformed()` (an event
-  sequence pi rejects; its classification is an S1 result) and `error(status)` (an `errorMessage` text that pi-ai's
+  `options.signal` abort), `hang_after(n)` (n text deltas, then no bytes until abort), `malformed()` (a stream
+  that ends without a `done`/`error` event; S1: pi does not reject it, the run never settles and RPC `abort` does not
+  answer, so only a kill recovers the child; it exercises the watchdog's kill path, not an error class) and `error(status)` (an `errorMessage` text that pi-ai's
   `isRetryableAssistantError` classifies as that status; S20a relies on it). Every `tool(...)` step passes an
   explicit `id`, so ids are stable for record → replay and `expect`.
 - **`pp-chaos`** wraps the real provider the same way and injects `hang`/`error` on the Nth request. Both are private

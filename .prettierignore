@@ -4,3 +4,4 @@ docs
 pnpm-lock.yaml
 *.sql
 *.md
+tools/probes/results/*.json
