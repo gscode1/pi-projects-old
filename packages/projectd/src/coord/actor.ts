@@ -51,6 +51,7 @@ import { loadHandoff, loadMemory } from "./context.ts";
 import { loadPromptEvents, renderDispatchPrompt } from "./prompt.ts";
 import { filesCoordinatorHandlers } from "../files/handlers.ts";
 import { memoryCoordinatorHandlers } from "../memory/coordinator.ts";
+import { cardCoordinatorHandlers } from "../cards/coordinator.ts";
 import { CoordinatorTools, type ToolRun } from "./tools.ts";
 
 export type CoordState =
@@ -155,6 +156,7 @@ export class CoordinatorActor {
           quotaBytes: () => d.config.sizeBytes("files.quota_bytes"),
         }),
         ...memoryCoordinatorHandlers(d),
+        ...cardCoordinatorHandlers(d),
       ]),
     });
   }
