@@ -15,7 +15,7 @@ import {
   renameSync,
   writeFileSync,
 } from "node:fs";
-import type { Clock } from "../clock/index.ts";
+import { realClock, type Clock } from "../clock/index.ts";
 import type { TickSource } from "../clock/tick.ts";
 import { testModule } from "./sentinel.ts";
 
@@ -35,6 +35,11 @@ export class ClockFileError extends Error {
 
 export function ackPath(path: string): string {
   return `${path}.ack`;
+}
+
+/** Written when projectd's tick loop starts polling the file; the harness's settle window counts from here. */
+export function readyPath(path: string): string {
+  return `${path}.ready`;
 }
 
 /** Validates one line; `tickMs` bounds lockstep lines only. */
@@ -89,6 +94,9 @@ export class FileClock implements Clock {
   /** The `TickSource` for projectd's tick loop; `pollMs` is how often the file is read. */
   ticks(tickMs: number, pollMs = 10): TickSource {
     return (onTick) => {
+      // The loop starts late in boot (after `started`, the coordinator and workspace recovery), and on a loaded
+      // machine that takes seconds. The marker lets the harness start its timeout when ticks can actually run.
+      writeFileSync(readyPath(this.path), "");
       const timer = setInterval(() => this.drain(tickMs, onTick), pollMs);
       return () => clearInterval(timer);
     };
@@ -186,15 +194,29 @@ export class ClockFileWriter {
     return Number.isSafeInteger(n) ? n : 0;
   }
 
-  /** Resolves once projectd has ticked every line written so far. */
-  async settled(timeoutMs = 10_000, pollMs = 10): Promise<void> {
-    let waited = 0;
+  /** True once projectd's tick loop is polling the file (it writes the ready marker when it starts). */
+  attached(): boolean {
+    return existsSync(readyPath(this.path));
+  }
+
+  /**
+   * Resolves once projectd has ticked every line written so far. `timeoutMs` bounds the ticking only: it starts when
+   * projectd's tick loop is attached, not at the write, because boot time is not what is under test. A projectd that
+   * never attaches is bounded by `attachTimeoutMs`, then falls through to the ack check (and the test's own timeout).
+   */
+  async settled(timeoutMs = 10_000, pollMs = 10, attachTimeoutMs = 60_000): Promise<void> {
+    const sleep = () => new Promise((r) => setTimeout(r, pollMs));
+    const attachBy = realClock.monotonicMs() + attachTimeoutMs;
+    while (this.acked() < this.written && !this.attached() && realClock.monotonicMs() < attachBy) await sleep();
+    const by = realClock.monotonicMs() + timeoutMs;
     while (this.acked() < this.written) {
-      if (waited >= timeoutMs) {
-        throw new Error(`PP_CLOCK: projectd acked ${this.acked()} of ${this.written} ticks after ${timeoutMs} ms`);
+      if (realClock.monotonicMs() >= by) {
+        throw new Error(
+          `PP_CLOCK: projectd acked ${this.acked()} of ${this.written} ticks after ${timeoutMs} ms` +
+            (this.attached() ? "" : " (its tick loop never attached)"),
+        );
       }
-      await new Promise((r) => setTimeout(r, pollMs));
-      waited += pollMs;
+      await sleep();
     }
   }
 
