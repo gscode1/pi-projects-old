@@ -13,7 +13,8 @@ import { realClock } from "../src/clock/index.ts";
 import { piEntry, resolvePiRoot } from "../src/host/launch.ts";
 import { LocalChildHost } from "../src/host/local.ts";
 import { prepareSpawn } from "../src/host/spawn-spec.ts";
-import type { ExitInfo, SpawnResult, ThreadType } from "../src/host/types.ts";
+import type { EnvInput } from "../src/host/launch.ts";
+import type { ExitInfo, SpawnResult, SpawnSpec, ThreadType } from "../src/host/types.ts";
 import { RpcBackend } from "../src/rpc/backend.ts";
 import { readTestHooks } from "../src/testing/hooks.ts";
 import { createTestProject, FAUX_MODEL, type TestProject } from "../src/testing/project.ts";
@@ -25,6 +26,8 @@ export interface PiChild {
   /** The host that spawned the child (its D70 (c-mac) observations are per instance). */
   host: LocalChildHost;
   agentDir: string;
+  /** What the child was launched with (03 §1.6: `launchContract(spec, model)`). */
+  spec: SpawnSpec;
   res: SpawnResult;
   channel: AgentChannel;
   backend: RpcBackend;
@@ -50,6 +53,10 @@ export interface SpawnPiOptions {
   thread?: ThreadType;
   /** Edits the child's `settings.json` before spawn (e.g. small compaction limits for S13). */
   settings?: (s: Record<string, unknown>) => void;
+  /** Extra keys in projectd's env (the child gets the 03 §1.4 allowlist of it). */
+  env?: Record<string, string>;
+  /** `auth.source` (D33); default `auth.json`. */
+  auth?: EnvInput;
 }
 
 let runSeq = 0;
@@ -60,7 +67,11 @@ export async function spawnPi(o: SpawnPiOptions = {}): Promise<PiChild> {
   const threadType = o.thread ?? (o.codeThread === true ? "code" : undefined);
   if (o.script !== undefined) project.writeScript(threadType === undefined ? "coordinator" : "t1", o.script);
   o.beforeSpawn?.(project);
-  const env = { ...project.env, PP_TEST_EXTENSIONS: ["pp-faux", ...(o.extensions ?? [])].join(",") };
+  const env = {
+    ...project.env,
+    ...o.env,
+    PP_TEST_EXTENSIONS: ["pp-faux", ...(o.extensions ?? [])].join(","),
+  };
   const runId = `01AGENTCH${++runSeq}`;
   const role =
     threadType === undefined
@@ -76,7 +87,7 @@ export async function spawnPi(o: SpawnPiOptions = {}): Promise<PiChild> {
       ppPackage: inject("piPackageEntry"),
       model: FAUX_MODEL,
       processEnv: env,
-      auth: { authSource: "auth.json" },
+      auth: o.auth ?? { authSource: "auth.json" },
     },
     readTestHooks(env),
   );
@@ -107,6 +118,7 @@ export async function spawnPi(o: SpawnPiOptions = {}): Promise<PiChild> {
     runId,
     host,
     agentDir: spec.agentDir,
+    spec,
     res,
     channel: new AgentChannel(res.agent),
     backend,

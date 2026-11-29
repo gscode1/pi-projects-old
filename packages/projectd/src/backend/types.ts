@@ -33,6 +33,12 @@ export interface BackendState {
   sessionFile: string | null;
 }
 
+/** One RPC `get_commands` entry (03 §1.6 check 5): an extension command, a prompt template or a skill. */
+export interface BackendCommand {
+  name: string;
+  source: string;
+}
+
 export interface SessionStats {
   input_tokens: number;
   output_tokens: number;
@@ -49,6 +55,7 @@ export interface ChildBackend {
   clearQueue(): Promise<CommandResult>;
   getState(): Promise<BackendState>;
   getSessionStats(): Promise<SessionStats>;
+  getCommands(): Promise<BackendCommand[]>;
   /** Closing stdin is the last polite stop step before signals (`stop.stdin_close`, 01 §3.5). */
   closeStdin(): void;
   /** Returns an unsubscribe function. */

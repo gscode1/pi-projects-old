@@ -1,19 +1,23 @@
 // The package hooks (03 §2.2): batch rule and post-terminal block (D21, D81), the raw-args cache (S21), compaction
-// cancel for the coordinator (D14), the nudge (D1) and the fetch-to-shell check (D74). The nudge is help, not
-// authority: projectd's settle check decides every run end (01 §4).
+// cancel for the coordinator (D14), the nudge (D1), the fetch-to-shell check (D74) and the path guard (D91). The
+// nudge is help, not authority: projectd's settle check decides every run end (01 §4).
 
-import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
+import { homedir } from "node:os";
+import { type ExtensionContext, getAgentDir } from "@earendil-works/pi-coding-agent";
 import type { RunLabelPayload } from "@pp/protocol";
 import type { PackageContext } from "../context.ts";
 import { type BatchState, isTerminalTool, toolCallsOf } from "./batch.ts";
 import { commandHash, FETCH_TO_SHELL_REASON, fetchHost, isFetchToShell } from "./fetch-to-shell.ts";
 import { nudgeText } from "./nudge.ts";
+import { guardRoots, isProtectedCall, PATH_GUARD_REASON } from "./path-guard.ts";
 
 export function installHooks(ctx: PackageContext): void {
   const { pi, channel, batch, run } = ctx;
   const coordinator = ctx.welcome.role === "coordinator";
   const label = (p: RunLabelPayload) => channel.event("run_label", p);
   let nudged = false;
+  const home = homedir();
+  const roots = guardRoots(getAgentDir(), home);
 
   pi.on("message_end", (event) => {
     const calls = toolCallsOf(event.message);
@@ -27,6 +31,9 @@ export function installHooks(ctx: PackageContext): void {
     if (reason !== undefined) {
       label({ kind: "terminal_reject", tool_call_id: id });
       return { block: true, reason, terminate: true };
+    }
+    if (isProtectedCall({ toolName: event.toolName, input: event.input, cwd: ectx.cwd, home }, roots)) {
+      return { block: true, reason: PATH_GUARD_REASON };
     }
     if (event.toolName === "bash") {
       const command = (event.input as { command?: unknown }).command;

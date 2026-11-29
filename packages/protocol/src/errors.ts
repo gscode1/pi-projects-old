@@ -7,6 +7,7 @@ export const ERROR_CODES = {
   E_STALE_RUN: { retryable: false, meaning: "wrong run_gen or after an accepted terminal tool" },
   E_TERMINAL_BATCH: { retryable: false, meaning: "sibling of a terminal tool in one batch" },
   E_FETCH_TO_SHELL: { retryable: false, meaning: "bash command pipes fetched text into a shell" },
+  E_PROTECTED_PATH: { retryable: false, meaning: "tool call targets the state dir, ~/.pi, the operator socket or pp" },
   E_NOT_DELIVERED: { retryable: false, meaning: "ack outside this dispatch" },
   E_NEEDS_REPLY: { retryable: false, meaning: "an origin=operator id listed by a tool other than reply" },
   E_NO_OBLIGATION: { retryable: false, meaning: "report(waiting) without obligation" },

@@ -54,3 +54,26 @@ jobs:
       - run: pnpm exec vitest run --project t1 packages/projectd/test/s15d-other-uid.test.ts
         env:
           PP_S15D: "1"
+
+  s10-release:
+    # Plan M3-5 / 03 §1.6 check 3: S10 on a release build (no pp-faux, release argv) with a local mock HTTP provider
+    # via `models.json`. The test is skipped without PP_S10_RELEASE=1.
+    name: S10 release build (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm build:release
+      - run: pnpm exec vitest run --project t1 packages/projectd/test/s10-release.test.ts
+        env:
+          PP_S10_RELEASE: "1"
