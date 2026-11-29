@@ -208,6 +208,12 @@ Identity fields (provisional; `04-interfaces.md` owns the final schemas):
     resumed, M operations uncertain" (chat and push) (G3).
 11. **Open the operator socket, start the tick.** `safe` mode skips the tick's ladder and all deliveries.
 
+**Implementation (M5-5, D152-D155).** Steps 4-5 and 9 for threads are `recover/threads.ts` (the coordinator's stay in
+`coord/recover.ts`; both reap through `recover/reap.ts`), run right after the operator socket opens so a message sent
+during recovery is stored and answered (FS-15); steps 6-8 beyond the `files_put` and workspace reconcilers are in
+`recover/sweep.ts`; step 10 is `postStartupNotice`. Safe mode on a store failure is `recover/safe.ts` behind a guard on
+`Txns`, retried by the tick every `safe.retry`.
+
 **Store failure (P19).** Any write error (`SQLITE_FULL`, `IOERR`, `BUSY` after the busy timeout; not
 `SQLITE_CONSTRAINT`, which is `E_INTERNAL`, §1.4) → `safe` mode: no
 deliveries, no ladder actions, no external effects; tool calls return `E_STORE`; one line on stderr and one direct ntfy
@@ -707,6 +713,13 @@ the same PR. † = no writer yet: the `detail` shown is the target shape, and th
 | `digest_flush` | `coordinator` | `{reason, members, merged}` (`event_id` = the digest); `reason` is a 01 §5.3 trigger, `max_hints` or `window` | a flush puts due hints into the digest (§1.2, D106) |
 | `events_requeued` | owner | `{dispatch_id, cause, attributable, requeued, dead}` | T-run-end, when unacked events go back to `queued` or `dead` (§1.1, D61) |
 | `event_dead` | target | `{attempts, kind}` (`event_id` column) | an event reaching `dead`, with its operator notice (§1.1, D61) |
+| `stale_pgid` | run id | `{row}` (the `child_pgids` id) | startup step 4: a recorded group whose identity could not be proven, left alone (§3, D152) |
+| `unkillable` | run id | `{thread, survivors}` | a run whose group survived SIGKILL: stays `ending`, slot held (§3, D40, D152) |
+| `launch_stranded` | thread id | `{why}` | an admission that committed but whose caller then failed (disk full): the run is ended `never_started` (D153) |
+| `outbox_reconciled` | — | `{requeued, uncertain}` | startup step 6, `sending` push rows (D152) |
+| `expiries_deferred` | — | `{waits, reminders, until}` | startup step 8: wait expiries and reminders already due moved to now + 5 min |
+| `worktree_orphaned` | path | — | startup step 7: a worktree dir no `workspaces` row names (never deleted) |
+| `safe_entered`, `safe_exited` | — | `{cause}` | `safe` mode on a store write failure, entry and the first write that works again (§4, D154) |
 | `daemon_start` | boot id | `{pid, crash_start, crash_starts_in_window, enter_safe}` | startup step 3 |
 | `version_change` | — | `{key, from, to}` (`pkg_version` \| `pi_version`) | startup (§6.4) |
 | `clock_gap` | — | `{kind: skew \| stall, dm_ms, dw_ms}` | `int.gap` (01 §6) |

@@ -53,7 +53,7 @@ export async function recoverCoordinator(d: RecoverDeps): Promise<void> {
     });
     d.txns.tx("reap", (db) => {
       db.prepare(
-        `UPDATE thread_runs SET run_state = 'ended', pending_action = NULL, end_cause = 'projectd_restart', ended_at = ?,
+        `UPDATE thread_runs SET run_state = 'ended', pending_action = NULL, action_since = NULL, end_cause = 'projectd_restart', ended_at = ?,
            proc_status = ? WHERE id = ?`,
       ).run(d.clock.wallMs(), reap.verdict, r.id);
       for (const [rowId, v] of reap.shells) {

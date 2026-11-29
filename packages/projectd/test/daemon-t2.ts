@@ -6,9 +6,19 @@ import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { OperatorClient, socketPathFor } from "@pp/cli/client";
 import Database from "better-sqlite3";
+import { randomUUID } from "node:crypto";
 import { inject, onTestFinished } from "vitest";
 import { realClock } from "../src/clock/index.ts";
-import type { TestProject } from "../src/testing/project.ts";
+import { createTestProject, type TestProject, type TestProjectConfig } from "../src/testing/project.ts";
+import { tempDir } from "./helpers.ts";
+
+/**
+ * A throwaway project with its own id: the operator socket path is keyed by it (macOS: under TMPDIR), so two test
+ * files that each run a daemon at the same time would otherwise share `t2` and collide.
+ */
+export function daemonProject(prefix: string, config: TestProjectConfig = {}): TestProject {
+  return createTestProject(tempDir(prefix), { ...config, projectId: `d${randomUUID().slice(0, 8)}` });
+}
 
 export interface DaemonRun {
   child: ChildProcess;

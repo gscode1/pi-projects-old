@@ -166,16 +166,8 @@ function closeRun(
   for (const x of dispatches)
     settleDispatch(ctx, { dispatchId: x.id, cause: "restart", deadAfterAttempts: d.deadAfterAttempts });
   db.prepare(
-    "UPDATE thread_runs SET proc_status = ?, pending_action = NULL, end_cause = 'projectd_restart', ended_at = ? WHERE id = ?",
+    "UPDATE thread_runs SET proc_status = ?, pending_action = NULL, action_since = NULL, end_cause = 'projectd_restart', ended_at = ? WHERE id = ?",
   ).run(procStatus(verdict), now, r.id);
-  if (r.pending_action !== null) {
-    writeAudit(db, clock, {
-      actor: "projectd",
-      action: "action_done",
-      subject: r.thread_id,
-      detail: { action: r.pending_action, recovered: true },
-    });
-  }
   setRunState(db, clock, r.id, null, "ended", `projectd_restart:${verdict}`);
   db.prepare(
     "UPDATE child_pgids SET status = 'reaped', ended_at = ? WHERE thread_run_id = ? AND kind = 'cgroup' AND status = 'alive'",

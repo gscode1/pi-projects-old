@@ -6,9 +6,7 @@ import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { terminal, tool } from "@pp/faux/script";
 import { describe, expect, it } from "vitest";
-import { createTestProject } from "../src/testing/project.ts";
-import { alive, rows, startProjectd, until } from "./daemon-t2.ts";
-import { tempDir } from "./helpers.ts";
+import { alive, daemonProject, rows, startProjectd, until } from "./daemon-t2.ts";
 
 const REPLY = terminal("reply", { event_ids: "$delivered", text: "all done", kind: "info" }, "r0");
 const START = tool("thread_start", { title: "Read the docs", type: "readonly", brief: "Read them." }, "s1");
@@ -22,7 +20,7 @@ const CASES = [
 
 describe("FS-3: kill -9 between effect and commit", () => {
   it.each(CASES)("PP_FAULT=$point", { timeout: 90_000 }, async (c) => {
-    const project = createTestProject(tempDir("pp-fs3-"));
+    const project = daemonProject("pp-fs3-");
     // pp-faux's cursor survives a respawn, so the second process goes on with the next step: each call that may be
     // killed is scripted twice, and the second is the redelivery whose identity must find the first (02 §2).
     project.writeScript("coordinator", { steps: c.thread ? [START, START, REPLY] : [REPLY, REPLY] });
@@ -37,7 +35,12 @@ describe("FS-3: kill -9 between effect and commit", () => {
     const first = await startProjectd(project, { PP_FAULT: c.point });
     const client = await first.client();
     await client.call("message.send", { text: "please do it", client_msg_id: "m-1" }).catch(() => undefined);
-    expect((await first.exited).signal).toBe("SIGKILL");
+    const ended = await first.exited;
+    expect({
+      signal: ended.signal,
+      code: ended.code,
+      stderr: ended.signal === "SIGKILL" ? "" : first.stderr().slice(-600),
+    }).toMatchObject({ signal: "SIGKILL" });
     const orphans = rows<{ pid: number }>(project, "SELECT pid FROM thread_runs WHERE pid IS NOT NULL").map(
       (r) => r.pid,
     );
@@ -71,9 +74,10 @@ describe("FS-3: kill -9 between effect and commit", () => {
       expect(rows(project, "SELECT status FROM operations WHERE tool = 'files_put'")).toEqual([{ status: "done" }]);
     }
     // The dead daemon's runs are all ended by recovery, and none of its children is still there.
-    expect(
-      rows(project, "SELECT count(*) AS n FROM thread_runs WHERE role = 'thread' AND run_state <> 'ended'"),
-    ).toEqual([{ n: 0 }]);
+    await until(
+      () => rows(project, "SELECT 1 FROM thread_runs WHERE role = 'thread' AND run_state <> 'ended'").length === 0,
+      "no thread run left holding a slot",
+    );
     await until(() => orphans.every((p) => !alive(p)), "the first daemon's children gone", 30_000);
     if (c.file) {
       // The slot a crashed run held was freed by this row's recovery, not by waiting: its run ended `projectd_restart`.
