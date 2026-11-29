@@ -28,6 +28,7 @@ import { acceptOperatorMessage } from "../src/inbox/events.ts";
 import { settleDispatch } from "../src/inbox/settle.ts";
 import { Logger } from "../src/log/logger.ts";
 import { Operations } from "../src/ops/operations.ts";
+import { systemProcessTable } from "../src/os/proc.ts";
 import { RpcBackend } from "../src/rpc/backend.ts";
 import { openProjectDb } from "../src/store/db.ts";
 import { Txns } from "../src/store/txn.ts";
@@ -76,13 +77,19 @@ function rssKiB(pids: number[]): Map<number, number> {
   return out;
 }
 
-function groupAlive(pgid: number): boolean {
+/**
+ * Whether a recorded group of ours is still alive. A 30 min run records thousands of groups, and the OS reuses their
+ * numbers: a live group whose leader pid now has another start time is someone else's (a reused pgid has a new leader;
+ * it cannot be taken while our group still has members).
+ */
+function groupAlive(g: { pgid: number; start: number }): boolean {
   try {
-    process.kill(-pgid, 0);
-    return true;
+    process.kill(-g.pgid, 0);
   } catch {
     return false;
   }
+  const leader = systemProcessTable.get(g.pgid);
+  return leader === undefined || leader.startMs === g.start;
 }
 
 function p95(xs: number[]): number {
@@ -92,7 +99,7 @@ function p95(xs: number[]): number {
 
 describe("S18: coordinator + 2 threads", () => {
   it(
-    `3 concurrent children for ${SOAK_MS / 1000} s, then ${SPAWNS} spawns`,
+    `3 concurrent children for ${SOAK_MS / 1000} s, at least ${SPAWNS} spawns`,
     { timeout: SOAK_MS + 300_000 },
     async () => {
       const project = createTestProject(tempDir("pp-s18-"), { toml: "[threads]\nmax_running = 2\n" });
@@ -322,12 +329,18 @@ describe("S18: coordinator + 2 threads", () => {
         expect(report.child_rss_max_mb).toBeLessThanOrEqual(300);
       }
       // 0 leaked pgids: every child and every bash group recorded is gone.
-      const pgids = [
-        ...(db.prepare("SELECT pgid FROM thread_runs WHERE pgid IS NOT NULL").all() as { pgid: number }[]),
-        ...(db.prepare("SELECT pgid FROM child_pgids WHERE pgid IS NOT NULL").all() as { pgid: number }[]),
-      ].map((r) => r.pgid);
-      expect(pgids.length).toBeGreaterThan(SPAWNS);
-      expect(pgids.filter(groupAlive)).toEqual([]);
+      const groups = [
+        ...(db.prepare("SELECT pgid, pid_start AS start FROM thread_runs WHERE pgid IS NOT NULL").all() as {
+          pgid: number;
+          start: number;
+        }[]),
+        ...(db.prepare("SELECT pgid, leader_start AS start FROM child_pgids WHERE pgid IS NOT NULL").all() as {
+          pgid: number;
+          start: number;
+        }[]),
+      ];
+      expect(groups.length).toBeGreaterThan(SPAWNS);
+      expect(groups.filter(groupAlive).map((g) => g.pgid)).toEqual([]);
       expect(db.prepare("SELECT count(*) AS n FROM thread_runs WHERE run_state <> 'ended'").get()).toEqual({ n: 0 });
       db.close();
     },
