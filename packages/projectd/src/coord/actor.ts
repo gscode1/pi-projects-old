@@ -50,6 +50,7 @@ import { recordTurnUsage } from "../trace/usage.ts";
 import { loadHandoff, loadMemory } from "./context.ts";
 import { loadPromptEvents, renderDispatchPrompt } from "./prompt.ts";
 import { filesCoordinatorHandlers } from "../files/handlers.ts";
+import { memoryCoordinatorHandlers } from "../memory/coordinator.ts";
 import { CoordinatorTools, type ToolRun } from "./tools.ts";
 
 export type CoordState =
@@ -153,6 +154,7 @@ export class CoordinatorActor {
           filesDir: d.paths.files,
           quotaBytes: () => d.config.sizeBytes("files.quota_bytes"),
         }),
+        ...memoryCoordinatorHandlers(d),
       ]),
     });
   }
