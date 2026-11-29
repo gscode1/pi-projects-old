@@ -1,6 +1,6 @@
 # Orchestrator state (pi-projects)
 
-This file is the orchestrator session's durable memory. Read it first after a context reset or a new session.
+This file is the orchestrator session's durable memory (paths below are relative to docs/). Read it first after a context reset or a new session.
 Keep it short. Details live in the files it links to, never in chat.
 
 ## Rules for the orchestrator session
@@ -47,6 +47,16 @@ Produce the FINAL implementation plan. Resolve every blocker and issue with suba
 (the orchestrator decides and records each choice with a rationale). At the end, have Fable at medium effort review it,
 then fold in its feedback.
 
+## Mandate (operator, 2026-11-29 12:41)
+After the Fable review and finalisation, run a few Opus issue-finding agents on the final plan and address every finding.
+Then implementation is APPROVED: implement all of v1 per docs/plan.md, following the AGENT.md workflow
+(issue → worktree → PR → checks → squash merge), and test end to end. Critical or important decisions go to Fable
+(Agent model "fable"), NOT to the operator. Record each Fable ruling in design/00-decisions.md.
+
+## Operator directive (12:57)
+Ignore time and effort estimates: coding agents implement this in about a day. Gates are about quality only. Anything deferred only to save time
+comes back into v1 (D59).
+
 ## Pipeline
 1. 00-consolidated.md (Opus) + 06-pi-subagents.md (Opus): in flight.
 2. Theme resolution docs in `design/` (Opus, parallel): run-state machine + watchdog; crash consistency + store;
@@ -79,6 +89,24 @@ then fold in its feedback.
 - 06-evals done: custom `pp eval` on vitest + vitest-evals (as pi-mono packages/evals), pi-ai faux provider; tiers T1-T5;
   32 scenarios (70/30 held-out); 5 repeats per arm, paired bootstrap; ~24 eng-days; ~$250 first baseline. Requirements sent to 04
   (test hooks must be impossible in release builds).
+
+- 04-interfaces done (24 tools, 22 CLI cmds, 98 config keys, 33 error codes); D46-D53 recorded.
+- Repo: public https://github.com/gscode1/pi-projects (initial commit d573541 on main). All docs under docs/. AGENT.md (+CLAUDE.md → @AGENT.md)
+  follows the cela workflow: issue → worktree → PR, so the main checkout gets no commits.
+- Issue #1, worktree ../worktrees/pi-projects-plan (branch 1-plan-rev3): plan.md (Opus) + prd rev 3 (Opus) running in parallel.
+  Next: verify both → Fable medium review → docs/reviews/07-fable.md → fold in → PR closes #1.
+
+- plan.md + prd rev 3 committed (19ca24d). Fable review: docs/reviews/07-fable.md (1 B/13 Ma/14 Mi), verdict "architecture right, 14 wk
+  committed". Rulings are binding. The Opus apply agent is folding them in (docs/reviews/07-fable-applied.md). Next: 3 Opus issue hunters.
+
+- Fable fold-in done (27/28; FB16 not adopted because of D59). Counts: 23 role tools, 69 issues, 29 probes (14 stage A + 15 stage B), 32 scenarios,
+  FS-1..18. No time estimates anymore (D59). Next: 3 Opus hunters → docs/reviews/09-hunt-*.md → fixer → PR.
+
+- Hunts done: A 29 (2B), B 27 (1B), C 21 (3 HIGH; faux cost=0, faux scripting across respawn, fake-clock gap detection). Opus fixer is applying them
+  → 09-hunt-applied.md. Then CRITICAL new decisions go to Fable, then commit, PR, merge, M0.
+
+- Hunt fixes D60-D81 committed; Fable critical rulings (all AMEND) applied: docs/reviews/10-fable-critical.md. 72 issues, 29 probes, FS-1..19.
+  Next: PR for #1, merge, then M0 spike (stage A, 14 probes gate M2; M1 in parallel).
 
 ## Decisions (operator)
 - Delegated to orchestrator ("find best solution"); see design/00-decisions.md.

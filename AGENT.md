@@ -8,9 +8,9 @@ Status: design only, nothing is built yet. Read `docs/plan.md` first, once it ex
 
 ## Toolchain
 
-- Pin exact versions of pi (`@mariozechner/pi-coding-agent` 1.7.0 and its `pi-ai`/`pi-agent` packages) and of the SQLite binding. Upgrade only on purpose, and rerun the spike probes when you do.
+- Pin exact versions of pi (`@earendil-works/pi-coding-agent` 1.7.0 and its `pi-ai`/`pi-agent` packages), of the SQLite binding, and of `typebox` at pi's own version (1.3.27, D79). Upgrade only on purpose, and rerun the spike probes when you do.
 - The check command (it must pass before any PR) is defined in M1. Until then, every PR states which checks ran.
-- Tests must not depend on run order, fixed ports, paths outside a temp dir, the real clock, or global state that is left unreset. Use the injectable clock (`PP_CLOCK`) and the pi-ai faux provider. Give every test a timeout so a hang fails the test.
+- Tests must not depend on run order, fixed ports, paths outside a temp dir, the real clock, or global state that is left unreset. Use the injectable clock (`PP_CLOCK`, lockstep ticks) and the `pp-faux` extension over pi-ai's faux core (D78). Give every test a timeout so a hang fails the test.
 - Eval tiers and when they run are in `docs/design/06-evals.md`. A change to prompts, tools, limits or the model runs the T3 smoke run and reports baseline vs candidate.
 
 ## Git workflow (mandatory)
@@ -40,7 +40,7 @@ Status: design only, nothing is built yet. Read `docs/plan.md` first, once it ex
 - Never commit `.env` files, keys, tokens, credentials or `auth.json`. Never print or log secret values.
 - Provider credentials stay in the per-child `auth.json` symlink. They never go into a thread's bash environment or into MCP server environments.
 - Tests use temp state dirs (`XDG_DATA_HOME` pointed at a temp dir) and the faux provider. Never run tests against a real project's state dir or the user's `~/.pi/agent`.
-- Test-only hooks (faux provider, `PP_FAULT`, the TTY-gate bypass) must be impossible to enable in a release build.
+- Test-only hooks (`pp-faux`, `pp-chaos`, `PP_CLOCK`, `PP_FAULT`, `PP_TEST_FAUX_DIR`, `PP_BOOT_ID`, `pp eval`) must be impossible to enable in a release build (D53).
 
 ## Working as an AI agent
 
