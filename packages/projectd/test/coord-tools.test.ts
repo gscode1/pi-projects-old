@@ -3,7 +3,7 @@
 // identical repeat, the ack rule on tools that arrive with M4 (FS-14's `E_NEEDS_REPLY`), and event-block escaping.
 
 import { describe, expect, it } from "vitest";
-import type { ChildRequest } from "../src/agent/channel.ts";
+import type { ChildRequest, RequestOutcome } from "../src/agent/channel.ts";
 import { loadPromptEvents, type PromptEvent, renderDispatchPrompt, renderEvent } from "../src/coord/prompt.ts";
 import { CoordinatorTools, type ToolRun } from "../src/coord/tools.ts";
 import { commitDispatch } from "../src/inbox/dispatch.ts";
@@ -47,7 +47,7 @@ function setup() {
   const call = (m: string, args: unknown, o: { raw?: unknown } = { raw: args }) => {
     const p: ChildRequest["p"] = { tool_call_id: `c${++n}`, args };
     if (o.raw !== undefined) p["raw_args"] = o.raw;
-    return tools.handle({ id: n, m, p });
+    return tools.handle({ id: n, m, p }) as RequestOutcome;
   };
   return {
     s,

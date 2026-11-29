@@ -3,7 +3,7 @@
 // filter (a git sha passes), and the proposal lifecycle with `memory.proposal_ttl`.
 
 import { describe, expect, it } from "vitest";
-import type { ChildRequest } from "../src/agent/channel.ts";
+import type { ChildRequest, RequestOutcome } from "../src/agent/channel.ts";
 import { loadMemory } from "../src/coord/context.ts";
 import { CoordinatorTools, type ToolRun } from "../src/coord/tools.ts";
 import { commitDispatch } from "../src/inbox/dispatch.ts";
@@ -46,7 +46,7 @@ function setup() {
   let n = 0;
   const call = (m: string, args: unknown) => {
     const p: ChildRequest["p"] = { tool_call_id: `c${++n}`, args };
-    return tools.handle({ id: n, m, p });
+    return tools.handle({ id: n, m, p }) as RequestOutcome;
   };
 
   // A thread run with its own dispatch: the scope of its `propose_fact` operations.

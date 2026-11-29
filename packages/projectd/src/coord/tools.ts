@@ -39,7 +39,8 @@ export interface ToolRun {
 
 /**
  * A role-tool handler registered by the module that owns the tool (D105): it runs after authorization, the schema
- * checks and run fencing, and is synchronous like every coordinator tool call (one transaction).
+ * checks and run fencing. Most are synchronous (one transaction); one that must read outside a transaction first
+ * (`thread_start`'s `inspect`, D68) returns a promise and re-checks the run inside its transaction (D116).
  */
 export type CoordinatorToolHandler = (args: Readonly<Record<string, unknown>>, run: ToolRun) => unknown;
 
@@ -68,6 +69,12 @@ function schemaError(name: string, schema: (typeof TOOLS)[ToolName]["args"], val
   return errorBody("E_SCHEMA", `${name} ${what} do not match the schema${where}`);
 }
 
+function toolFailure(err: unknown): RequestOutcome {
+  if (err instanceof PpError) return { ok: false, e: err.toBody() };
+  if (err instanceof StoreWriteError) return fail("E_STORE", err.message);
+  throw err;
+}
+
 export class CoordinatorTools {
   private readonly d: CoordinatorToolsDeps;
 
@@ -75,8 +82,11 @@ export class CoordinatorTools {
     this.d = d;
   }
 
-  /** The `AgentChannel` request handler of a coordinator child. Synchronous: each call is one transaction. */
-  handle(req: ChildRequest): RequestOutcome {
+  /**
+   * The `AgentChannel` request handler of a coordinator child. Each call is one transaction; it is synchronous unless
+   * the tool's handler returns a promise (D116).
+   */
+  handle(req: ChildRequest): RequestOutcome | Promise<RequestOutcome> {
     if (!isToolName(req.m)) return fail("E_UNKNOWN_METHOD", `unknown method ${req.m}`);
     const name = req.m;
     if (!(ROLE_TOOLS.coordinator as readonly string[]).includes(name)) {
@@ -95,15 +105,17 @@ export class CoordinatorTools {
     if (spec.terminal && (req.p.raw_args === undefined || !Value.Check(spec.args, req.p.raw_args))) {
       return { ok: false, e: schemaError(name, spec.args, req.p.raw_args, "raw arguments") };
     }
-    try {
-      const r = this.call(name, args as Readonly<Record<string, unknown>>, run);
+    const accepted = (r: unknown): RequestOutcome => {
       if (spec.terminal) run.terminalAccepted = true;
       return { ok: true, r };
+    };
+    let r: unknown;
+    try {
+      r = this.call(name, args as Readonly<Record<string, unknown>>, run);
     } catch (err) {
-      if (err instanceof PpError) return { ok: false, e: err.toBody() };
-      if (err instanceof StoreWriteError) return fail("E_STORE", err.message);
-      throw err;
+      return toolFailure(err);
     }
+    return r instanceof Promise ? r.then(accepted, toolFailure) : accepted(r);
   }
 
   private call(name: ToolName, args: Readonly<Record<string, unknown>>, run: ToolRun): unknown {
