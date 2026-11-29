@@ -117,6 +117,8 @@ export class ThreadActor {
   private child: Child | undefined;
   private run: Run | undefined;
   private phase: ActorPhase = "launching";
+  /** `thread_cancel` came while the child was still being spawned: the launch ends it instead of dispatching. */
+  private cancelRequested = false;
 
   constructor(d: ThreadActorDeps, admitted: Admitted) {
     this.d = d;
@@ -146,6 +148,22 @@ export class ThreadActor {
 
   drain(): Promise<void> {
     return this.chain;
+  }
+
+  /**
+   * T24 for a thread with a child, inside the cancel transaction (D117): projectd takes the child (its dispatch settles
+   * as a stop, never counted) and the returned function ends it after the commit, resolving once it is reaped. A
+   * child projectd already owns is ending on its own path (its successor sees the thread `cancelled`, D71); a spawn
+   * in progress ends its child itself.
+   */
+  cancel(db: Db): () => Promise<void> {
+    this.cancelRequested = true;
+    const child = this.child;
+    if (child === undefined || child.owned) return () => this.drain();
+    if (this.run !== undefined) this.settle(db, this.run.dispatchId, "operator_stop");
+    this.run = undefined;
+    this.markOwned(db, child, "cancel");
+    return () => this.enqueue("cancel", () => this.endChild(child, "cancel", { clean: false }, { kind: "none" }));
   }
 
   /** The dispatch in progress (tool scope and fence), or undefined between runs and once projectd owns the child. */
@@ -202,6 +220,8 @@ export class ThreadActor {
              ended_at = ? WHERE id = ?`,
         ).run(clock.wallMs(), a.runId);
         setRunState(db, clock, a.runId, null, "ended", "spawn_failed");
+        // A thread cancelled meanwhile stays cancelled; its failed spawn says nothing about the project.
+        if (this.cancelRequested) return;
         writeAudit(db, clock, {
           actor: "projectd",
           action: "launch_rejected",
@@ -255,6 +275,10 @@ export class ThreadActor {
       owned: false,
     };
     this.child = child;
+    if (this.cancelRequested) {
+      txns.tx("run_end", (db) => this.markOwned(db, child, "cancel"));
+      return this.endChild(child, "cancel", { clean: false }, { kind: "none" });
+    }
     backend.onEvent((e) => void this.enqueue(`rpc.${e.type}`, () => this.onBackendEvent(child, e)));
     child.channel.onEvent((m, p) => void this.enqueue(`agent.${m}`, () => this.onAgentEvent(child, m, p)));
     child.channel.setRequestHandler(
