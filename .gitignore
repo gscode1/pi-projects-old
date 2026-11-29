@@ -1,0 +1,10 @@
+node_modules/
+dist/
+.env
+.env.*
+*.log
+.remember/
+.claude/
+.DS_Store
+*.tsbuildinfo
+auth.json
