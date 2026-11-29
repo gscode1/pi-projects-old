@@ -21,6 +21,10 @@ import type { CardEnv } from "./cards/env.ts";
 import { expireWaits } from "./cards/expiry.ts";
 import { CoordinatorActor } from "./coord/actor.ts";
 import { reconcileFilesPuts, sweepFilesTmp } from "./files/recover.ts";
+import { postStartupNotice, recoverRuns } from "./recover/index.ts";
+import { directNtfy } from "./recover/notify.ts";
+import { SafeMode } from "./recover/safe.ts";
+import { auditOrphanWorktrees, deferDueExpiries, reconcileOutbox, sweepAgentDirs } from "./recover/sweep.ts";
 import { restartCard } from "./cards/thread-tools.ts";
 import { reportRunEnd } from "./thread/report/outcomes.ts";
 import { fireDueTimers } from "./timers/fire.ts";
@@ -30,7 +34,7 @@ import { webFetchLimits } from "./webfetch/handler.ts";
 import { LocalWorkspaceProvider } from "./workspace/local.ts";
 import { worktreesDir } from "./workspace/names.ts";
 import { WorkspaceService } from "./workspace/service.ts";
-import { ensureProjectRow, recoverCoordinator } from "./coord/recover.ts";
+import { ensureProjectRow } from "./coord/recover.ts";
 import { installCrashHandlers } from "./log/crash.ts";
 import { type Level, Logger, safe, type LogSink } from "./log/logger.ts";
 import { FileSink, StderrSink, writeCrashFile } from "./log/sinks.ts";
@@ -297,6 +301,26 @@ export async function main(argv: readonly string[], env: Env): Promise<number> {
     operatorSocketPath({ platform: process.platform, env, uid: process.getuid?.() ?? 0, projectId: args.project });
   const lastMessage = db.prepare("SELECT max(id) AS id FROM messages").get() as { id: string | null };
   const ids = createIdGen(clock, undefined, lastMessage.id === null ? {} : { after: lastMessage.id });
+  // `safe` mode on a store failure (02 §4, D154): every `Txns` transaction answers `E_STORE` while it holds.
+  const push = () => config.boolean("channels.ntfy.enabled");
+  const opsockRef: { current?: OperatorSocket } = {};
+  const safeMode = new SafeMode({
+    db,
+    clock,
+    ids,
+    push,
+    retryMs: config.durationMs("safe.retry"),
+    notify: directNtfy(() => ({
+      enabled: config.boolean("channels.ntfy.enabled"),
+      url: config.string("channels.ntfy.url"),
+      topic: config.string("channels.ntfy.topic"),
+      tokenFile: config.string("channels.ntfy.token_file"),
+    })),
+    stderr: err,
+    onOutbound: () => opsockRef.current?.notifyOutbound(),
+    onChange: (active, cause) => logger.error(active ? "safe.entered" : "safe.exited", { cause: safe(cause) }),
+  });
+  txns.setGuard(safeMode);
   // A registered project gets its `project` row on the first start; an unregistered one runs without a coordinator.
   const registered = ensureProjectRow(db, paths.indexDb, args.project, clock);
   const projectRow = db.prepare("SELECT root, vcs FROM project WHERE id = 1").get() as
@@ -323,6 +347,7 @@ export async function main(argv: readonly string[], env: Env): Promise<number> {
         clock,
         ids,
         projectId: args.project,
+        safeActive: () => safeMode.active,
       },
       methods: addCardMethods(
         withDaemonStop(
@@ -345,25 +370,42 @@ export async function main(argv: readonly string[], env: Env): Promise<number> {
     releaseInstanceLock();
     return EXIT.config;
   }
+  opsockRef.current = opsock;
   logger.info("opsock.listening", { path: safe(socketPath) });
 
-  // 02 §4 steps 6-7 for `files_put` (D104): settle rows a crash left pending, then drop orphaned temp files.
-  reconcileFilesPuts({ db, txns, clock, ops, filesDir: paths.files });
-  sweepFilesTmp({ db, filesDir: paths.files });
+  // 02 §4 steps 4, 5 and 9 (D152): every child the previous projectd left is reaped and its run closed, in safe mode
+  // too. The socket is already open, so an operator message sent from here on is stored and answered (FS-15).
+  const recovery = await recoverRuns({
+    db,
+    txns,
+    clock,
+    ids,
+    host,
+    deadAfterAttempts: config.number("events.dead_after_attempts"),
+    graceMs: config.durationMs("stop.term_grace"),
+    reapMs: config.durationMs("stop.reap_confirm"),
+    confirmMs: config.durationMs("stop.unkillable_after"),
+    agentsDir: paths.agents,
+    push,
+    onOutbound: () => opsock.notifyOutbound(),
+  });
+  db.prepare("UPDATE project SET safe = ? WHERE id = 1").run(boot.enterSafe ? 1 : 0);
+  logger.info("recovered", { ...recovery });
+
+  // Steps 6-8. `safe` mode makes no external effects, so the file and workspace reconcilers wait for a normal start.
+  if (!boot.enterSafe) {
+    // `files_put` (D104): settle rows a crash left pending, then drop orphaned temp files.
+    reconcileFilesPuts({ db, txns, clock, ops, filesDir: paths.files });
+    sweepFilesTmp({ db, filesDir: paths.files });
+  }
+  reconcileOutbox(txns, clock);
+  deferDueExpiries(txns, clock);
+  sweepAgentDirs(db, clock, paths.agents);
+  auditOrphanWorktrees(db, clock, worktreesDir(dataRoot(env), args.project));
 
   // The coordinator (01 §2): recovered `down`, then started by the first deliverable event. `safe` mode makes no
   // deliveries (02 §4 step 11), so it gets no coordinator.
   if (registered && projectRow !== undefined && !boot.enterSafe) {
-    await recoverCoordinator({
-      db,
-      txns,
-      clock,
-      ids,
-      host,
-      deadAfterAttempts: config.number("events.dead_after_attempts"),
-      graceMs: config.durationMs("stop.term_grace"),
-      reapMs: config.durationMs("stop.reap_confirm"),
-    });
     const auth: EnvInput = {
       authSource: config.string("auth.source") === "env" ? "env" : "auth.json",
       authEnvKeys: config.get("auth.env_keys") as string[],
@@ -465,11 +507,32 @@ export async function main(argv: readonly string[], env: Env): Promise<number> {
     logger.info("coordinator.disabled", { registered, safe: boot.enterSafe });
   }
 
+  // Step 10 (G3): one post after an unclean stop, once every reconciler has run.
+  postStartupNotice(
+    db,
+    clock,
+    { db, clock, ids, push: push(), onOutbound: () => opsock.notifyOutbound() },
+    {
+      crashStart: boot.crashStart,
+      enteredSafe: boot.enterSafe,
+      recovery,
+      uncertainOps: (
+        db.prepare("SELECT count(*) AS n FROM operations WHERE status = 'uncertain'").get() as { n: number }
+      ).n,
+    },
+  );
+
   let sweeping = false;
   // A waiting `replies.pull` re-checks each tick too, so a writer that forgets `notifyOutbound` costs latency only.
   const stopTicks = (testTicks ?? intervalTicks)(tickMs)(() => {
     onTick();
-    // With threads the scheduler's tick polls the shell rows (D70); without them (safe mode) nothing else would.
+    // `safe` mode (02 §4 step 11): no ladder, no deliveries, no timers; only the shell poll and the store retry run.
+    // The scheduler's tick polls the shell rows (D70) itself, so it is polled here only when that tick is skipped.
+    if (safeMode.tick() || boot.enterSafe) {
+      void shells.poll();
+      opsock.notifyOutbound();
+      return;
+    }
     if (threads === undefined) void shells.poll();
     if (threads !== undefined) {
       try {
