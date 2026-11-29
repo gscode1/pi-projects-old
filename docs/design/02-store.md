@@ -117,7 +117,8 @@ Identity fields (provisional; `04-interfaces.md` owns the final schemas):
 ## 3. Child process records
 
 - **Run token** = `thread_runs.id` (a 128-bit ULID). It names the child's agent dir `agents/<id>/`, which appears in
-  argv as `--agent-dir`. That path is the identity a process-table scan looks for.
+  argv as `--agent-dir`. pi overwrites its process title, so argv does not show it; pi exports it as
+  `PI_CODING_AGENT_DIR`, which the best-effort orphan check of 03 §1.1 reads (Linux).
 - **Slot.** A thread holds a slot exactly while it has a `thread_runs` row with `run_state <> 'ended'` (01 glossary).
   There is no separate slot column; the count is an indexed query inside the admission transaction.
 - **Launch handshake (01 T-admit, T-spawn):**
@@ -130,8 +131,10 @@ Identity fields (provisional; `04-interfaces.md` owns the final schemas):
      `/proc/sys/kernel/random/boot_id`; macOS: `sysctl kern.bootsessionuuid`); `alive`; operation `done`.
   4. If `spawn()` throws: one transaction sets `proc_status='never_started'`, `run_state='ended'`, op `failed`, which
      releases the slot.
-- **Crash between 2 and 3:** at startup each `spawning` row is looked up by a process-table scan (same uid, argv
-  contains `agents/<id>`): a match is recorded and reaped; no match → `never_started`.
+- **Crash between 2 and 3:** the child loses its agent stream and exits by the package's fd-3 EOF rule (03 §2.1
+  step 4, spike S22). At startup each `spawning` row is also looked up by the best-effort orphan check of 03 §1.1
+  (same uid, `pi` title, `PI_CODING_AGENT_DIR` = `agents/<id>`; Linux only): a match is recorded and reaped; no match
+  → `never_started`.
 - **Bash shells (D6, D35), register before run.** The package's bash override (owned by 03 §2.1) spawns each command
   detached, with the shell's fd 3 replaced by a gate pipe the package holds; the shell blocks on the gate. The package
   sends `shell_start {tool_call_id, pgid}` on the agent stream. projectd reads the leader's start time itself, commits a
