@@ -487,11 +487,13 @@ pnpm check =
   lint             # eslint incl. the custom rules above
   typecheck        # tsc -b (all packages, strict)
   test:t1          # vitest T1 (FakeBackend, fake clock), < 2 min
+  test:t2          # vitest T2 (real pi children over pp-faux, no model calls), from M2-5
   build:release    # esbuild with __PP_TEST__=false
   check:bundle     # 0 occurrences of __pp_test_sentinel__ in dist/; no pi sources in dist/package/
 ```
 
-From M2 add `test:t2` (Linux; macOS nightly). From M3 add `test:invariants` (part of T2, listed separately so a
+`test:t2` joined in M2-5 and runs on both OSes while it stays short (S1 replay ≈ 6 s); M2-6 moves the macOS run to
+nightly when T2 grows. From M3 add `test:invariants` (part of T2, listed separately so a
 failure names the invariant). From M9 add `check:pack` (04 §8.6 tarball proof 1-4). CI runs `pnpm check` on Linux and
 macOS for every PR; T3 smoke runs per 06 §6 triggers.
 
