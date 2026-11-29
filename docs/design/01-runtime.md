@@ -454,8 +454,11 @@ Documented gaps (P43): total channel failure, and projectd itself down (dead-man
 Hints are `events` rows (`kind='hint'`) that are never delivered alone: they reach the coordinator only as digest
 members (§5.4). A digest has one member while K3 is in one-event mode (§4, D87). The digest flushes at once on: `ask_coordinator`, any `waiting_coordinator` entry, `done`, `failed`,
 card creation by projectd, a card answer (D65), deadline extension; otherwise after a 5 min window or 10 hints (no
-presence in v1, D2; P44). A `waiting_coordinator` expiry clock starts when the digest that carries it is delivered:
-that dispatch sets `threads.wait_expires_at` (D76). In `degraded` there is no such wait: the projectd card is created at once (§2.2, D22). In `capped` and fault modes digests are not dispatched, so `wait_expires_at` is set at entry (entry + 30 min) and T18 creates the card as usual (§2.3, D72).
+presence in v1, D2; P44). "Due" is derived from the queued hints alone (a hint carries its trigger; the window runs from
+the oldest queued hint), and hints flushed while the digest is still queued join it (D106). In one-event mode each flush
+takes the oldest hint only, so a trigger drains every older hint one per run (D106). In `capped` and fault modes
+nothing is flushed or dispatched (D107). A `waiting_coordinator` expiry clock starts when the digest that carries it is delivered:
+that dispatch sets `threads.wait_expires_at` (D76) if it is unset, so a redelivery does not restart it (D108). In `degraded` there is no such wait: the projectd card is created at once (§2.2, D22). In `capped` and fault modes digests are not dispatched, so `wait_expires_at` is set at entry (entry + 30 min) and T18 creates the card as usual (§2.3, D72).
 
 ### 5.4 Inbox event kinds (D75)
 

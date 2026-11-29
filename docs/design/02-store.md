@@ -49,6 +49,9 @@ the DB are a small, closed set (§1.4). Each one is bracketed by an **operation 
   oldest queued hint; a queued digest with more members is first `superseded`, its membership closed and its members
   set back to `queued`. A one-member digest delivered alone counts as that hint delivered alone for `attempts` and
   `dead`; the digest row never gains `attempts` (01 §4, D87).
+- A flush (01 §5.3, D106) puts every due queued hint into the digest: into the one still `queued` if there is one
+  (its `digest_members` grow and its `members` payload is rewritten in the same transaction), else into a new one. In
+  one-event mode a flush makes a one-member digest only when no digest is queued.
 - At dispatch end, unacked members go back to `queued` and join the next digest. The digest becomes `acked` if all its
   members are acked, else `superseded`. A member is never shown twice in one dispatch. The rotation handoff lists unacked
   ids only, as "will be delivered next" (M-min1).
@@ -687,6 +690,7 @@ the same PR. † = no writer yet: the `detail` shown is the target shape, and th
 | `message_in` | `coordinator` | `{message_id, channel}` (`event_id` column) | "Operator message in" (§7.1) |
 | `dispatch` | owner (`coordinator` or thread id) | `{dispatch_id, mode, delivered}` (`event_id` = scope, `run_gen`) | T-dispatch (§1.1) |
 | `digest_split` | `coordinator` | `{superseded, member}` (`event_id` = the one-member digest) | one-event mode meets a multi-member digest (§1.2, D87) |
+| `digest_flush` | `coordinator` | `{reason, members, merged}` (`event_id` = the digest); `reason` is a 01 §5.3 trigger, `max_hints` or `window` | a flush puts due hints into the digest (§1.2, D106) |
 | `events_requeued` | owner | `{dispatch_id, cause, attributable, requeued, dead}` | T-run-end, when unacked events go back to `queued` or `dead` (§1.1, D61) |
 | `event_dead` | target | `{attempts, kind}` (`event_id` column) | an event reaching `dead`, with its operator notice (§1.1, D61) |
 | `daemon_start` | boot id | `{pid, crash_start, crash_starts_in_window, enter_safe}` | startup step 3 |
