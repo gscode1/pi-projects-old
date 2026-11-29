@@ -80,7 +80,9 @@ describe("S17: identity under pid reuse and reboot", () => {
     const pgid = 4242;
     const id: ChildIdentity = { pgid: 100, leaderPid: 100, leaderStart: 1000, osBootId: "b", containment: "pgid_only" };
     const registered: ShellGroup = { pgid, leaderPid: pgid, leaderStart: 5000, osBootId: "b", lastSeenAt: 20_000 };
-    const hostOn = (t: StubTable) => new LocalChildHost({ entry: "", clock: realClock, bootId: () => "b", procs: t });
+    // The stub reports a sid, as Linux does; the macOS proof (c-mac) has its own suite (d70-macos.test.ts).
+    const hostOn = (t: StubTable) =>
+      new LocalChildHost({ entry: "", clock: realClock, bootId: () => "b", procs: t, platform: "linux" });
 
     it("all members started after the last poll: no signal, identity_mismatch (row → exited, pgid_reused)", async () => {
       const t = new StubTable();

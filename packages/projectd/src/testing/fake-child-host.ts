@@ -183,6 +183,13 @@ export class FakeChildHost implements ChildHost {
     return id.osBootId === this.bootId && p?.alive === true && p.start === id.leaderStart;
   }
 
+  /** The fake table reports a sid, so D70 (c) needs no recorded observations. */
+  async pollGroup(g: ShellGroup): Promise<boolean> {
+    return g.osBootId === this.bootId && [...this.procs.values()].some((p) => p.alive && p.pgid === g.pgid);
+  }
+
+  forgetObservations(): void {}
+
   async describeGroup(pid: number): Promise<ShellGroup | null> {
     const p = this.procs.get(pid);
     if (p === undefined || !p.alive || p.pgid !== pid) return null;

@@ -35,6 +35,8 @@ export interface LocalChildHostOptions {
   /** Boot id helper; test builds pass the `PP_BOOT_ID` override (04 §8.2). */
   bootId?: () => string;
   procs?: ProcessTable;
+  /** Selects the D70 (c) proof: `darwin` uses member-identity continuity (c-mac), others the sid check. */
+  platform?: NodeJS.Platform;
   /** Wrap every spawn in a systemd scope (03 §4.3) of this project; omit for `pgid_only`. */
   scope?: { projectId: string; env: Readonly<Record<string, string | undefined>> };
   /** Poll period while waiting for groups to empty (03 §4.4: 250 ms). */
@@ -55,17 +57,24 @@ export class LocalChildHost implements ChildHost {
   private readonly clock: Clock;
   private readonly bootId: () => string;
   private readonly procs: ProcessTable;
+  private readonly platform: NodeJS.Platform;
   private readonly scope: LocalChildHostOptions["scope"];
   private readonly pollMs: number;
   private readonly sleep: (ms: number) => Promise<void>;
   /** Children spawned by this host (this daemon boot), keyed by leader pid + start. */
   private readonly owned = new Map<string, Owned>();
+  /**
+   * D70 (c-mac) trusted members per registered group (`pgid@leaderStart`): pid → start of each member seen by a
+   * verified tick poll in a strictly later second than its start. In memory, this boot only; cleared on `int.gap`.
+   */
+  private readonly trusted = new Map<string, Map<number, number>>();
 
   constructor(o: LocalChildHostOptions) {
     this.entry = o.entry;
     this.clock = o.clock;
     this.bootId = o.bootId ?? osBootId;
     this.procs = o.procs ?? systemProcessTable;
+    this.platform = o.platform ?? process.platform;
     this.scope = o.scope;
     this.pollMs = o.pollMs ?? 250;
     this.sleep = o.sleep ?? realSleep;
@@ -147,7 +156,8 @@ export class LocalChildHost implements ChildHost {
    * 03 §4.1. With the leader alive at its recorded start the group is ours. Leaderless, it is signalled only under the
    * D70 proofs: (a) `lastSeenAt` is set (caller-proven continuous observation, or this host saw the pi leader exit),
    * (b) no process has pid == pgid, or it has the recorded start, (c) every member has sid == pgid, (d) a member
-   * started at or before `lastSeenAt`. Where the OS reports no sid (macOS), (c) cannot be shown: `unverifiable`.
+   * started at or before `lastSeenAt`. macOS `ps` reports no sid, so there (c-mac) replaces (c): a current member is
+   * trusted (`observe`). (c) or (c-mac) not shown is "cannot prove" (`unverifiable`), not reuse.
    */
   private signalGroup(
     pgid: number,
@@ -171,11 +181,62 @@ export class LocalChildHost implements ChildHost {
     if (members.length === 0) return "gone";
     const holder = table.find((p) => p.pid === pgid);
     if (holder !== undefined && !holder.zombie && holder.startMs !== leaderStart) return "identity_mismatch";
-    if (members.some((p) => p.sid === undefined)) return "unverifiable";
-    if (!members.every((p) => p.sid === pgid)) return "identity_mismatch";
     // A start time is exact only to the table's resolution, so a member counts as older only with that margin.
-    if (!members.some((p) => p.startMs + this.procs.startResolutionMs <= lastSeenAt)) return "identity_mismatch";
+    const older = members.some((p) => p.startMs + this.procs.startResolutionMs <= lastSeenAt);
+    if (this.platform === "darwin") {
+      if (!older) return "identity_mismatch";
+      // A member still here that a verified poll saw means the group never emptied, so the pgid was not reused.
+      const known = this.trusted.get(groupKey(pgid, leaderStart));
+      if (known === undefined || !members.some((p) => known.get(p.pid) === p.startMs)) return "unverifiable";
+    } else {
+      if (members.some((p) => p.sid === undefined)) return "unverifiable";
+      if (!members.every((p) => p.sid === pgid)) return "identity_mismatch";
+      if (!older) return "identity_mismatch";
+    }
     return this.procs.kill(-pgid, sig) === "esrch" ? "gone" : "sent";
+  }
+
+  /**
+   * D70 (c-mac): one tick poll's record of trusted members. The poll is verified when the leader is alive with its
+   * recorded start, or when it contains an already trusted member; it then trusts every member whose start second is
+   * strictly before the poll's wall-clock second, since `lstart` resolves only to the second and a pid reused within
+   * that second would carry the same start time. An empty group or an unverified poll drops the record.
+   */
+  private observe(pgid: number, leaderPid: number, leaderStart: number): void {
+    const k = groupKey(pgid, leaderStart);
+    const pollAt = this.clock.wallMs();
+    const table = this.procs.list();
+    if (table === undefined) return; // members unknown: the record stays as it was (the group may still be ours)
+    const members = table.filter((p) => p.pgid === pgid && !p.zombie);
+    const holder = table.find((p) => p.pid === pgid && !p.zombie);
+    const known = this.trusted.get(k);
+    const verified =
+      (holder === undefined || holder.startMs === leaderStart) &&
+      members.some((p) => (p.pid === leaderPid && p.startMs === leaderStart) || known?.get(p.pid) === p.startMs);
+    if (!verified) {
+      this.trusted.delete(k);
+      return;
+    }
+    const res = this.procs.startResolutionMs;
+    const next = new Map<number, number>();
+    for (const p of members) {
+      if (Math.floor(p.startMs / res) < Math.floor(pollAt / res)) next.set(p.pid, p.startMs);
+    }
+    this.trusted.set(k, next);
+  }
+
+  async pollGroup(g: ShellGroup): Promise<boolean> {
+    const k = groupKey(g.pgid, g.leaderStart);
+    if (g.osBootId !== this.bootId() || this.procs.kill(-g.pgid, 0) === "esrch") {
+      this.trusted.delete(k);
+      return false;
+    }
+    if (this.platform === "darwin") this.observe(g.pgid, g.leaderPid, g.leaderStart);
+    return true;
+  }
+
+  forgetObservations(): void {
+    this.trusted.clear();
   }
 
   /** 03 §4.2 4a-4c (D38): TERM the pi pid once and every shell group together, wait, then KILL what is left. */
@@ -202,7 +263,12 @@ export class LocalChildHost implements ChildHost {
     for (;;) {
       const survivors = this.survivors(id, shells);
       const leaderGone = !this.leaderAlive(id);
-      if (leaderGone && survivors.length === 0) return { confirmed: true, survivors: [] };
+      if (leaderGone && survivors.length === 0) {
+        for (const g of [{ pgid: id.pgid, leaderStart: id.leaderStart }, ...shells]) {
+          this.trusted.delete(groupKey(g.pgid, g.leaderStart));
+        }
+        return { confirmed: true, survivors: [] };
+      }
       if (this.clock.monotonicMs() >= deadline) {
         return { confirmed: false, survivors: survivors.length > 0 ? survivors : [id.pgid] };
       }
@@ -210,8 +276,11 @@ export class LocalChildHost implements ChildHost {
     }
   }
 
+  /** Also the tick poll of the pi group: on macOS it records trusted members for a later leaderless kill (c-mac). */
   async isAlive(id: ChildIdentity): Promise<boolean> {
-    return id.osBootId === this.bootId() && this.leaderAlive(id) && this.procs.kill(-id.pgid, 0) !== "esrch";
+    const alive = id.osBootId === this.bootId() && this.leaderAlive(id) && this.procs.kill(-id.pgid, 0) !== "esrch";
+    if (alive && this.platform === "darwin") this.observe(id.pgid, id.leaderPid, id.leaderStart);
+    return alive;
   }
 
   async describeGroup(pid: number): Promise<ShellGroup | null> {
@@ -279,6 +348,10 @@ function lineStream(out: Readable, into: Writable): Duplex {
 
 function key(id: { leaderPid: number; leaderStart: number }): string {
   return `${id.leaderPid}@${id.leaderStart}`;
+}
+
+function groupKey(pgid: number, leaderStart: number): string {
+  return `${pgid}@${leaderStart}`;
 }
 
 function orphanIdentity(p: ProcEntry, bootId: string): ChildIdentity {
