@@ -134,6 +134,21 @@ describe("one grace window after int.gap (01 §6)", () => {
   });
 });
 
+describe("a tick is evaluated at the time it stood for", () => {
+  it("a tick the mailbox runs late does not fire R4 early", async () => {
+    const r = rig();
+    await live(r);
+    r.s.clock.advance(9 * MIN);
+    r.sched.tick();
+    // The clock moves on before the actor's mailbox gets to the tick (a loaded host).
+    r.s.clock.advance(2 * MIN);
+    await r.settle();
+    expect(rungs(r)).toEqual([]);
+    await tick(r, 1);
+    expect(rungs(r)).toEqual(["wd.R4"]);
+  });
+});
+
 describe("the gap's own arithmetic (D162)", () => {
   it("only the monotonic delta beyond one tick is not run time", () => {
     expect(gapExcessMs(30_000, 30_000)).toBe(0);

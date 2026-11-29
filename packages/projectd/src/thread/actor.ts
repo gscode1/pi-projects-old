@@ -209,7 +209,10 @@ export class ThreadActor {
 
   /** The 01 §3.1 tick: the start window (R0) while launching or dispatching. */
   tick(): void {
-    void this.enqueue("tick", () => this.onTick());
+    // The tick's own time: the mailbox may run it after the clock has moved on (a loaded host), and a rung must see the
+    // time the tick stood for, or it fires early.
+    const at = this.d.clock.monotonicMs();
+    void this.enqueue("tick", () => this.onTick(at));
   }
 
   /** projectd shutdown: the child stops; the thread goes back to `ready`, not counted (01 §3.6). */
@@ -762,45 +765,42 @@ export class ThreadActor {
   }
 
   /** 01 §3.1 tick: a stop step past its deadline, else the rungs on the signals as they stand. */
-  private async onTick(): Promise<void> {
+  private async onTick(at: number): Promise<void> {
     const child = this.child;
     if (child === undefined || child.owned) return;
     if (this.action !== undefined) {
       const action = this.action;
       if (action.step === "hold") {
         const s = action.successor;
-        return s.kind === "resume" && this.d.clock.monotonicMs() >= (action.holdUntilMono ?? 0)
+        return s.kind === "resume" && at >= (action.holdUntilMono ?? 0)
           ? this.resumeInPlace(child, action, s)
           : undefined;
       }
       // A step that outlives its deadline falls back to step 4 (01 §3.5).
-      if (this.d.clock.monotonicMs() > action.deadlineMono) await this.escalate(`${action.step}_timeout`);
+      if (at > action.deadlineMono) await this.escalate(`${action.step}_timeout`);
       return;
     }
     const alive = await this.d.host.isAlive(child.identity);
     // The await let nothing else run in this mailbox, but a stop may have been claimed from outside it.
     if (child !== this.child || child.owned || this.action !== undefined) return;
-    await this.evaluate(alive);
+    await this.evaluate(alive, at);
   }
 
   /** `int.gap` (01 §6): baselines restart and one idle window of grace opens; active time adds only `dm` (D73). */
   gap(): void {
+    const at = this.d.clock.monotonicMs();
     void this.enqueue("gap", () => {
-      this.child?.grace.open(
-        this.d.clock.monotonicMs(),
-        watchdogLimits(this.d.config, this.a.type).idleMs,
-        this.run?.signals,
-      );
+      this.child?.grace.open(at, watchdogLimits(this.d.config, this.a.type).idleMs, this.run?.signals);
     });
   }
 
   /** The rungs of 01 §3.3, first match wins (`selectRung`); the tick and a failing `turn_end` check both land here. */
-  private evaluate(pgidAlive: boolean): Promise<void> | void {
+  private evaluate(pgidAlive: boolean, at?: number): Promise<void> | void {
     const child = this.child;
     if (child === undefined || child.owned || this.action !== undefined) return;
     const { clock, config, db } = this.d;
     const run = this.run;
-    const now = clock.monotonicMs();
+    const now = at ?? clock.monotonicMs();
     const t = db
       .prepare("SELECT active_ms, deadline_ms, extensions, steer_sent_period FROM threads WHERE id = ?")
       .get(this.threadId) as {
