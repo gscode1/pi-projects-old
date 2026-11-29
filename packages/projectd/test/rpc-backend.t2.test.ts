@@ -97,7 +97,7 @@ describe("S4: concurrent tools, one hung", () => {
 
 describe("S14: token accounting", () => {
   it(
-    "get_session_stats equals Σ turn_end at settle and leads it by at most the in-flight turn; stats < 50 ms",
+    "get_session_stats equals Σ turn_end at settle and leads it by at most the in-flight turn; stats p50 < 50 ms",
     { timeout: 60_000 },
     async () => {
       const TURNS = 20;
@@ -155,12 +155,17 @@ describe("S14: token accounting", () => {
       expect(final).toEqual(expected);
       expect(samples).toHaveLength(TURNS);
       const ms = samples.map((s) => s.ms).sort((a, b) => a - b);
+      const p50 = ms[Math.floor(ms.length / 2)] ?? Infinity;
       console.log(
         `S14: ${samples.filter((s) => s.lead === "none").length}/${TURNS} stats calls equal Σ turn_end, ` +
           `${samples.filter((s) => s.lead !== "none").length} lead by the in-flight turn; ` +
-          `latency p50 ${ms[Math.floor(ms.length / 2)]?.toFixed(1)} ms, max ${ms.at(-1)?.toFixed(1)} ms`,
+          `latency p50 ${p50.toFixed(1)} ms, max ${ms.at(-1)?.toFixed(1)} ms`,
       );
-      expect(ms.at(-1)).toBeLessThan(50);
+      // "stats < 50 ms" is the median of the 20 calls (ADR 0001, S14): it is ~2 ms on macOS and CI, so a real
+      // regression still fails, while one call stalled by a loaded runner (53.8 ms seen, #48) does not. The per-call
+      // cap still catches a call that blocks.
+      expect(p50).toBeLessThan(50);
+      expect(ms.at(-1)).toBeLessThan(250);
     },
   );
 });
