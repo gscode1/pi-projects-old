@@ -23,6 +23,7 @@ import { Value } from "typebox/value";
 import { installBash } from "./bash/index.ts";
 import { PackageChannel } from "./channel.ts";
 import type { PackageContext } from "./context.ts";
+import { BatchState } from "./hooks/batch.ts";
 import { installHooks } from "./hooks/index.ts";
 import { ChannelLog } from "./log.ts";
 import { RunTracker } from "./run.ts";
@@ -89,6 +90,7 @@ export async function startPackage(pi: ExtensionAPI, deps: StartDeps): Promise<P
     channel,
     welcome: w,
     run,
+    batch: new BatchState(),
     log: (level, msg, attrs) => log.write(level, msg, attrs),
   };
   registerRoleTools(ctx);
