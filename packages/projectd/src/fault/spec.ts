@@ -74,8 +74,8 @@ export const FAULT_SITES: Readonly<Record<TxnOp, { wired: "txns" | "txns+effect"
   report: { wired: "txns", note: "one DB-only transaction" },
   run_end: { wired: "txns", note: "one DB-only transaction" },
   reap: {
-    wired: "todo",
-    note: "TODO(M5-3): Txn 1 (op `reap` pending) and after_effect around killTree + reap land with stop_run; today only the closing transaction fires before_txn1 / after_txn1",
+    wired: "txns+effect",
+    note: "thread and coordinator endChild: Txn 1 (`reap_start` audit), after_effect after killTree + reap, Txn 2 closes the run",
   },
   files_put: { wired: "txns", note: "Operations.runExternal: all four boundaries (Txn 2 via Txns.txn2)" },
   push_send: { wired: "todo", note: "TODO(M9-1): the outbox send loop (`sending` / `sent`) does not exist yet" },
