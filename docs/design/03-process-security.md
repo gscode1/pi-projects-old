@@ -149,10 +149,12 @@ tool call id (bash.ts:79-95), so the override's `execute(toolCallId, …)` build
 
 - `exposeSessionEnvironment: false` (no `PI_SESSION_*`, bash.ts:247-258, applied in `resolveSpawnContext` :219-245).
 - `spawnHook(ctx)` returns `env = pick(ctx.env, PATH HOME USER LOGNAME SHELL LANG LC_ALL LC_CTYPE TZ TMPDIR TERM)`
-  plus `bash_env_passthrough` (default `[]`; operator-granted, audited). `SSH_AUTH_SOCK` is **not** passed by
+  plus `bash_env_passthrough` (default `[]`; operator-granted, audited; not yet carried to the package: M3-4 ships
+  the fixed list only). `SSH_AUTH_SOCK` is **not** passed by
   default (D34: it would hand `bash` every SSH identity); projectd pushes the deliverable branch itself via
   `WorkspaceProvider.collect` (02 §5), only on `pp deliver` or with `deliver.push=true` (D39). Per-project opt-in `threads.ssh_agent=true` adds it for `code` threads
-  (audited, shown by `pp doctor`). An allowlist, so new provider variables cannot slip in [code].
+  (audited, shown by `pp doctor`): projectd puts it in pi's env only then (§1.4), and the package's list has it for
+  `code` threads only. An allowlist, so new provider variables cannot slip in [code].
 - `operations: ppBashOperations(toolCallId)`, a re-implementation of `createLocalShellOperations` (bash.ts:115-189)
   with the package's own pgid registry (pi's `trackDetachedChildPid` is not exported). It keeps pi's contract: a
   timeout throws `Error("timeout:<s>")`, an abort throws `Error("aborted")` (bash.ts:98-113, 383-395), a signal death
@@ -181,7 +183,9 @@ tool call id (bash.ts:79-95), so the override's `execute(toolCallId, …)` build
      or errors (projectd died), the package SIGKILLs every shell group it holds and calls `process.exit(1)` within 5 s, without waiting for pi's orderly shutdown
      (which `session.abort()` can block). A child never outlives its supervisor by more than that [code].
   5. `session_shutdown` and a synchronous `process.on("exit")` SIGKILL every group still held: pi's SIGTERM handler
-     kills only its private tracker (rpc-mode.ts:378-385), which our shells are not in **[spike S8]**. This is
+     kills only its private tracker (rpc-mode.ts:378-385), which our shells are not in **[spike S8]**. The package
+     holds a group until `kill(-pgid, 0)` finds it empty (checked when a shell exits, before each new shell and before
+     a kill-all), so a kill-all can meet a reused pgid only if it was reused between that check and the kill. This is
      cleanup help only: `session_shutdown` can be blocked by an uncooperative tool, so projectd's own `killTree`
      (§4.2) over the registered groups is authoritative and nothing depends on the hook having run.
 - **Scope of the override: a policy layer, not an exec boundary.** It covers only model calls to the `bash` tool. The

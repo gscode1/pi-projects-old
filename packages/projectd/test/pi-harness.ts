@@ -20,6 +20,9 @@ import { tempDir } from "./helpers.ts";
 
 export interface PiChild {
   project: TestProject;
+  runId: string;
+  /** The host that spawned the child (its D70 (c-mac) observations are per instance). */
+  host: LocalChildHost;
   agentDir: string;
   res: SpawnResult;
   channel: AgentChannel;
@@ -38,21 +41,26 @@ export interface SpawnPiOptions {
   extensions?: readonly string[];
   /** Called right after spawn, before any frame is read (e.g. to pause the agent stream). */
   beforeRead?: (res: SpawnResult) => void;
+  /** A `code` thread `t1` (`sessions/threads/th1`) instead of the coordinator. */
+  codeThread?: boolean;
 }
 
 let runSeq = 0;
 
-/** A coordinator child (`sessions/coordinator/1`) in a fresh test project. */
+/** A coordinator child (`sessions/coordinator/1`), or a `code` thread, in a fresh test project. */
 export async function spawnPi(o: SpawnPiOptions = {}): Promise<PiChild> {
   const project = createTestProject(tempDir("pp-t2-"));
-  if (o.script !== undefined) project.writeScript("coordinator", o.script);
+  if (o.script !== undefined) project.writeScript(o.codeThread === true ? "t1" : "coordinator", o.script);
   const env = { ...project.env, PP_TEST_EXTENSIONS: ["pp-faux", ...(o.extensions ?? [])].join(",") };
   const runId = `01AGENTCH${++runSeq}`;
+  const role =
+    o.codeThread === true
+      ? ({ role: "thread", threadId: "th1", threadSeq: 1, threadType: "code" } as const)
+      : ({ role: "coordinator", coordinatorGen: 1 } as const);
   const spec = await prepareSpawn(
     {
       runId,
-      role: "coordinator",
-      coordinatorGen: 1,
+      ...role,
       cwd: project.repo,
       paths: project.paths,
       piAgentDir: project.piAgentDir,
@@ -81,6 +89,8 @@ export async function spawnPi(o: SpawnPiOptions = {}): Promise<PiChild> {
   backend.onEvent((e) => events.push({ at: realClock.monotonicMs(), e }));
   return {
     project,
+    runId,
+    host,
     agentDir: spec.agentDir,
     res,
     channel: new AgentChannel(res.agent),

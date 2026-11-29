@@ -119,8 +119,9 @@ function linuxEntry(pid: number): ProcEntry | undefined {
   };
 }
 
-// `lstart` is always five tokens ("Sat Nov 29 14:31:00 2026") with LC_ALL=C.
-const PS_ROW = /^\s*(\d+)\s+(\d+)\s+(\d+)\s+(\d+)\s+(\S+)\s+(\S+\s+\S+\s+\d+\s+[\d:]+\s+\d+)\s*$/;
+// `lstart` is always five tokens ("Sat Nov 29 14:31:00 2026") with LC_ALL=C. macOS prints `nobody` as uid -2, and one
+// unparsable row fails the whole table, which would leave every D70 (c-mac) proof unprovable.
+const PS_ROW = /^\s*(\d+)\s+(\d+)\s+(\d+)\s+(-?\d+)\s+(\S+)\s+(\S+\s+\S+\s+\d+\s+[\d:]+\s+\d+)\s*$/;
 
 function psEntries(pidArgs: string[]): ProcEntry[] | undefined {
   let out: string;
