@@ -709,6 +709,11 @@ the same PR. † = no writer yet: the `detail` shown is the target shape, and th
 | `project_row` | — | `{project_id, root}` | first start of a registered project: the `project` row from the `index.db` registry (D93) |
 | `stale_pgid`, `pgid_reused`, `leaked_pgid` † | run id | `{pgid, kind}` | reap and startup (§3, 03 §4) |
 | `orphaned` † | worktree path | — | startup (§4) |
+| `workspace_ready` | thread id | — (`op_id` = `worktree_create`) | worktree create Txn 2 (§5, D68) |
+| `snapshot` | thread id | `{headSha, snapshotSha?, skipped?: {files, bytes}}` (`op_id` = `worktree_snapshot`) | snapshot Txn 2 (§5, D67) |
+| `branch_pushed` | thread id | `{remote, branch, sha}` (`op_id` = `branch_push`) | branch push Txn 2, or the reconciler proving it done (§4 step 6, D69) |
+| `workspace_removed` | thread id | — (`op_id` = `worktree_remove`) | remove Txn 2 (§5, T27) |
+| `retention_close` | thread id | — | `tm.retention` closing a thread (01 T27, D102) |
 | `run_forget` † | run id | `{reason, message_id}` | `pp run forget` (04 §2) |
 | `compaction_blocked` † | run id | `{reason}` | agent channel (03 §2.2) |
 | `terminal_reject`, `nudge_fired`, `fetch_to_shell` † | run id | `{tool_call_id?}` (`fetch_to_shell`: `{tool_call_id?, command_hash, host}`, `host` null unless a plain host name; the first per thread also posts to the operator, D74) | `run_label` frames (04 §2, R-E11) |
