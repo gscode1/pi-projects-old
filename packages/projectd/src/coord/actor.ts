@@ -22,6 +22,7 @@ import { recordLabel } from "../agent/labels.ts";
 import { promptCoordinator } from "../agent/run-start.ts";
 import { welcomeLimits } from "../agent/welcome.ts";
 import { writeAudit } from "../audit/audit.ts";
+import { armRepeatRule } from "../restart/provider.ts";
 import type { BackendEvent, ChildBackend, CommandResult } from "../backend/types.ts";
 import type { Clock } from "../clock/index.ts";
 import type { EffectiveConfig } from "../config/load.ts";
@@ -651,6 +652,13 @@ export class CoordinatorActor {
       ).n;
       // Frozen while a fault is set; reset only by progress (01 §2.3).
       if (!faulted) streak = run.progress > 0 ? 0 : streak + 1;
+      // A thread's `provider_down` rule counts the coordinator among the children that failed without progress (D150).
+      writeAudit(db, this.d.clock, {
+        actor: "projectd",
+        action: "provider_error_stop",
+        subject: "coordinator",
+        detail: { progress: run.progress > 0, streak, faulted },
+      });
       db.prepare("UPDATE project SET coord_provider_error_streak = ? WHERE id = 1").run(streak);
       const wait = RESUME_WAITS_MS[Math.min(Math.max(streak - 1, 0), RESUME_WAITS_MS.length - 1)] ?? 0;
       this.settle(db, run.dispatchId, "provider_error", this.d.clock.wallMs() + wait);
@@ -797,10 +805,15 @@ export class CoordinatorActor {
       await Promise.race([child.exited, (this.d.sleep ?? realSleep)(config.durationMs("stop.stdin_close"))]);
     }
     child.channel.close();
+    // 02 §7.1 T-reap: Txn 1 records the intent, the kill and the confirmation are the effect, Txn 2 closes the run.
+    txns.tx("reap", (db) =>
+      writeAudit(db, clock, { actor: "projectd", action: "reap_start", subject: child.runId, detail: { cause } }),
+    );
     await host.killTree(child.identity, [], { graceMs: config.durationMs("stop.term_grace") });
     const reap = await host.reap(child.identity, [], { timeoutMs: config.durationMs("stop.reap_confirm") });
     const exit = await Promise.race([child.exited, Promise.resolve(undefined)]);
-    txns.tx("reap", (db) => {
+    txns.afterEffect("reap");
+    txns.txn2("reap", (db) => {
       db.prepare(
         `UPDATE thread_runs SET run_state = 'ended', proc_status = ?, pending_action = NULL, end_cause = ?, ended_at = ?,
            exit_code = ?, exit_signal = ? WHERE id = ?`,
@@ -871,6 +884,7 @@ export class CoordinatorActor {
     if (cls === null) return;
     this.d.txns.tx("turn_end", (db) => {
       db.prepare("UPDATE project SET fault_class = NULL, coord_provider_error_streak = 0 WHERE id = 1").run();
+      armRepeatRule(db, this.d.clock, cls, "coordinator");
       writeAudit(db, this.d.clock, {
         actor: "projectd",
         action: "fault_clear",

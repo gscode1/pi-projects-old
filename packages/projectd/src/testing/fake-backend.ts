@@ -1,3 +1,4 @@
+import { appendFileSync } from "node:fs";
 import type { Clock } from "../clock/index.ts";
 import type {
   BackendCommand,
@@ -31,12 +32,17 @@ export class FakeBackend implements ChildBackend {
   onCommand: ((method: FakeMethod, text?: string) => void) | undefined;
 
   private readonly clock: Clock;
+  private readonly rpcLog: string | undefined;
+  private logSeq = 0;
+  private readonly toolNames = new Map<string, string>();
   private readonly listeners = new Set<(e: BackendEvent) => void>();
   private readonly queued = new Map<FakeMethod, CommandResult[]>();
   private exited = false;
 
-  constructor(clock: Clock) {
+  /** `rpcLog`: the path the real backend would write (`logs/rpc-<run>.jsonl`); tool starts and ends are logged to it. */
+  constructor(clock: Clock, opts: { rpcLog?: string } = {}) {
     this.clock = clock;
+    this.rpcLog = opts.rpcLog;
   }
 
   /** Queues the next answers for `method`, in order. */
@@ -58,6 +64,7 @@ export class FakeBackend implements ChildBackend {
     }
     if (event.type === "exit") this.exited = true;
     this.trace.push({ mono: this.clock.monotonicMs(), kind: "event", event });
+    this.logTool(event);
     for (const l of [...this.listeners]) l(event);
   }
 
@@ -89,6 +96,23 @@ export class FakeBackend implements ChildBackend {
   onEvent(listener: (event: BackendEvent) => void): () => void {
     this.listeners.add(listener);
     return () => this.listeners.delete(listener);
+  }
+
+  /** The content-free RPC log lines of `RpcBackend` that the resume prompt reads (04 §7.2, ADR 0001 S9). */
+  private logTool(e: BackendEvent): void {
+    if (this.rpcLog === undefined || (e.type !== "tool_start" && e.type !== "tool_end")) return;
+    if (e.type === "tool_start") this.toolNames.set(e.toolCallId, e.toolName);
+    const line = {
+      seq: this.logSeq++,
+      ts_mono: this.clock.monotonicMs(),
+      ts_wall: this.clock.wallMs(),
+      dir: "in",
+      type: e.type === "tool_start" ? "tool_execution_start" : "tool_execution_end",
+      toolCallId: e.toolCallId,
+      toolName: e.type === "tool_start" ? e.toolName : (this.toolNames.get(e.toolCallId) ?? ""),
+      ...(e.type === "tool_end" ? { isError: e.isError } : {}),
+    };
+    appendFileSync(this.rpcLog, `${JSON.stringify(line)}\n`);
   }
 
   /** The trace without times, for exact sequence assertions. */

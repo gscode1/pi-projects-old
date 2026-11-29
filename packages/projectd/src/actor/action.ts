@@ -10,14 +10,24 @@ import type { Db } from "../store/db.ts";
 export const ACTION_KINDS = ["admit", "spawn", "dispatch", "stop_run", "kill", "reap", "checkpoint_steer"] as const;
 export type ActionKind = (typeof ACTION_KINDS)[number];
 
+/** The states a `wait:<state,cause>` successor commits (T13). */
+export const WAIT_STATES = ["ready", "waiting_timer", "waiting_coordinator", "waiting_operator"] as const;
+export type WaitState = (typeof WAIT_STATES)[number];
+
 /**
- * What a `stop_run` ends in (01 §3.5). `finalize` and `recover` arrive with M5-3, which also gives `wait` its effect:
- * M5-2's rungs R7 and R8 only request it.
+ * What a `stop_run` ends in (01 §3.5, D148). Encoded in `pending_action` as `resume:<rung>:counted|free`, `finalize`,
+ * `wait:<state>:<cause>`, `cancel`, `recover`; the rungs of M5-2 request them by these names.
+ * - `resume`: the same session continues (in place, or a respawn with `--session`).
+ * - `finalize`: the aborted run had an accepted report; its outcome applies (T14).
+ * - `wait`: the child ends cleanly and the thread goes to `state` (T13), with a card for `waiting_operator`.
+ * - `recover`: the coordinator's (K6); a thread actor refuses it.
  */
 export type StopSuccessor =
   | { kind: "resume"; rung: string; counted: boolean }
+  | { kind: "finalize" }
+  | { kind: "wait"; state: WaitState; cause: string }
   | { kind: "cancel" }
-  | { kind: "wait"; state: "ready" | "waiting_operator"; cause: string };
+  | { kind: "recover" };
 
 export interface PendingAction {
   kind: ActionKind;
@@ -30,18 +40,25 @@ export function encodeAction(kind: ActionKind, detail?: string): string {
 }
 
 export function encodeSuccessor(s: StopSuccessor): string {
-  if (s.kind === "cancel") return "cancel";
-  if (s.kind === "wait") return `wait:${s.state}:${s.cause}`;
-  return `resume:${s.rung}:${s.counted ? "counted" : "free"}`;
+  switch (s.kind) {
+    case "resume":
+      return `resume:${s.rung}:${s.counted ? "counted" : "free"}`;
+    case "wait":
+      return `wait:${s.state}:${s.cause}`;
+    default:
+      return s.kind;
+  }
 }
 
 export function parseSuccessor(detail: string): StopSuccessor {
-  if (detail === "cancel") return { kind: "cancel" };
-  const w = /^wait:(ready|waiting_operator):([^:]+)$/.exec(detail);
-  if (w !== null) return { kind: "wait", state: w[1] as "ready" | "waiting_operator", cause: w[2] as string };
-  const m = /^resume:([^:]+):(counted|free)$/.exec(detail);
-  if (m === null) throw new RangeError(`unknown stop_run successor ${detail}`);
-  return { kind: "resume", rung: m[1] as string, counted: m[2] === "counted" };
+  if (detail === "cancel" || detail === "finalize" || detail === "recover") return { kind: detail };
+  const r = /^resume:([^:]+):(counted|free)$/.exec(detail);
+  if (r !== null) return { kind: "resume", rung: r[1] as string, counted: r[2] === "counted" };
+  const w = /^wait:([a-z_]+):([a-z_0-9]+)$/.exec(detail);
+  if (w !== null && (WAIT_STATES as readonly string[]).includes(w[1] as string)) {
+    return { kind: "wait", state: w[1] as WaitState, cause: w[2] as string };
+  }
+  throw new RangeError(`unknown stop_run successor ${detail}`);
 }
 
 export function parseAction(value: string): PendingAction {

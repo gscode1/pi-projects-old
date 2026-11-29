@@ -12,14 +12,18 @@
 
 import { existsSync, readFileSync } from "node:fs";
 import { parseDuration, type Payload, TOOLS } from "@pp/protocol";
+import { createProjectdCard } from "../cards/create.ts";
 import { fault } from "../fault/index.ts";
 import {
   type ActionKind,
   claimAction,
+  clearAction,
   encodeSuccessor,
+  readAction,
   type StopSuccessor,
   swapToCancel,
   tryClaimAction,
+  type WaitState,
 } from "../actor/action.ts";
 import { fenced } from "../actor/fence.ts";
 import { Mailbox } from "../actor/mailbox.ts";
@@ -39,8 +43,14 @@ import type { ToolRun } from "../coord/tools.ts";
 import { type EnvInput, packageToolsFor } from "../host/launch.ts";
 import { prepareSpawn, type TestSpawnHooks } from "../host/spawn-spec.ts";
 import type { ChildHost, ChildIdentity, ExitInfo, SpawnResult } from "../host/types.ts";
+import { clearFaultOnProgress, classifyProviderStop, faultClass } from "../restart/provider.ts";
+import { callsSinceCheckpoint, renderResumeCalls, threadRunIds } from "../restart/calls.ts";
+import { applyResume, applyStopDecision, applyWait, type SuccessorEnv } from "../restart/successor.ts";
+import { reapable, settleShellRows } from "../restart/shell-rows.ts";
+import { FREE_RESUME_RUNGS, madeProgress, resumeIsFree, resumeWaitMs } from "../restart/waits.ts";
+import type { Operations } from "../ops/operations.ts";
 import type { IdGen } from "../ids.ts";
-import { addHint, type DigestLimits } from "../inbox/digest.ts";
+import type { DigestLimits } from "../inbox/digest.ts";
 import { commitDispatch, type CommittedDispatch, type DispatchMode, selectThreadEvents } from "../inbox/dispatch.ts";
 import { enqueueEvent, type InboxContext } from "../inbox/events.ts";
 import { postOperator } from "../inbox/posts.ts";
@@ -59,7 +69,7 @@ import { ChildSignals } from "../rpc/signals.ts";
 import { recordTurnUsage } from "../trace/usage.ts";
 import type { Admitted } from "./admission.ts";
 import { renderThreadPrompt } from "./prompt.ts";
-import type { RunEndPolicy } from "./run-end.ts";
+import type { RunEndDecision, RunEndPolicy } from "./run-end.ts";
 import { getThread, setRunState, transitionThread } from "./state.ts";
 import { threadRequestHandler } from "./stream.ts";
 import type { ThreadTools } from "./tools.ts";
@@ -84,6 +94,8 @@ export interface ThreadActorDeps {
   makeBackend: (res: SpawnResult, runId: string) => ChildBackend;
   expect: HandshakeExpect;
   shells: ShellRegistry;
+  /** The operation runner, for the projectd cards of `wait:waiting_operator(...)` and the repeat rule (D10, D150). */
+  ops: Operations;
   tools: ThreadTools;
   runEnd: RunEndPolicy;
   onOutbound: () => void;
@@ -114,6 +126,8 @@ interface Run extends ToolRun {
   /** `rpc.tool_start` names by `toolCallId`: an end counts as built-in unless it is a role tool (O4, D1). */
   toolNames: Map<string, string>;
   builtinToolEnds: number;
+  /** Assistant `message_end`s without an error stop: assistant text is progress (01 §3.6). */
+  assistantMessages: number;
   lastStop: { stopReason: string | null; errorMessage: string | null } | null;
   /** 01 §3.1 signals of this dispatch, read by the tick (rungs R2, R4, R6). */
   signals: ChildSignals;
@@ -126,14 +140,24 @@ interface Run extends ToolRun {
 /** `stop_run` steps 2-3 in progress (01 §3.5); the claim and the successor are in `pending_action`. */
 interface StopAction {
   successor: StopSuccessor;
-  step: "clear_queue" | "abort";
-  /** Monotonic ms; a step past it falls back to step 4. */
+  /** `hold`: a free resume that waits no longer than one tick is taken in place (01 §3.6). */
+  step: "clear_queue" | "abort" | "hold";
+  /** Monotonic ms; a `clear_queue` or `abort` step past it falls back to step 4. */
   deadlineMono: number;
+  /** `hold`: the monotonic time the resume dispatches. */
+  holdUntilMono?: number;
+  /** The aborted run: its dispatch is continued by a resume, and its accepted report is applied by `finalize`. */
+  run: Run | undefined;
+  /** A provider-error wait (D64): when the thread is `ready` again. */
+  readyAt?: number;
 }
 
 /** What the reap commits for the thread (§3.5 step 5); the decision that stopped the child may have committed it. */
 type Successor =
-  { kind: "none"; afterReap?: () => Promise<unknown> } | { kind: "resume"; rung: string; counted: boolean };
+  | { kind: "none"; afterReap?: () => Promise<unknown> }
+  | { kind: "resume"; rung: string; counted: boolean }
+  | { kind: "wait"; state: WaitState; cause: string; readyAt?: number }
+  | { kind: "finalize"; run: Run | undefined };
 
 const realSleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 /** The R8c steer (01 §1.6): the run must end with a checkpoint report instead of starting new work. */
@@ -396,8 +420,15 @@ export class ThreadActor {
       this.d.db.prepare("UPDATE thread_runs SET session_file = ? WHERE id = ?").run(state.sessionFile, this.runId);
     }
     this.phase = "live";
-    // T3: the first dispatch.
-    this.dispatch(child, "initial");
+    // T3: the first dispatch: a respawn after an interrupted run is a resume of it (01 §3.5).
+    const last = this.d.db
+      .prepare("SELECT id, outcome FROM dispatches WHERE owner = ? ORDER BY run_gen DESC LIMIT 1")
+      .get(this.threadId) as { id: string; outcome: string | null } | undefined;
+    if (last !== undefined && (last.outcome === "aborted" || last.outcome === "interrupted")) {
+      this.dispatch(child, "resume", { continues: last.id });
+    } else {
+      this.dispatch(child, "initial");
+    }
   }
 
   private launchRejected(child: Child, reason: string, detail: string): Promise<void> {
@@ -430,6 +461,8 @@ export class ThreadActor {
     opts: { eventIds?: readonly string[]; continues?: string; db?: Db; completesAction?: boolean } = {},
   ): void {
     let text = "";
+    // A resume tells the model what already ran (01 §3.5); read from the RPC logs before the transaction.
+    const resume = mode === "resume" ? this.resumeLines() : undefined;
     const commit = (db: Db): CommittedDispatch => {
       const ctx = this.ctx(db);
       let ids = opts.eventIds ?? selectThreadEvents(db, this.threadId, this.d.clock.wallMs());
@@ -457,7 +490,12 @@ export class ThreadActor {
         cause: "dispatch",
         runGen: c.runGen,
       });
-      text = renderThreadPrompt({ runGen: c.runGen, mode, events: loadPromptEvents(db, c.dispatchId) });
+      text = renderThreadPrompt({
+        runGen: c.runGen,
+        mode,
+        events: loadPromptEvents(db, c.dispatchId),
+        ...(resume === undefined ? {} : { resume }),
+      });
       return c;
     };
     const c = opts.db !== undefined ? commit(opts.db) : this.d.txns.tx("dispatch", commit);
@@ -471,6 +509,7 @@ export class ThreadActor {
       toolEnds: 0,
       toolNames: new Map(),
       builtinToolEnds: 0,
+      assistantMessages: 0,
       lastStop: null,
       signals: new ChildSignals(this.d.clock, ROLE_TOOL_NAMES),
       progress: false,
@@ -484,6 +523,15 @@ export class ThreadActor {
     );
     // The stdin write is issued: the 02 §7.1 "Dispatch" effect boundary (04 §8.2).
     if (__PP_TEST__) fault.at("dispatch:after_effect");
+  }
+
+  /** The lines a resume prompt adds: the interrupted run and the calls completed since the last checkpoint. */
+  private resumeLines(): string[] {
+    const calls = callsSinceCheckpoint(this.d.paths.logs, threadRunIds(this.d.db, this.threadId));
+    return [
+      "pp: this run resumes work that was interrupted; your session continues where it stopped.",
+      ...renderResumeCalls(calls),
+    ];
   }
 
   private onPromptResult(child: Child, run: Run, res: CommandResult): Promise<void> | void {
@@ -543,7 +591,10 @@ export class ThreadActor {
         if (run !== undefined) {
           run.lastStop = { stopReason: e.stopReason, errorMessage: e.errorMessage };
           if (e.errorMessage === null) run.progress = true;
+          if (e.stopReason !== "error") run.assistantMessages++;
         }
+        // A `message_end` without an error is a probe success: a project fault clears (01 §2.3, D64).
+        if (e.stopReason !== "error" && e.errorMessage === null) this.probeSucceeded();
         return;
       case "turn_end":
         if (run === undefined) return;
@@ -602,21 +653,7 @@ export class ThreadActor {
       // A settle for a dispatch that is no longer current changes nothing (01 §3.4).
       if (fenced(db, clock, this.threadId, run.runGen, "agent_settled")) return "fenced" as const;
       setRunState(db, clock, this.runId, ["dispatching", "streaming"], "settled", "T9");
-      const decision = this.d.runEnd({
-        db,
-        clock,
-        ids: this.d.ids,
-        threadId: this.threadId,
-        runId: this.runId,
-        dispatchId: run.dispatchId,
-        runGen: run.runGen,
-        toolEnds: run.toolEnds,
-        builtinToolEnds: run.builtinToolEnds,
-        lastStop: run.lastStop,
-        deadAfterAttempts: this.d.config.number("events.dead_after_attempts"),
-        digest: this.digestLimits(),
-        seq: this.a.seq,
-      });
+      const decision = this.decide(db, run);
       this.run = undefined;
       if (decision.next === "dispatch") {
         this.dispatch(child, decision.mode, {
@@ -635,6 +672,7 @@ export class ThreadActor {
         coordinatorExpiryMs: this.d.config.durationMs("waits.coordinator_expiry"),
         ...(decision.readyAt === undefined ? {} : { readyAt: decision.readyAt }),
       });
+      if (decision.card !== undefined) this.waitCard(db, decision.card);
       this.markOwned(db, child, "reap", `T9:${decision.to}`);
       return decision.afterReap === undefined ? ({} as const) : { afterReap: decision.afterReap };
     });
@@ -642,6 +680,49 @@ export class ThreadActor {
     if (next !== "dispatched" && next !== "fenced") {
       return this.endChild(child, "run_end", { clean: true }, { kind: "none", ...next });
     }
+  }
+
+  /** The run-end policy's decision for a run (T9, and T14 for a run that was aborted with an accepted report). */
+  private decide(db: Db, run: Run): RunEndDecision {
+    return this.d.runEnd({
+      db,
+      clock: this.d.clock,
+      ids: this.d.ids,
+      threadId: this.threadId,
+      runId: this.runId,
+      dispatchId: run.dispatchId,
+      runGen: run.runGen,
+      toolEnds: run.toolEnds,
+      builtinToolEnds: run.builtinToolEnds,
+      progress: madeProgress(run),
+      lastStop: run.lastStop,
+      deadAfterAttempts: this.d.config.number("events.dead_after_attempts"),
+      digest: this.digestLimits(),
+      seq: this.a.seq,
+    });
+  }
+
+  /** A probe succeeded on this child (a `message_end` without error): a project fault clears (01 §2.3). */
+  private probeSucceeded(): void {
+    if (faultClass(this.d.db) === null) return;
+    this.d.txns.tx("turn_end", (db) => void clearFaultOnProgress(this.postCtx(db), this.threadId));
+  }
+
+  /** The projectd card of a `waiting_operator` entry (T13, T9 under the repeat rule); the thread is already there. */
+  private waitCard(db: Db, cause: string): void {
+    createProjectdCard(
+      {
+        db: this.d.db,
+        txns: this.d.txns,
+        clock: this.d.clock,
+        ids: this.d.ids,
+        ops: this.d.ops,
+        config: this.d.config,
+        onOutbound: this.d.onOutbound,
+      },
+      db,
+      { threadId: this.threadId, cause, since: this.d.clock.wallMs() },
+    );
   }
 
   // ---- failures: one counted resume through `stalled` (T6/T10 → T13 or T12) ----
@@ -680,8 +761,15 @@ export class ThreadActor {
     const child = this.child;
     if (child === undefined || child.owned) return;
     if (this.action !== undefined) {
+      const action = this.action;
+      if (action.step === "hold") {
+        const s = action.successor;
+        return s.kind === "resume" && this.d.clock.monotonicMs() >= (action.holdUntilMono ?? 0)
+          ? this.resumeInPlace(child, action, s)
+          : undefined;
+      }
       // A step that outlives its deadline falls back to step 4 (01 §3.5).
-      if (this.d.clock.monotonicMs() > this.action.deadlineMono) await this.escalate(`${this.action.step}_timeout`);
+      if (this.d.clock.monotonicMs() > action.deadlineMono) await this.escalate(`${action.step}_timeout`);
       return;
     }
     const alive = await this.d.host.isAlive(child.identity);
@@ -834,19 +922,74 @@ export class ThreadActor {
 
   // ---- stop_run (01 §3.5) ----
 
-  /** Step 1: commit the claim with the successor, the settled dispatch and `stalled`; then step 2. */
-  private beginStop(successor: StopSuccessor): boolean {
+  /**
+   * Step 1: commit the claim with the successor, the settled dispatch and `stalled`; then step 2. The requested
+   * successor is refined first (all in the claim's transaction, so a lost claim changes nothing):
+   * - a run with an accepted report is finalized, never resumed (§3.5, T14);
+   * - a run whose last `message_end` was a provider/transport error stop is classified first (D64): never counted,
+   *   it waits and frees the slot, or for a child that keeps failing alone the operator decides (D150);
+   * - a free resume (R4, R6) is free only with progress and while the free budget lasts, else it is counted (§3.6).
+   */
+  private beginStop(requested: StopSuccessor): boolean {
     const child = this.child;
     if (child === undefined || child.owned || this.phase !== "live" || this.action !== undefined) return false;
+    // `recover` is the coordinator's successor (K6); a thread has none.
+    if (requested.kind === "recover") return false;
     const run = this.run;
-    // An accepted report wins over a later stop: its own run end applies (§3.5 exception; T14 arrives with M5-3).
-    if (run?.terminalAccepted === true) return false;
     const { clock, config } = this.d;
+    let successor: StopSuccessor = requested;
+    let readyAt: number | undefined;
     const claimed = this.d.txns.tx("run_end", (db) => {
       if (run !== undefined && fenced(db, clock, this.threadId, run.runGen, "stop_run")) return false;
+      if (readAction(db, this.runId) !== null) return false;
+      let settleAs: SettleCause | undefined = "restart";
+      if (run !== undefined && successor.kind !== "cancel" && hasAcceptedReport(db, run.dispatchId)) {
+        successor = { kind: "finalize" };
+        settleAs = undefined; // the run-end policy settles it with its report (T14)
+      } else if (run !== undefined && successor.kind === "resume" && run.lastStop?.stopReason === "error") {
+        const plan = classifyProviderStop(this.postCtx(db), config, {
+          threadId: this.threadId,
+          seq: this.a.seq,
+          progress: madeProgress(run),
+          detail: run.lastStop.errorMessage,
+        });
+        if (plan.to === "ready") {
+          readyAt = plan.readyAt;
+          successor = { kind: "wait", state: "ready", cause: "provider_error" };
+        } else {
+          successor = { kind: "wait", state: "waiting_operator", cause: plan.card };
+        }
+        settleAs = "provider_error";
+      } else if (successor.kind === "resume" && !successor.counted && FREE_RESUME_RUNGS.includes(successor.rung)) {
+        const used = (
+          db.prepare("SELECT free_resumes AS n FROM threads WHERE id = ?").get(this.threadId) as { n: number }
+        ).n;
+        const free = resumeIsFree({
+          wantsFree: true,
+          progress: run !== undefined && madeProgress(run),
+          freeUsed: used,
+          freeLimit: config.number(`limits.${this.a.type}.free_resumes`),
+        });
+        successor = { ...successor, counted: !free };
+        if (free) db.prepare("UPDATE threads SET free_resumes = free_resumes + 1 WHERE id = ?").run(this.threadId);
+      }
       if (!tryClaimAction(db, clock, this.runId, "stop_run", encodeSuccessor(successor))) return false;
-      const counted = successor.kind === "resume" && successor.counted;
-      if (run !== undefined) this.settle(db, run.dispatchId, counted ? "thread_failure" : "restart");
+      if (run !== undefined && settleAs !== undefined) {
+        if (settleAs === "provider_error") {
+          settleDispatch(this.postCtx(db), {
+            dispatchId: run.dispatchId,
+            cause: "provider_error",
+            deadAfterAttempts: config.number("events.dead_after_attempts"),
+            availableAt: readyAt ?? clock.wallMs(),
+          });
+        } else {
+          this.settle(
+            db,
+            run.dispatchId,
+            successor.kind === "resume" && successor.counted ? "thread_failure" : "restart",
+          );
+        }
+      }
       if (getThread(db, this.threadId)?.state === "running") {
         transitionThread(db, clock, {
           threadId: this.threadId,
@@ -862,6 +1005,8 @@ export class ThreadActor {
       successor,
       step: "clear_queue",
       deadlineMono: clock.monotonicMs() + config.durationMs("stop.clear_queue"),
+      run,
+      ...(readyAt === undefined ? {} : { readyAt }),
     };
     this.action = action;
     // The commands are inputs like any other: the mailbox never waits on the child.
@@ -872,10 +1017,20 @@ export class ThreadActor {
     return true;
   }
 
-  /** Step 2 done: the cleared text is kept (M5-3 folds it into the successor prompt); step 3, `abort`. */
+  /**
+   * Step 2 done: text pi dropped from its queues is kept (it was meant for the model) as a `notice` event, which the
+   * successor prompt delivers with everything else; step 3, `abort`. A finalize or cancel has no later prompt.
+   */
   private onClearQueue(child: Child, action: StopAction, res: CommandResult): Promise<void> | void {
     if (this.action !== action || child !== this.child) return;
     if (!res.ok) return this.escalate("clear_queue_failed");
+    const kind = action.successor.kind;
+    if (res.cleared !== undefined && res.cleared.length > 0 && (kind === "resume" || kind === "wait")) {
+      const text = `Text queued for you when the run was stopped (cleared, not lost): ${res.cleared.join(" | ")}`;
+      this.d.txns.tx("run_end", (db) => {
+        enqueueEvent(this.ctx(db), { kind: "notice", target: this.target(), payload: { text } });
+      });
+    }
     action.step = "abort";
     action.deadlineMono = this.d.clock.monotonicMs() + this.d.config.durationMs("stop.abort");
     child.backend.abort().then(
@@ -903,16 +1058,45 @@ export class ThreadActor {
   private onActionSettled(child: Child, action: StopAction): Promise<void> | void {
     const { clock, config } = this.d;
     const s = action.successor;
-    if (s.kind === "cancel") return this.escalate("cancel");
-    // `wait` needs no process in place; its steps are M5-3's, until then the process ends like any other stop.
-    if (s.kind !== "resume") return this.escalate("settled");
+    switch (s.kind) {
+      case "cancel":
+        return this.escalate("cancel");
+      case "recover":
+        return this.escalate("settled");
+      case "wait":
+        // The child ends cleanly and the thread waits where the rung said (T13); the slot is freed at the reap.
+        return this.escalate("settled", { clean: true });
+      case "finalize":
+        return this.finalizeInPlace(child, action);
+      case "resume":
+        break;
+    }
     // Step 5, in place: the process lives and the budget allows it.
     const t = getThread(this.d.db, this.threadId);
     const budget = config.number(`limits.${this.a.type}.restart_budget`);
     if (t === undefined || t.state !== "stalled" || (s.counted && t.restarts_used >= budget)) {
       return this.escalate("settled");
     }
-    const aborted = this.run;
+    if (!s.counted && FREE_RESUME_RUNGS.includes(s.rung)) {
+      // A free resume waits 30 s, 2 min, 5 min (§3.6): within one tick it is held in place, a longer wait frees the slot.
+      const used = (
+        this.d.db.prepare("SELECT free_resumes AS n FROM threads WHERE id = ?").get(this.threadId) as { n: number }
+      ).n;
+      const wait = resumeWaitMs(used);
+      if (wait > config.durationMs("clock.tick")) return this.escalate("settled", { clean: true });
+      this.d.txns.tx("run_end", (db) =>
+        setRunState(db, clock, this.runId, ["dispatching", "streaming"], "settled", "int.abort_settled"),
+      );
+      action.step = "hold";
+      action.holdUntilMono = clock.monotonicMs() + wait;
+      return;
+    }
+    return this.resumeInPlace(child, action, s);
+  }
+
+  /** T11: the resume prompt goes to the same child; the dispatch clears the claim (`int.action_done`). */
+  private resumeInPlace(child: Child, action: StopAction, s: { rung: string; counted: boolean }): void {
+    const { clock } = this.d;
     this.d.txns.tx("dispatch", (db) => {
       setRunState(db, clock, this.runId, ["dispatching", "streaming"], "settled", "int.abort_settled");
       if (s.counted) db.prepare("UPDATE threads SET restarts_used = restarts_used + 1 WHERE id = ?").run(this.threadId);
@@ -921,19 +1105,63 @@ export class ThreadActor {
         actor: "projectd",
         action: "action_done",
         subject: this.threadId,
-        detail: { kind: "stop_run", successor: encodeSuccessor(s), in_place: true },
+        detail: { kind: "stop_run", successor: encodeSuccessor({ kind: "resume", ...s }), in_place: true },
       });
       this.dispatch(child, "resume", {
         db,
         completesAction: true,
-        ...(aborted === undefined ? {} : { continues: aborted.dispatchId }),
+        ...(action.run === undefined ? {} : { continues: action.run.dispatchId }),
       });
     });
     this.action = undefined;
   }
 
+  /**
+   * T14 in place: the aborted run had an accepted report, so its outcome O1-O6 applies as if the run had settled by
+   * itself (01 §3.5). The policy settles the dispatch with the report; a continuation (O4) dispatches in this child,
+   * anything else ends it cleanly.
+   */
+  private finalizeInPlace(child: Child, action: StopAction): Promise<void> | void {
+    const { clock } = this.d;
+    const run = action.run;
+    if (run === undefined) return this.escalate("settled");
+    this.run = undefined;
+    const result = this.d.txns.tx("run_end", (db) => {
+      setRunState(db, clock, this.runId, ["dispatching", "streaming"], "settled", "int.abort_settled");
+      const decision = this.decide(db, run);
+      writeAudit(db, clock, {
+        actor: "projectd",
+        action: "action_done",
+        subject: this.threadId,
+        detail: { kind: "stop_run", successor: "finalize", in_place: true },
+      });
+      if (decision.next === "dispatch") {
+        transitionThread(db, clock, { threadId: this.threadId, row: "T14", to: "running", cause: "finalize" });
+        this.dispatch(child, decision.mode, {
+          db,
+          completesAction: true,
+          ...(decision.eventIds === undefined ? {} : { eventIds: decision.eventIds }),
+          ...(decision.continues === undefined ? {} : { continues: decision.continues }),
+        });
+        return "dispatched" as const;
+      }
+      this.applyStop(db, "T14", decision);
+      clearAction(db, this.runId);
+      this.markOwned(db, child, "reap", `T14:${decision.to}`);
+      return decision.afterReap === undefined ? ({} as const) : { afterReap: decision.afterReap };
+    });
+    this.action = undefined;
+    if (result === "dispatched") return;
+    return this.endChild(child, "run_end", { clean: true }, { kind: "none", ...result });
+  }
+
+  /** The thread's transition for a run-end decision to stop the child, with its card (T9, T14). */
+  private applyStop(db: Db, row: "T9" | "T14", decision: Extract<RunEndDecision, { next: "stop" }>): void {
+    applyStopDecision(this.successorEnv(), db, this.me, row, decision);
+  }
+
   /** Step 4 for a stop: the process ends, then the successor commits at the reap (`int.action_done`). */
-  private escalate(why: string): Promise<void> | void {
+  private escalate(why: string, o: { clean?: boolean } = {}): Promise<void> | void {
     const action = this.action;
     const child = this.child;
     if (action === undefined || child === undefined) return;
@@ -946,17 +1174,32 @@ export class ThreadActor {
     });
     this.run = undefined;
     const s = action.successor;
-    return this.endChild(
-      child,
-      why,
-      { clean: false },
-      s.kind === "resume" ? { kind: "resume", rung: s.rung, counted: s.counted } : { kind: "none" },
-    );
+    let successor: Successor;
+    switch (s.kind) {
+      case "resume":
+        successor = { kind: "resume", rung: s.rung, counted: s.counted };
+        break;
+      case "wait":
+        successor = {
+          kind: "wait",
+          state: s.state,
+          cause: s.cause,
+          ...(action.readyAt === undefined ? {} : { readyAt: action.readyAt }),
+        };
+        break;
+      case "finalize":
+        successor = { kind: "finalize", run: action.run };
+        break;
+      default:
+        successor = { kind: "none" };
+    }
+    return this.endChild(child, why, { clean: o.clean === true }, successor);
   }
 
   /**
    * Ends the child, then commits T-reap: the run `ended` (the slot is free) and the successor. A reap that cannot be
-   * confirmed keeps the run `ending`, so the slot stays held (02 §3), and tells the operator.
+   * confirmed keeps the run `ending`, so the slot stays held (02 §3), and tells the operator. The bracket is the
+   * 02 §7.1 external-effect shape: Txn 1 records the intent, `killTree` + `reap` are the effect, Txn 2 closes.
    */
   private async endChild(child: Child, cause: string, o: { clean: boolean }, successor: Successor): Promise<void> {
     const { config, host, txns, clock } = this.d;
@@ -966,10 +1209,23 @@ export class ThreadActor {
     }
     child.channel.close();
     const shells = this.d.shells.groups(this.runId);
-    await host.killTree(child.identity, shells, { graceMs: config.durationMs("stop.term_grace") });
-    const reap = await host.reap(child.identity, shells, { timeoutMs: config.durationMs("stop.reap_confirm") });
+    txns.tx("reap", (db) =>
+      writeAudit(db, clock, {
+        actor: "projectd",
+        action: "reap_start",
+        subject: this.runId,
+        detail: { cause, pgid: child.identity.pgid, shells: shells.map((g) => g.pgid) },
+      }),
+    );
+    const killed = await host.killTree(child.identity, shells, { graceMs: config.durationMs("stop.term_grace") });
+    // A shell group that failed the D70 proofs was not signalled and is not waited for (its row ends `exited`).
+    const reap = await host.reap(child.identity, reapable(shells, killed.shells), {
+      timeoutMs: config.durationMs("stop.reap_confirm"),
+    });
     const exit = await Promise.race([child.exited, Promise.resolve(undefined)]);
-    txns.tx("reap", (db) => {
+    txns.afterEffect("reap");
+    let afterReap: (() => Promise<unknown>) | undefined = successor.kind === "none" ? successor.afterReap : undefined;
+    txns.txn2("reap", (db) => {
       db.prepare(
         `UPDATE thread_runs SET proc_status = ?, pending_action = NULL, end_cause = ?, ended_at = ?, exit_code = ?,
            exit_signal = ? WHERE id = ?`,
@@ -981,6 +1237,9 @@ export class ThreadActor {
         exit?.signal ?? null,
         this.runId,
       );
+      for (const text of settleShellRows(db, clock, this.runId, killed.shells, reap)) {
+        postOperator(this.postCtx(db), { kind: "notice", text: `t${this.a.seq}: ${text}` });
+      }
       if (reap.confirmed) {
         setRunState(db, clock, this.runId, "ending", "ended", "int.reaped");
       } else {
@@ -989,66 +1248,74 @@ export class ThreadActor {
           text: `t${this.a.seq}'s process (pgid ${child.identity.pgid}) survived SIGKILL; its slot stays held. See \`pp doctor\`.`,
         });
       }
-      if (successor.kind === "resume") {
-        writeAudit(db, clock, {
-          actor: "projectd",
-          action: "action_done",
-          subject: this.threadId,
-          detail: { kind: "stop_run", successor: encodeSuccessor({ ...successor }), in_place: false },
-        });
-        this.resume(db, successor);
+      switch (successor.kind) {
+        case "resume":
+          writeAudit(db, clock, {
+            actor: "projectd",
+            action: "action_done",
+            subject: this.threadId,
+            detail: { kind: "stop_run", successor: encodeSuccessor({ ...successor }), in_place: false },
+          });
+          this.resume(db, successor);
+          break;
+        case "wait":
+          this.waitState(db, successor);
+          break;
+        case "finalize":
+          afterReap = this.finalizeAtReap(db, successor.run);
+          break;
+        case "none":
+          break;
       }
     });
     if (child === this.child) this.child = undefined;
     this.phase = "ended";
     if (!reap.confirmed) return;
     this.d.onReaped();
-    if (successor.kind === "none" && successor.afterReap !== undefined) {
+    if (afterReap !== undefined) {
       // D67: the terminal snapshot needs the reap; it records its own outcome, so a failure is only logged here.
-      await successor.afterReap().catch((err: unknown) => {
+      await afterReap().catch((err: unknown) => {
         this.d.log.error("thread.after_reap_failed", { thread: safe(this.threadId) }, err);
       });
     }
   }
 
-  /** T13 `wait:ready` (respawn on the next admission) or T12 when a counted resume has no budget left (01 §3.6). */
+  private successorEnv(): SuccessorEnv {
+    const { db, txns, clock, ids, config, ops, onOutbound } = this.d;
+    return { db, txns, clock, ids, config, ops, onOutbound };
+  }
+
+  private get me() {
+    return { id: this.threadId, seq: this.a.seq, type: this.a.type };
+  }
+
   private resume(db: Db, s: { rung: string; counted: boolean }): void {
-    const { clock, config } = this.d;
-    const t = getThread(db, this.threadId);
-    if (t === undefined || t.state !== "stalled") return; // a cancel or another decision got there first (D71)
-    const budget = config.number(`limits.${this.a.type}.restart_budget`);
-    if (s.counted && t.restarts_used >= budget) {
-      transitionThread(db, clock, {
-        threadId: this.threadId,
-        row: "T12",
-        to: "failed",
-        cause: `restart_budget:${s.rung}`,
-      });
-      postOperator(this.postCtx(db), {
-        kind: "notice",
-        text:
-          `t${this.a.seq} failed: its process kept failing (${s.rung}; ${t.restarts_used} restarts used). ` +
-          `Restart it with \`pp thread restart t${this.a.seq}\` or ask the coordinator.`,
-      });
-      addHint(
-        this.ctx(db),
-        {
-          origin: "projectd",
-          threadId: this.threadId,
-          text: `t${this.a.seq} failed: restart budget used (${s.rung}).`,
-          flush: "failed",
-        },
-        this.digestLimits(),
-      );
-      return;
-    }
-    if (s.counted) db.prepare("UPDATE threads SET restarts_used = restarts_used + 1 WHERE id = ?").run(this.threadId);
-    transitionThread(db, clock, {
-      threadId: this.threadId,
-      row: "T13",
-      to: "ready",
-      cause: s.counted ? `resume:${s.rung}` : s.rung,
+    applyResume(this.successorEnv(), db, this.me, s);
+  }
+
+  private waitState(db: Db, s: { state: WaitState; cause: string; readyAt?: number }): void {
+    applyWait(this.successorEnv(), db, this.me, s);
+  }
+
+  /**
+   * T14 at the reap: the child had to be killed, so a continuation (O4) cannot dispatch in it; the thread is `ready`
+   * and the next admission resumes it. Any other outcome applies as it would have. Returns the D67 follow-up.
+   */
+  private finalizeAtReap(db: Db, run: Run | undefined): (() => Promise<unknown>) | undefined {
+    if (getThread(db, this.threadId)?.state !== "stalled" || run === undefined) return undefined;
+    const decision = this.decide(db, run);
+    writeAudit(db, this.d.clock, {
+      actor: "projectd",
+      action: "action_done",
+      subject: this.threadId,
+      detail: { kind: "stop_run", successor: "finalize", in_place: false },
     });
+    if (decision.next === "dispatch") {
+      transitionThread(db, this.d.clock, { threadId: this.threadId, row: "T14", to: "ready", cause: "finalize" });
+      return undefined;
+    }
+    this.applyStop(db, "T14", decision);
+    return decision.afterReap;
   }
 
   // ---- project faults (01 §2.3) ----
@@ -1128,4 +1395,13 @@ function lastSessionFile(db: Db, threadId: string, exceptRunId: string): string 
     )
     .get(threadId, exceptRunId) as { session_file: string } | undefined;
   return r?.session_file;
+}
+
+/** An accepted report (T-report linked it to the dispatch, D122): the aborted run's outcome applies (§3.5). */
+function hasAcceptedReport(db: Db, dispatchId: string): boolean {
+  return (
+    db
+      .prepare(`SELECT 1 FROM dispatches d JOIN reports r ON r.id = d.report_id WHERE d.id = ? AND r.accepted = 1`)
+      .get(dispatchId) !== undefined
+  );
 }

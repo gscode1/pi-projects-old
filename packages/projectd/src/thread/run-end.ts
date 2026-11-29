@@ -22,6 +22,8 @@ export interface RunEndInput {
   toolEnds: number;
   /** `rpc.tool_end` count of pi's built-in tools (role tools excluded): O4's no-progress count (D1). */
   builtinToolEnds: number;
+  /** The run made progress (01 §3.6): at least one `rpc.tool_end` or assistant text; a provider-error stop is classified by it. */
+  progress: boolean;
   /** The last assistant `message_end` (a provider/transport error stop is classified before O1-O7). */
   lastStop: { stopReason: string | null; errorMessage: string | null } | null;
   /** `events.dead_after_attempts`. */
@@ -42,6 +44,8 @@ export type RunEndDecision =
       to: ThreadState;
       cause: string | null;
       readyAt?: number;
+      /** `waiting_operator`: the projectd card to create with the transition (cause as in `cards/options.ts`). */
+      card?: string;
       /** Work that must follow `int.reaped` (D67: the terminal snapshot, then a push); run only after a confirmed reap. */
       afterReap?: () => Promise<unknown>;
     };

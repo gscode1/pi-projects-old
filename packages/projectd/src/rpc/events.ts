@@ -129,8 +129,9 @@ export function completedToolCalls(
     if (l.seq <= afterSeq || l.dir !== "in" || l.toolCallId === undefined) continue;
     if (l.type === "tool_execution_start") started.set(l.toolCallId, l.toolName ?? "");
     if (l.type === "tool_execution_end") {
+      const name = l.toolName ?? started.get(l.toolCallId) ?? "";
       started.delete(l.toolCallId);
-      completed.push({ toolCallId: l.toolCallId, toolName: l.toolName ?? "", isError: l.isError === true });
+      completed.push({ toolCallId: l.toolCallId, toolName: name, isError: l.isError === true });
     }
   }
   return { completed, interrupted: [...started.keys()] };

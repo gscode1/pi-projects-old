@@ -25,7 +25,7 @@ export type BackendEvent =
   | { type: "exit"; code: number | null; signal: string | null };
 
 /** pi's `{success, error}` command response; `ok: false` on `prompt` is a preflight failure (S5, 01 T5/T6). */
-export type CommandResult = { ok: true } | { ok: false; error: string };
+export type CommandResult = { ok: true; cleared?: readonly string[] } | { ok: false; error: string };
 
 export interface BackendState {
   model: string | null;
@@ -52,6 +52,7 @@ export interface ChildBackend {
   prompt(text: string, opts?: { streamingBehavior?: StreamingBehavior }): Promise<CommandResult>;
   steer(text: string): Promise<CommandResult>;
   abort(): Promise<CommandResult>;
+  /** `ok: true` carries the text pi dropped from its steering and follow-up queues (`cleared`, 01 §3.5 step 2). */
   clearQueue(): Promise<CommandResult>;
   getState(): Promise<BackendState>;
   getSessionStats(): Promise<SessionStats>;

@@ -71,6 +71,12 @@ export type SignalTarget = { kind: "leader" } | { kind: "group" } | { kind: "she
  */
 export type SignalOutcome = "sent" | "gone" | "identity_mismatch" | "unverifiable";
 
+/** What `killTree` learned about each shell group it was given: the outcome that decides how its row ends (D70). */
+export interface KillTreeResult {
+  /** By pgid: `identity_mismatch` / `unverifiable` win over `sent` / `gone` (nothing was signalled in that case). */
+  shells: ReadonlyMap<number, SignalOutcome>;
+}
+
 export interface ReapResult {
   confirmed: boolean;
   /** pgids (the pi group and shell groups) still non-empty at the deadline. */
@@ -87,7 +93,7 @@ export interface ChildHost {
   spawn(spec: SpawnSpec): Promise<SpawnResult>;
   signal(id: ChildIdentity, sig: "SIGTERM" | "SIGKILL", target: SignalTarget): Promise<SignalOutcome>;
   /** 03 §4.2 steps 4a-4c (D38). */
-  killTree(id: ChildIdentity, shells: ShellGroup[], opts: { graceMs: number }): Promise<void>;
+  killTree(id: ChildIdentity, shells: ShellGroup[], opts: { graceMs: number }): Promise<KillTreeResult>;
   /** Resolves `confirmed` only per 02 §3 "confirmed reap". */
   reap(id: ChildIdentity, shells: ShellGroup[], opts: { timeoutMs: number }): Promise<ReapResult>;
   /** Each tick (01 §6 `pgid_alive`); local: identity check + `kill(-pgid, 0)`, and on macOS a D70 (c-mac) poll. */

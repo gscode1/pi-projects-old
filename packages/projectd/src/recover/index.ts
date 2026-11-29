@@ -11,6 +11,8 @@ import { recoverThreadRuns, type ThreadRecovery } from "./threads.ts";
 export type RunsRecoveryDeps = RecoverDeps & {
   agentsDir: string;
   onRun?: Parameters<typeof recoverThreadRuns>[0]["onRun"];
+  /** Real `stop_run` successor handling for a thread whose stop the previous projectd never finished. */
+  successor?: Parameters<typeof recoverThreadRuns>[0]["successor"];
 };
 
 /** Steps 4, 5 and 9: reap every child, close its open run, hand interrupted threads back (`ready`). */
@@ -29,6 +31,7 @@ export async function recoverRuns(d: RunsRecoveryDeps): Promise<ThreadRecovery> 
     ...(d.push === undefined ? {} : { push: d.push }),
     ...(d.onOutbound === undefined ? {} : { onOutbound: d.onOutbound }),
     ...(d.onRun === undefined ? {} : { onRun: d.onRun }),
+    ...(d.successor === undefined ? {} : { successor: d.successor }),
   });
 }
 
