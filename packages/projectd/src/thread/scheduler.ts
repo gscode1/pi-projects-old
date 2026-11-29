@@ -1,0 +1,107 @@
+// Thread admission and the live thread actors (01 §1.3 T2, §3.4). `kick` is `int.slot_free` and also runs on every
+// tick, so a thread whose `ready_at` passed or whose worktree became `active` is admitted within one tick. Admission is
+// serialized in this mailbox; each admitted child gets its own `ThreadActor`.
+
+import type { Logger } from "../log/logger.ts";
+import { safe } from "../log/logger.ts";
+import { join } from "node:path";
+import { admissionLimits, admitNext } from "./admission.ts";
+import type { Operations } from "../ops/operations.ts";
+import type { WebFetchDeps } from "../webfetch/fetch.ts";
+import { ThreadActor, type ThreadActorDeps } from "./actor.ts";
+import { threadToolHandlers } from "./handlers.ts";
+import { ThreadTools } from "./tools.ts";
+
+export type ThreadSchedulerDeps = Omit<ThreadActorDeps, "onReaped" | "tools"> & {
+  log: Logger;
+  ops: Operations;
+  webFetch: WebFetchDeps;
+  /** Tests stand in for the handler table; production builds it from every lane's handlers. */
+  tools?: ThreadTools;
+};
+
+export class ThreadScheduler {
+  private readonly d: ThreadSchedulerDeps;
+  private readonly actors = new Map<string, ThreadActor>();
+  private chain: Promise<void> = Promise.resolve();
+  private stopped = false;
+  private readonly tools: ThreadTools;
+
+  constructor(d: ThreadSchedulerDeps) {
+    this.d = d;
+    const run = (threadId: string) => {
+      const r = this.actor(threadId)?.currentRun();
+      return r === undefined ? undefined : { scope: r.scope, dispatchId: r.dispatchId, runGen: r.runGen };
+    };
+    this.tools =
+      d.tools ??
+      new ThreadTools(
+        {
+          webFetch: d.webFetch,
+          memory: { db: d.db, txns: d.txns, clock: d.clock, ids: d.ids, ops: d.ops, config: d.config, run },
+        },
+        threadToolHandlers({
+          filesDir: d.paths.files,
+          quotaBytes: () => d.config.sizeBytes("files.quota_bytes"),
+          clock: d.clock,
+          ops: d.ops,
+          txns: d.txns,
+        }),
+      );
+  }
+
+  /** `int.slot_free`, or anything else that may make a thread admissible: admit now instead of at the next tick. */
+  kick(): void {
+    void this.enqueue("admit", () => this.admitAll());
+  }
+
+  /** The 01 §3.1 tick: each live actor's start window, then admission. */
+  tick(): void {
+    for (const a of this.actors.values()) a.tick();
+    this.kick();
+  }
+
+  /** The live actor of a thread (the seam thread tools and outcomes reach a running child through). */
+  actor(threadId: string): ThreadActor | undefined {
+    const a = this.actors.get(threadId);
+    return a === undefined || a.ended ? undefined : a;
+  }
+
+  /** Resolves when admission and every live actor have handled their queued inputs (tests, shutdown). */
+  async drain(): Promise<void> {
+    await this.chain;
+    await Promise.all([...this.actors.values()].map((a) => a.drain()));
+    await this.chain;
+  }
+
+  /** projectd shutdown: no more admissions; every child stops and its thread goes back to `ready` (not counted). */
+  async stop(): Promise<void> {
+    this.stopped = true;
+    await this.chain;
+    await Promise.all([...this.actors.values()].map((a) => a.stop()));
+  }
+
+  private enqueue(what: string, fn: () => void): Promise<void> {
+    const next = this.chain.then(fn).catch((err: unknown) => {
+      this.d.log.error("thread.scheduler_failed", { input: safe(what) }, err);
+    });
+    this.chain = next;
+    return next;
+  }
+
+  private admitAll(): void {
+    for (const [id, a] of this.actors) if (a.ended) this.actors.delete(id);
+    const { txns, clock, ids, paths, config, bootId } = this.d;
+    const limits = admissionLimits(config);
+    while (!this.stopped) {
+      const runId = ids();
+      const r = txns.tx("admit", (db) =>
+        admitNext(db, clock, { limits, runId, agentDir: (id) => join(paths.agents, id), bootId }),
+      );
+      if (!("admitted" in r)) return;
+      const actor = new ThreadActor({ ...this.d, tools: this.tools, onReaped: () => this.kick() }, r.admitted);
+      this.actors.set(r.admitted.threadId, actor);
+      void actor.start();
+    }
+  }
+}

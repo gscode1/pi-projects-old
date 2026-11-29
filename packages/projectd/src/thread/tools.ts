@@ -7,6 +7,7 @@
 import { errorBody, isToolName, PpError, ROLE_TOOLS, ToolReqParams, type ToolName, TOOLS } from "@pp/protocol";
 import { Value } from "typebox/value";
 import type { ChildRequest, RequestOutcome } from "../agent/channel.ts";
+import type { ToolRun } from "../coord/tools.ts";
 import { memoryThreadHandlers, type MemoryThreadDeps } from "../memory/thread.ts";
 import type { WebFetchDeps } from "../webfetch/fetch.ts";
 import { webFetchHandler } from "../webfetch/handler.ts";
@@ -24,7 +25,14 @@ export interface ThreadToolCall {
   threadId: string;
   threadType: ThreadType;
   toolCallId: string;
+  /** The child run whose agent stream carried the call (`thread_runs.id`); set by the thread actor (D97). */
+  runId?: string;
+  /** The dispatch the call belongs to (02 §2 scope, run_gen fence); set by the thread actor (D97). */
+  run?: ToolRun;
 }
+
+/** What the thread actor binds a child's stream to. */
+export type ThreadToolBinding = Omit<ThreadToolCall, "toolCallId">;
 
 /** `args` already passed the tool's schema. Throws `PpError` for a tool error. */
 export type ThreadToolHandler = (
@@ -53,7 +61,7 @@ export class ThreadTools {
   }
 
   /** The `AgentChannel` request handler of one thread child, bound to its id and type at spawn. */
-  async handle(binding: { threadId: string; threadType: ThreadType }, req: ChildRequest): Promise<RequestOutcome> {
+  async handle(binding: ThreadToolBinding, req: ChildRequest): Promise<RequestOutcome> {
     if (!isToolName(req.m)) return fail("E_UNKNOWN_METHOD", `unknown method ${req.m}`);
     const name = req.m;
     if (!(ROLE_TOOLS[binding.threadType] as readonly string[]).includes(name)) {

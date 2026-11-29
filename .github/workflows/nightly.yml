@@ -77,3 +77,25 @@ jobs:
       - run: pnpm exec vitest run --project t1 packages/projectd/test/s10-release.test.ts
         env:
           PP_S10_RELEASE: "1"
+
+  s18:
+    # ADR 0001 stage B S18 (M4-1): coordinator + 2 threads for 30 min, RSS and spawn latency. Every T2 run takes a
+    # 20 s variant of the same test; PP_S18=1 runs the full probe.
+    name: S18 three children (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm exec vitest run --project t2 --silent=false packages/projectd/test/s18.t2.test.ts
+        env:
+          PP_S18: "1"
