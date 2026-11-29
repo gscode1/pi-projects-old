@@ -574,7 +574,7 @@ AND run_state = ?`). A 0-row update is a fenced no-op and writes an audit row `f
 | T-satisfy | obligation `open → satisfied` + inbox event (+ `waiting_* → ready`) | — | — |
 | `stop_run` step 1 | CAS `pending_action` (NULL → successor) + thread `stalled` | abort / signals | successor commit (`int.action_done`), `pending_action = NULL` |
 | T-reap | op `reap` `pending` | `ChildHost.killTree` (TERM pi + shells → KILL) → `ChildHost.reap` confirm | `proc_status='reaped'`, pgids `reaped`, `run_state='ended'` (slot), op `done` |
-| `files_put` | (temp file written and fsynced first) op `pending`, intent `{path, sha256, tmp}` | `rename` + dir fsync | op `done` |
+| `files_put` | op `pending`, intent `{path, file, tmp, sha256, size}` (temp `.pp-tmp-<op id>` beside the target, D104) | temp file written and fsynced, `rename` + dir fsync | op `done` |
 | Push send | `outbox.status='sending'`, attempts + 1 | HTTP POST | `sent`, or `pending` + backoff |
 | Snapshot (after `int.reaped`, D67) / remove worktree | op `pending` (snapshot: inserted by T-run-end or T24) | git | op `done` + `workspaces` |
 | Branch push (`collect`, `done` only) | op `branch_push` `pending`, intent `{remote, branch, sha}` | `git push` | op `done` + `workspaces.pushed_sha`; failure: op `failed` + operator notice |
@@ -694,6 +694,8 @@ the same PR. † = no writer yet: the `detail` shown is the target shape, and th
 | `op_replay` | — | `{scope, tool}` (`op_id`, `run_gen` columns) | an identical repeat answered from the stored result (§2) |
 | `op_uncertain` | — | `{reason}` (`op_id` column) | an operation marked `uncertain`, with its operator notice (§1.5) |
 | `op_resolved` | — | `{outcome: done \| not_done}` (`op_id` column) | `pp op resolve` (§1.5) |
+| `files_put` | `<thread-id>/<path>` (relative to `files/`) | `{size, sha256}`; from the reconciler also `reconciled: final \| renamed` (`op_id`, `run_gen` columns) | `files_put` Txn 2, startup step 6 (§7.1, D104) |
+| `checklist_set` | `project` or thread id | `{revision, items, done}` (counts; `op_id`, `run_gen` columns) | `checklist_set` (D105) |
 | `message_in` | `coordinator` | `{message_id, channel}` (`event_id` column) | "Operator message in" (§7.1) |
 | `dispatch` | owner (`coordinator` or thread id) | `{dispatch_id, mode, delivered}` (`event_id` = scope, `run_gen`) | T-dispatch (§1.1) |
 | `digest_split` | `coordinator` | `{superseded, member}` (`event_id` = the one-member digest) | one-event mode meets a multi-member digest (§1.2, D87) |
