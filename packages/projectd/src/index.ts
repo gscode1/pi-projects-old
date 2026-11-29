@@ -12,3 +12,6 @@ export * from "./host/types.ts";
 export * from "./host/launch.ts";
 export * from "./host/local.ts";
 export * from "./host/records.ts";
+export * from "./agent/channel.ts";
+export * from "./agent/handshake.ts";
+export * from "./agent/run-start.ts";

@@ -1,8 +1,10 @@
-// Values the T1 global setup (test/setup/test-build.ts) provides to tests.
+// Values the global setup (test/setup/test-build.ts) provides to T1 and T2 tests.
 import "vitest";
 
 declare module "vitest" {
   export interface ProvidedContext {
     projectdBin: string;
+    /** The test-build pi package (`index.js`), for `-e` in T2 children. */
+    piPackageEntry: string;
   }
 }

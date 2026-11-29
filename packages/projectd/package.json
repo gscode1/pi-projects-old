@@ -16,6 +16,7 @@
     "ulid": "3.0.2"
   },
   "devDependencies": {
-    "@pp/faux": "workspace:*"
+    "@pp/faux": "workspace:*",
+    "@pp/pi-package": "workspace:*"
   }
 }

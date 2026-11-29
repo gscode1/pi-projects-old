@@ -214,9 +214,15 @@ importers:
 
   packages/pi-package:
     dependencies:
+      '@earendil-works/pi-coding-agent':
+        specifier: 1.7.0
+        version: 1.7.0(@smithy/signature-v4@5.7.5)(google-auth-library@10.9.1)(ws@8.23.1)
       '@pp/protocol':
         specifier: workspace:*
         version: link:../protocol
+      typebox:
+        specifier: 1.3.27
+        version: 1.3.27
 
   packages/pi-projects:
     dependencies:
@@ -267,6 +273,9 @@ importers:
       '@pp/faux':
         specifier: workspace:*
         version: link:../testing/pp-faux
+      '@pp/pi-package':
+        specifier: workspace:*
+        version: link:../pi-package
 
   packages/protocol:
     dependencies:
