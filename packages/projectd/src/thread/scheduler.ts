@@ -40,13 +40,16 @@ export class ThreadScheduler {
           webFetch: d.webFetch,
           memory: { db: d.db, txns: d.txns, clock: d.clock, ids: d.ids, ops: d.ops, config: d.config, run },
         },
-        threadToolHandlers({
-          filesDir: d.paths.files,
-          quotaBytes: () => d.config.sizeBytes("files.quota_bytes"),
-          clock: d.clock,
-          ops: d.ops,
-          txns: d.txns,
-        }),
+        threadToolHandlers(
+          {
+            filesDir: d.paths.files,
+            quotaBytes: () => d.config.sizeBytes("files.quota_bytes"),
+            clock: d.clock,
+            ops: d.ops,
+            txns: d.txns,
+          },
+          { txns: d.txns, clock: d.clock, ids: d.ids, ops: d.ops, config: d.config, onOutbound: d.onOutbound },
+        ),
       );
   }
 
