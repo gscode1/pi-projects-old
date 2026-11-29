@@ -5,6 +5,7 @@ import { existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from 
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { ROLE_TOOLS } from "@pp/protocol";
 import { PI_PIN } from "../version.ts";
 import type { Role, ThreadType } from "./types.ts";
 
@@ -53,52 +54,8 @@ export const BUILTIN_TOOLS = {
   code: ["read", "grep", "find", "ls", "edit", "write", "bash"],
 } as const;
 
-/** Role tools per role (03 §2.3, 04 §1.2). */
-export const ROLE_TOOLS = {
-  coordinator: [
-    "reply",
-    "no_reply_needed",
-    "decision_request",
-    "decision_close",
-    "thread_start",
-    "thread_send",
-    "thread_read",
-    "thread_list",
-    "thread_restart",
-    "thread_cancel",
-    "thread_close",
-    "memory_get",
-    "memory_set",
-    "memory_delete",
-    "files_list",
-    "files_read",
-    "wake_me",
-    "checklist_set",
-  ],
-  readonly: [
-    "memory_get",
-    "files_list",
-    "files_read",
-    "files_put",
-    "report",
-    "ask_coordinator",
-    "propose_fact",
-    "wake_me",
-    "checklist_set",
-    "web_fetch",
-  ],
-  code: [
-    "memory_get",
-    "files_list",
-    "files_read",
-    "files_put",
-    "report",
-    "ask_coordinator",
-    "propose_fact",
-    "wake_me",
-    "checklist_set",
-  ],
-} as const;
+/** Role tools per role (03 §2.3, 04 §1.2): one table in `@pp/protocol`, shared with the package. */
+export { ROLE_TOOLS };
 
 export type LaunchRole = "coordinator" | ThreadType;
 
