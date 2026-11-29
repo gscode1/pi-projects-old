@@ -4,6 +4,8 @@ import "vitest";
 declare module "vitest" {
   export interface ProvidedContext {
     projectdBin: string;
+    /** The test-build `pp`, beside `projectdBin`. */
+    ppBin: string;
     /** The test-build pi package (`index.js`), for `-e` in T2 children. */
     piPackageEntry: string;
   }

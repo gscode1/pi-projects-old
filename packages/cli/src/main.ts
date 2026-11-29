@@ -1,3 +1,8 @@
-// `pp` entry point (04 §5). Stub until M3: every command exits 2, "unavailable in this build".
-process.stderr.write("pp: not implemented yet\n");
-process.exit(2);
+// `pp` entry point (04 §5). The release bundle is `dist/pp.js`, beside `dist/projectd.js` (04 §7.5).
+import { run } from "./cli.ts";
+
+const code = await run(process.argv.slice(2), process.env, process.cwd(), {
+  out: (t) => process.stdout.write(t + "\n"),
+  err: (t) => process.stderr.write(t + "\n"),
+});
+process.exitCode = code;

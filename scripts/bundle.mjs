@@ -61,12 +61,13 @@ export function bundleProjectd({ outfile, test }) {
   });
 }
 
+/** `pp` shares projectd's store and config code (`pp init`, read-only `pp status`), so the same externals. */
 export function bundleCli({ outfile, test }) {
   return bundle({
     entry: "packages/cli/src/main.ts",
     outfile,
     test,
-    external: ["@earendil-works/*"],
+    external: ["better-sqlite3", "@earendil-works/*"],
     banner: NODE_BANNER,
   });
 }

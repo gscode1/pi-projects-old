@@ -208,9 +208,19 @@ importers:
 
   packages/cli:
     dependencies:
+      '@pp/projectd':
+        specifier: workspace:*
+        version: link:../projectd
       '@pp/protocol':
         specifier: workspace:*
         version: link:../protocol
+    devDependencies:
+      '@pp/faux':
+        specifier: workspace:*
+        version: link:../testing/pp-faux
+      better-sqlite3:
+        specifier: 13.2.0
+        version: 13.2.0
 
   packages/pi-package:
     dependencies:
