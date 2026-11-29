@@ -216,6 +216,13 @@ refresh broker in projectd (M2).
 fallbacks whose design-doc edits are in this PR. No no-go condition holds: S1 passed (the mock-HTTP fallback is not
 needed), S8d passed, S15 passed, S10 is exact. M2 may start once this ADR is merged.
 
+## Stage B results (appended by the owning issues)
+
+| Probe | Issue | Result | Verdict |
+|---|---|---|---|
+| S17 | #17 (M2-2) | `test/s17-identity.test.ts`: a `PP_BOOT_ID` change makes every recorded leader, group and shell `identity_mismatch`, `killTree` sends 0 signals and the child stays alive; a pid held by another process with another start time is never signalled; a stubbed table with the pgid reused between two polls (all members newer than `last_seen_at`, or another sid) sends 0 kills. Pass on macOS and Linux (CI ubuntu, Docker `node:22`). The real reuse loop needs pid_max ≤ 5000 and skips on default hosts | Pass; no fallback. Finding: macOS `ps` reports no sid, so D70 (c) cannot be shown there and leaderless groups are `stale` on macOS (03 §4.1) |
+| S8b (L) | #18 (M2-3) | `test/s8b-linux-scope.test.ts`, 5 runs on CI ubuntu with a lingering user manager: the pid is the node pid (`systemd-run --scope` and `env -u` exec in place), fd 3 carries the fixture's hello, a `setsid` escapee outside every recorded group sits in `pp-<project>-<run8>.scope` and is gone after `killTree` (scope SIGKILL); reap confirmed | Pass 5/5; the `StartTransientUnit` fallback is not needed |
+
 ## How to rerun
 
 ```

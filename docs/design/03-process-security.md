@@ -27,9 +27,10 @@ only. State enums are **owned by `design/01-runtime.md`**; names are aligned wit
   `process.title = "pi"`, so `ps` shows `pi` as the args on Linux and macOS (spike S10) and an argv scan cannot find
   the token. An orphan from a projectd crash between spawn and the pid commit is instead taken down by the package's
   fd-3 EOF rule (§2.1 step 4; S22: the child exited 4-12 ms after the parent end closed, before `welcome`),
-  and its shells were never ungated (D35). Startup additionally lists `pi`-titled processes with `ppid` 1 whose
-  `PI_CODING_AGENT_DIR` (Linux `/proc/<pid>/environ`) lies under `<state>/agents/`, as a best-effort check (P21)
-  [code].
+  and its shells were never ungated (D35). Startup additionally lists `pi`-titled processes of the same uid that are not projectd's
+  children and whose `PI_CODING_AGENT_DIR` (Linux `/proc/<pid>/environ`) lies under `<state>/agents/`, as a
+  best-effort check (P21) [code] (`ChildHost.scanOrphans`). Not `ppid` 1: under a systemd user session orphans are
+  reparented to the user manager (a subreaper). macOS has no such check.
 
 ### 1.2 argv (pi 1.7.0)
 
@@ -358,7 +359,11 @@ started at or before `last_seen_at`. (a)-(d) prove the group is the registered o
 of its creator, so a reused pgid has no member older than the last poll). If (b), (c) or (d) fails, nothing is
 signalled and the row becomes `exited` with audit `pgid_reused` (the registered group is gone; it does not hold the slot
 and is not `unkillable`). If members cannot be enumerated (macOS `ps` failure), the row is treated as historical:
-`stale`, never signalled. For a **historical** leaderless group (found at startup, or after a gap in observation) projectd never
+`stale`, never signalled. macOS `ps` reports no session id (`sess` is 0), so (c) cannot be shown there and a
+leaderless group is `stale` and never signalled by projectd on macOS (D4 gap; the package's own EOF/exit kill and a
+group whose leader is still alive are unaffected). `ChildHost.signal` returns `identity_mismatch` for (b)-(d)
+failing (→ `exited`, `pgid_reused`) and `unverifiable` for a historical or non-enumerable group (→ `stale`). For
+the pi group itself, (a) is the host's own observation: it saw the leader exit and uses that time as `last_seen_at`. For a **historical** leaderless group (found at startup, or after a gap in observation) projectd never
 signals it: the row becomes `stale`, audit `stale_pgid`, and one operator notice per startup lists all such groups
 [S17]. On Linux the cgroup scope (§4.3) is the real containment: killing the scope needs no pgid proof.
 
@@ -380,8 +385,13 @@ orderly shutdown, #29) and waits up to 10 s before 4a. The slot is released only
 
 ### 4.3 Linux cgroup scope
 
-If `systemctl --user is-system-running` succeeds, spawn via `systemd-run --user --scope --collect --quiet
---unit=pp-<project>-<run_token8> -p KillMode=control-group -- <node> <cli.js> <argv>`. Required **[S8b]**: the pid
+If `systemctl --user is-system-running` reaches the manager and prints `running` or `degraded` (one failed unit
+elsewhere does not stop transient scopes), spawn via `systemd-run --user --scope --collect --quiet
+--unit=pp-<project>-<run8>.scope -p KillMode=control-group -- env -u XDG_RUNTIME_DIR -u DBUS_SESSION_BUS_ADDRESS
+<node> <cli.js> <argv>`. `<run8>` is the last 8 characters of the run token (a ULID's first characters are its time
+prefix). `systemd-run` needs the bus variables to reach the manager; `env -u` drops them again (§1.4) and execs node,
+so the pid is still the node pid. `killTree` kills the scope at step 4c in every case (escapees may have left every
+recorded group). Required **[S8b]**: the pid
 is the node pid (scope mode execs), fd 3 survives, `setsid` escapees stay in the scope. Fallback: spawn node, then
 `StartTransientUnit` with `PIDs=[pid]` over `busctl --user`; else record `containment=pgid_only` (shown by `pp
 doctor`) in `thread_runs.containment`. The scope name is a `child_pgids(kind='cgroup', cgroup_path)` row; startup
@@ -394,8 +404,8 @@ kills leftover `pp-<project>-*` scopes of terminal runs.
   D70); during a kill, every 250 ms until `ESRCH` (row → `reaped`). Still alive after 4d:
   audit `leaked_pgid`, keep the row `alive`, the run stays `ending` (slot held), retry SIGKILL each watchdog tick;
   after 60 s the row becomes `unkillable` with an operator notice and `pp doctor` lists it (02 §3).
-- **Startup** (02 §4 step 4, with 01's `pending_action` recovery), before any resume: kill `run_token` argv-scan
-  orphans (§1.1), apply §4.1 to every non-`reaped` row, kill stale scopes (§4.3).
+- **Startup** (02 §4 step 4, with 01's `pending_action` recovery), before any resume: kill the orphans found by the
+  best-effort check of §1.1, apply §4.1 to every non-`reaped` row, kill stale scopes (§4.3).
 - The run lock (P22) is owned by 02 §3: the non-ended run row, owned by `daemon_boot_id`. Single instance: 02 §6.2
   (D25).
 

@@ -260,14 +260,15 @@ authoritative; a remote host would add partition handling, D24).
 type Role = "coordinator" | "thread"; type ThreadType = "readonly" | "code";
 interface ChildIdentity { pgid: number; leaderPid: number; leaderStart: number; osBootId: string;
   containment: "scope" | "pgid_only"; scope?: string }                       // = thread_runs + child_pgids(cgroup)
-interface ShellGroup { pgid: number; leaderPid: number; leaderStart: number; osBootId: string }  // child_pgids(shell)
+interface ShellGroup { pgid: number; leaderPid: number; leaderStart: number; osBootId: string;
+  lastSeenAt?: number }   // child_pgids(shell); lastSeenAt only when D70 (a) holds (03 §4.1), else historical
 interface SpawnSpec { runId: string; role: Role; threadId?: string; threadType?: ThreadType; argv: string[];
   cwd: string; env: Record<string, string>; agentDir: string; sessionDir: string }   // 03 §1.2-§1.4 built by projectd
 interface ExitInfo { code: number | null; signal: string | null }
 interface SpawnResult { identity: ChildIdentity; rpc: Duplex /* JSON lines */; agent: Duplex /* §2 frames */;
-  exited: Promise<ExitInfo> }
+  stderr: Readable /* RpcBackend's stderr ring */; exited: Promise<ExitInfo> }
 type SignalTarget = { kind: "leader" } | { kind: "group" } | { kind: "shell"; group: ShellGroup };
-type SignalOutcome = "sent" | "gone" | "identity_mismatch";
+type SignalOutcome = "sent" | "gone" | "identity_mismatch" | "unverifiable";   // 03 §4.1: → exited | stale
 interface ChildHost {
   spawn(spec: SpawnSpec): Promise<SpawnResult>;           // rejects SpawnError{code: "ENOENT"|"EACCES"|"EMFILE"|...}
   signal(id: ChildIdentity, sig: "SIGTERM" | "SIGKILL", target: SignalTarget): Promise<SignalOutcome>;
@@ -276,7 +277,7 @@ interface ChildHost {
     survivors: number[] }>;                                // resolves confirmed only per 02 §3 "confirmed reap"
   isAlive(id: ChildIdentity): Promise<boolean>;
   describeGroup(pid: number): Promise<ShellGroup | null>; // leader start + boot id, used at shell_start
-  scanOrphans(runIds: string[]): Promise<{ runId: string; identity: ChildIdentity }[]>;  // argv scan, 03 §1.1
+  scanOrphans(agentsDir: string): Promise<{ runId: string; identity: ChildIdentity }[]>;  // best effort, 03 §1.1
 }
 interface Workspace { kind: "worktree" | "shared" | "none"; cwd: string; branch?: string; baseSha?: string;
   baseDirty: boolean; dirtyCount: number }                                   // D27: warn, never refuse

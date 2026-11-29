@@ -4,7 +4,8 @@
 import { existsSync } from "node:fs";
 import { realClock } from "./clock/index.ts";
 import { ConfigError, defaultsSnapshot, type EffectiveConfig, loadConfig } from "./config/load.ts";
-import { NO_PRICES } from "./config/prices.ts";
+import { PI_CATALOG_PRICES } from "./config/pi-catalog.ts";
+import { PiPinError, resolvePiRoot } from "./host/launch.ts";
 import { installCrashHandlers } from "./log/crash.ts";
 import { type Level, Logger, safe, type LogSink } from "./log/logger.ts";
 import { FileSink, StderrSink, writeCrashFile } from "./log/sinks.ts";
@@ -96,6 +97,17 @@ export async function main(argv: readonly string[], env: Env): Promise<number> {
     return EXIT.config;
   }
 
+  // 03 §1.1: refuse to start unless the bundled pi is the pin; children are spawned from this root.
+  try {
+    resolvePiRoot();
+  } catch (e) {
+    if (e instanceof PiPinError) {
+      err(`pi: ${e.message}`);
+      return EXIT.config;
+    }
+    throw e;
+  }
+
   const clock = realClock;
   const paths = statePaths(dataRoot(env), args.project);
   if (!existsSync(paths.stateDir)) {
@@ -133,8 +145,7 @@ export async function main(argv: readonly string[], env: Env): Promise<number> {
       settings,
       env,
       ...(flags ? { flags } : {}),
-      // pi's catalog is wired in with LocalChildHost (M2-1); until then every model needs token caps (fail closed).
-      prices: NO_PRICES,
+      prices: PI_CATALOG_PRICES,
     });
   } catch (e) {
     if (e instanceof ConfigError) {
