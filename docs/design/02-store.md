@@ -110,7 +110,7 @@ Identity fields (provisional; `04-interfaces.md` owns the final schemas):
 
 | Tool | Identity fields | Effect if args differ |
 |---|---|---|
-| `thread_start` (normalised title); `decision_request`, `ask_coordinator` (question); `memory_set`/`_delete` (key, expected_revision); `decision_close` (decision_id); `thread_restart`/`_cancel`/`_close` (thread_id); `wake_me` (target or `"none"`; in another scope, an open timer with that target is re-armed, D76) | as listed | conflict (no second thread, card or write) |
+| `thread_start` (normalised title: NFC, trimmed, inner whitespace collapsed, lower-cased); `decision_request`, `ask_coordinator` (question); `memory_set`/`_delete` (key, expected_revision); `decision_close` (decision_id); `thread_restart`/`_cancel`/`_close` (thread_id); `wake_me` (target or `"none"`; in another scope, an open timer with that target is re-armed, D76) | as listed | conflict (no second thread, card or write) |
 | `report`, `no_reply_needed` | none (one per scope) | conflict |
 | `reply`, `thread_send`, `files_put`, `propose_fact`, `checklist_set` | all args (`files_put`: path + content sha256) | never (different args are a new operation) |
 
