@@ -43,6 +43,10 @@ reminder, with `decision_id`, D65). `author` tells the coordinator's `ack` from 
 - Result frame `r` = the tool's result object plus `replayed: boolean` (02 §2 identical repeat). Error frame
   `e = {code, message, retryable, details?}` (§7.1); the package turns it into a pi tool error whose text is
   `"<code>: <message>"` so the model can correct itself.
+- The per-role allowlist is one table, `ROLE_TOOLS` in `@pp/protocol` (from 03 §2.3); projectd builds `--tools` and
+  `welcome.tool_names` from it. The package registers exactly the `welcome.tool_names`; a name outside its role's
+  column fails the extension load (03 §1.6 check 1, `launch_rejected`). A result that fails its schema in the package
+  reaches the model as `E_INTERNAL` and does not touch the unacked set.
 - Calls are accepted only while the child's `run_state = streaming` for the current `run_gen`, and not after an
   accepted terminal tool (`E_STALE_RUN`, 01 §3.4). Read tools write no `operations` row and are not identity-bound.
 - `event_ids` (acks) are accepted on `reply decision_request no_reply_needed thread_start thread_send
@@ -166,7 +170,8 @@ StatusView     { project_id, mode: { coord_mode, capped, safe, fault_class? }, c
 
 `KeyPat = ^[a-z0-9][a-z0-9_./-]{0,63}$`. `RelPath` is relative, NFC, no `..`, no leading `/`, ≤ 200 chars; it resolves
 under `files/<thread-id>/` (writes: own dir only; reads: own dir, coordinator any) after `realpath` (`E_PATH`
-otherwise). Summary: 1 KiB is the code limit, "five lines" is guidance (P66). `thread_start.model` must be in
+otherwise). The `RelPath` schema pattern rejects absolute paths and empty, `.` and `..` segments without look-around (so
+every provider's JSON-Schema dialect accepts it); NFC and `realpath` are handler checks. Summary: 1 KiB is the code limit, "five lines" is guidance (P66). `thread_start.model` must be in
 `models.allowed.<type>`; the type default is applied when absent, an override is audited (P66). Coordinator built-ins
 `read/grep/find` are rooted at the project root (cwd; 03 §1.2), no `ls` (03 is final).
 
