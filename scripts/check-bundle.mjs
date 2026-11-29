@@ -2,7 +2,8 @@
 //  1. 0 occurrences of the testing sentinel in any file, and no reference to the test-only pp-faux extension;
 //  2. the pi package bundle holds no pi or typebox sources (they stay external, resolved to pi's own modules);
 //  3. `projectd --build-info` reports a release build without test hooks;
-//  4. a release projectd exits 78 when any test-hook env var is set;
+//  4. a release projectd exits 78, naming the variable, when any test-hook env var is set (PP_FAULT and PP_BOOT_ID with
+//     real values too), and no release file carries the PP_FAULT driver;
 //  5. the release `pp` runs (M3-11): `pp init` has no pp-faux path, so every provider goes through the bundled pi's
 //     `pi auth check` (here against a temp agent dir), and `pp status` reads the store without starting projectd.
 
@@ -43,6 +44,8 @@ for (const f of all) {
   const text = readFileSync(f, "utf8");
   const n = text.split(SENTINEL).length - 1;
   if (n > 0) problems.push(`${relative(ROOT, f)}: ${n} occurrence(s) of ${SENTINEL}`);
+  const driver = /class FaultDriver|class FaultSpecError|injected fault/.exec(text);
+  if (driver) problems.push(`${relative(ROOT, f)}: carries the PP_FAULT driver (${driver[0]}, D53)`);
   const faux = /pp-faux|@pp\/faux|faux-script/.exec(text);
   if (faux) problems.push(`${relative(ROOT, f)}: references the test-only pp-faux (${faux[0]}, D53)`);
 }
@@ -68,12 +71,25 @@ try {
   problems.push(`projectd --build-info printed no JSON (exit ${info.status}): ${info.stderr.trim()}`);
 }
 
+// Realistic values too: a well-formed PP_FAULT or PP_BOOT_ID must be refused, not parsed (M5-8, D53).
+const HOOK_VALUES = { PP_FAULT: "reply:after_txn1:kill", PP_BOOT_ID: "boot-test", PP_CLOCK: "file:/tmp/pp-clock" };
 for (const k of TEST_HOOK_ENV) {
-  const r = spawnSync(process.execPath, [projectd, "--build-info"], {
+  for (const v of ["1", HOOK_VALUES[k]].filter((x, i, a) => x !== undefined && a.indexOf(x) === i)) {
+    const r = spawnSync(process.execPath, [projectd, "--build-info"], {
+      encoding: "utf8",
+      env: { ...cleanEnv, [k]: v },
+    });
+    if (r.status !== 78) problems.push(`release projectd with ${k}=${v} exited ${r.status}, expected 78`);
+    else if (!r.stderr.includes(k)) problems.push(`release projectd with ${k}=${v}: stderr does not name ${k}`);
+  }
+}
+{
+  const r = spawnSync(process.execPath, [projectd, "--print-defaults"], {
     encoding: "utf8",
-    env: { ...cleanEnv, [k]: "1" },
+    env: { ...cleanEnv, PP_FAULT: HOOK_VALUES.PP_FAULT, PP_BOOT_ID: HOOK_VALUES.PP_BOOT_ID },
   });
-  if (r.status !== 78) problems.push(`release projectd with ${k} set exited ${r.status}, expected 78`);
+  if (r.status !== 78)
+    problems.push(`release projectd --print-defaults with both hooks set exited ${r.status}, expected 78`);
 }
 
 const sandbox = realpathSync(mkdtempSync(join(tmpdir(), "pp-release-smoke-")));
