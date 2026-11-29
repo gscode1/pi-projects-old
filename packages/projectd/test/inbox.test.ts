@@ -115,11 +115,10 @@ describe("K3 selection (01 §2.1, D62)", () => {
     s.clock.advance(1);
     const card = enqueueEvent(s.ctx, { kind: "card_event", target: "coordinator", payload: {} });
     enqueueEvent(s.ctx, { kind: "hint", target: "coordinator", payload: {} });
-    const now = () => s.clock.wallMs();
-    expect(selectCoordinatorEvents(s.db, now())).toEqual([card]);
+    expect(selectCoordinatorEvents(s.ctx)).toEqual([card]);
     const msgs = Array.from({ length: COALESCE_MAX + 3 }, (_, i) => send(s, i).eventId);
-    expect(selectCoordinatorEvents(s.db, now())).toEqual(msgs.slice(0, COALESCE_MAX));
-    expect(selectCoordinatorEvents(s.db, now(), { single: true })).toEqual([msgs[0]]);
+    expect(selectCoordinatorEvents(s.ctx)).toEqual(msgs.slice(0, COALESCE_MAX));
+    expect(selectCoordinatorEvents(s.ctx, { single: true })).toEqual([msgs[0]]);
     expect(t).toBeDefined();
   });
 
@@ -127,9 +126,9 @@ describe("K3 selection (01 §2.1, D62)", () => {
     const s = inboxStore();
     enqueueEvent(s.ctx, { kind: "hint", target: "coordinator", payload: {} });
     enqueueEvent(s.ctx, { kind: "timer", target: "coordinator", payload: {}, availableAt: s.clock.wallMs() + 1000 });
-    expect(selectCoordinatorEvents(s.db, s.clock.wallMs())).toEqual([]);
+    expect(selectCoordinatorEvents(s.ctx)).toEqual([]);
     s.clock.advance(1000);
-    expect(selectCoordinatorEvents(s.db, s.clock.wallMs())).toHaveLength(1);
+    expect(selectCoordinatorEvents(s.ctx)).toHaveLength(1);
   });
 
   it("one-event mode after a K6 failure until a coordinator run passes", () => {
@@ -137,9 +136,9 @@ describe("K3 selection (01 §2.1, D62)", () => {
     const a = send(s, 1).eventId;
     const b = send(s, 2).eventId;
     const now = () => s.clock.wallMs();
-    expect(selectCoordinatorEvents(s.db, now())).toEqual([a, b]);
+    expect(selectCoordinatorEvents(s.ctx)).toEqual([a, b]);
     s.db.prepare(`INSERT INTO coord_failures (at, cause) VALUES (?, 'rpc_exit')`).run(now());
-    expect(selectCoordinatorEvents(s.db, now())).toEqual([a]);
+    expect(selectCoordinatorEvents(s.ctx)).toEqual([a]);
     s.clock.advance(10);
     const d = s.txns.tx("dispatch", () =>
       commitDispatch(s.ctx, { owner: "coordinator", threadRunId: s.coordRun, mode: "initial", eventIds: [a] }),
@@ -147,9 +146,9 @@ describe("K3 selection (01 §2.1, D62)", () => {
     const op = opFor(s, d.scopeEventId, "reply", { text: "ok" });
     ackEvents(s.ctx, { dispatchId: d.dispatchId, tool: "reply", eventIds: [a], opId: op });
     settleDispatch(s.ctx, { dispatchId: d.dispatchId, cause: "passed", deadAfterAttempts: DEAD_AFTER });
-    expect(selectCoordinatorEvents(s.db, now())).toEqual([b]);
+    expect(selectCoordinatorEvents(s.ctx)).toEqual([b]);
     const c = send(s, 3).eventId;
-    expect(selectCoordinatorEvents(s.db, now())).toEqual([b, c]);
+    expect(selectCoordinatorEvents(s.ctx)).toEqual([b, c]);
   });
 
   it("a thread run coalesces its events in priority order (O4)", () => {
@@ -367,7 +366,7 @@ describe("attempts count only attributable failed dispatches (D61)", () => {
         text: `I could not get the coordinator to answer your message (2026-01-01 00:00 UTC): ${text.slice(0, 80)}; resend it or see \`pp status\``,
       },
     ]);
-    expect(selectCoordinatorEvents(s.db, s.clock.wallMs())).toEqual([]);
+    expect(selectCoordinatorEvents(s.ctx)).toEqual([]);
   });
 
   it("a dead non-operator event gets an operator notice (and a push row when ntfy is on)", () => {
@@ -396,7 +395,7 @@ describe("digests (02 §1.2)", () => {
     const h2 = enqueueEvent(s.ctx, { kind: "hint", target: "coordinator", payload: {} });
     const dg = createDigest(s.ctx, [h1, h2]);
     expect(s.event(h1).status).toBe("in_digest");
-    expect(selectCoordinatorEvents(s.db, s.clock.wallMs())).toEqual([dg]);
+    expect(selectCoordinatorEvents(s.ctx)).toEqual([dg]);
     const d = s.txns.tx("dispatch", () =>
       commitDispatch(s.ctx, { owner: "coordinator", threadRunId: s.coordRun, mode: "initial", eventIds: [dg] }),
     );
@@ -421,5 +420,92 @@ describe("digests (02 §1.2)", () => {
       ackEvents(s.ctx, { dispatchId: d2.dispatchId, tool: "no_reply_needed", eventIds: [dg2], opId: op2 }),
     ).toEqual({ acked: [h2, dg2], unacked: [] });
     expect(s.event(dg2).status).toBe("acked");
+  });
+
+  describe("one-event mode (D87)", () => {
+    function hints(s: ReturnType<typeof inboxStore>, n: number): string[] {
+      return Array.from({ length: n }, () => {
+        s.clock.advance(1);
+        return enqueueEvent(s.ctx, { kind: "hint", target: "coordinator", origin: "thread", payload: {} });
+      });
+    }
+
+    it("a multi-member digest is superseded; its members return to queued and the oldest goes alone", () => {
+      const s = inboxStore();
+      const [h1, h2, h3] = hints(s, 3) as [string, string, string];
+      const dg = createDigest(s.ctx, [h3, h1, h2]);
+      const [one] = selectCoordinatorEvents(s.ctx, { single: true }) as [string];
+      expect(one).not.toBe(dg);
+      expect([s.event(dg).status, s.event(h1).status, s.event(h2).status, s.event(h3).status]).toEqual([
+        "superseded",
+        "in_digest",
+        "queued",
+        "queued",
+      ]);
+      expect(s.db.prepare(`SELECT event_id, open FROM digest_members WHERE digest_id = ?`).all(one)).toEqual([
+        { event_id: h1, open: 1 },
+      ]);
+      expect(s.db.prepare(`SELECT count(*) AS n FROM digest_members WHERE digest_id = ? AND open = 1`).get(dg)).toEqual(
+        {
+          n: 0,
+        },
+      );
+      // A one-member digest is delivered as is.
+      expect(selectCoordinatorEvents(s.ctx, { single: true })).toEqual([one]);
+    });
+
+    it("a multi-member digest is never counted", () => {
+      const s = inboxStore();
+      const [h1, h2] = hints(s, 2) as [string, string];
+      const dg = createDigest(s.ctx, [h1, h2]);
+      const d = commitDispatch(s.ctx, {
+        owner: "coordinator",
+        threadRunId: s.coordRun,
+        mode: "initial",
+        eventIds: [dg],
+      });
+      const r = settleDispatch(s.ctx, { dispatchId: d.dispatchId, cause: "coord_failure", deadAfterAttempts: 1 });
+      expect(r.attributable).toBe(false);
+      expect([s.event(h1), s.event(h2), s.event(dg)].map((e) => [e.status, e.attempts])).toEqual([
+        ["queued", 0],
+        ["queued", 0],
+        ["superseded", 0],
+      ]);
+    });
+
+    it("a poison hint in one-member digests reaches dead with the plain operator notice", () => {
+      const s = inboxStore();
+      const [poison, other] = hints(s, 2) as [string, string];
+      s.db.prepare(`INSERT INTO coord_failures (at, cause) VALUES (?, 'rpc_exit')`).run(s.clock.wallMs());
+      createDigest(s.ctx, [poison, other]);
+      for (let i = 1; i <= DEAD_AFTER; i++) {
+        s.settleRun(s.coordRun);
+        const d = s.txns.tx("dispatch", () => {
+          const ids = selectCoordinatorEvents(s.ctx);
+          return commitDispatch(s.ctx, {
+            owner: "coordinator",
+            threadRunId: s.coordRun,
+            mode: "initial",
+            eventIds: ids,
+          });
+        });
+        expect(d.delivered.map((x) => x.event_id).slice(1)).toEqual([poison]);
+        const r = settleDispatch(s.ctx, {
+          dispatchId: d.dispatchId,
+          cause: i % 2 === 0 ? "coord_failure" : "run_end_miss",
+          deadAfterAttempts: DEAD_AFTER,
+        });
+        expect(r.attributable).toBe(true);
+        expect(r.dead).toEqual(i === DEAD_AFTER ? [poison] : []);
+        if (i < DEAD_AFTER) createDigest(s.ctx, [poison, other]);
+      }
+      expect(s.event(poison)).toMatchObject({ status: "dead", attempts: DEAD_AFTER });
+      expect(s.event(other)).toMatchObject({ status: "queued", attempts: 0 });
+      const [notice] = s.outMessages();
+      expect(notice).toMatchObject({ author: "projectd", kind: "notice", event_id: poison });
+      expect(notice?.text).toMatch(
+        new RegExp(`^Inbox event ${poison} \\(hint for coordinator\\) was dropped after 5 `),
+      );
+    });
   });
 });

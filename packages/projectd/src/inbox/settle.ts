@@ -113,7 +113,13 @@ export function settleDispatch(ctx: InboxContext, req: SettleRequest): SettleRes
   }
 
   const delivered = (
-    db.prepare(`SELECT count(*) AS n FROM deliveries WHERE dispatch_id = ?`).get(req.dispatchId) as { n: number }
+    db
+      .prepare(
+        // A digest counts as its members (D87): a one-member digest delivered that hint alone.
+        `SELECT count(*) AS n FROM deliveries d JOIN events e ON e.id = d.event_id
+         WHERE d.dispatch_id = ? AND e.kind <> 'digest'`,
+      )
+      .get(req.dispatchId) as { n: number }
   ).n;
   const attributable =
     req.cause === "report_miss" || ((req.cause === "run_end_miss" || req.cause === "coord_failure") && delivered === 1);
@@ -135,7 +141,8 @@ export function settleDispatch(ctx: InboxContext, req: SettleRequest): SettleRes
   for (const u of unacked) {
     markDelivery.run(deliveryOutcome, u.id, req.dispatchId);
     if (u.kind === "digest") {
-      // Unacked members go back to `queued` (their own rows here) and join the next digest (02 §1.2).
+      // The digest row never gains attempts (D87); unacked members go back to `queued` (their own rows here, counted
+      // when the digest carried only them) and join the next digest (02 §1.2).
       db.prepare(`UPDATE events SET status = 'superseded' WHERE id = ?`).run(u.id);
       continue;
     }

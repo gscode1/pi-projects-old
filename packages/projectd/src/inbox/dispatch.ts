@@ -7,7 +7,7 @@
 import { PpError } from "@pp/protocol";
 import { writeAudit } from "../audit/audit.ts";
 import type { Db } from "../store/db.ts";
-import type { InboxContext } from "./events.ts";
+import { createDigest, type InboxContext } from "./events.ts";
 import type { EventOrigin } from "./kinds.ts";
 
 /** K3 coalesces at most this many operator events into one dispatch (D62). */
@@ -34,9 +34,13 @@ export function coordinatorSingleMode(db: Db): boolean {
 /**
  * K3 (01 §2.1, D62): every queued `origin=operator` event (≤ 50) together, else one event, the oldest of the highest
  * priority. In one-event mode always one. Hints are never delivered alone (§5.3); held events (`available_at` in the
- * future) wait.
+ * future) wait. In one-event mode a digest carries exactly one member (D87): a selected digest with more members is
+ * `superseded`, its members go back to `queued`, and a one-member digest with the oldest queued hint takes its place.
+ * So this may write: call it inside the dispatch transaction.
  */
-export function selectCoordinatorEvents(db: Db, now: number, opts: { single?: boolean } = {}): string[] {
+export function selectCoordinatorEvents(ctx: InboxContext, opts: { single?: boolean } = {}): string[] {
+  const { db } = ctx;
+  const now = ctx.clock.wallMs();
   const single = opts.single ?? coordinatorSingleMode(db);
   if (!single) {
     const ops = db
@@ -49,11 +53,45 @@ export function selectCoordinatorEvents(db: Db, now: number, opts: { single?: bo
   }
   const one = db
     .prepare(
-      `SELECT id FROM events WHERE target = 'coordinator' AND status = 'queued' AND kind <> 'hint'
+      `SELECT id, kind FROM events WHERE target = 'coordinator' AND status = 'queued' AND kind <> 'hint'
          AND available_at <= ? ORDER BY priority, created_at, id LIMIT 1`,
     )
-    .get(now) as { id: string } | undefined;
-  return one === undefined ? [] : [one.id];
+    .get(now) as { id: string; kind: string } | undefined;
+  if (one === undefined) return [];
+  if (!single || one.kind !== "digest") return [one.id];
+  const members = (
+    db.prepare(`SELECT count(*) AS n FROM digest_members WHERE digest_id = ? AND open = 1`).get(one.id) as {
+      n: number;
+    }
+  ).n;
+  if (members <= 1) return [one.id];
+  return [splitDigest(ctx, one.id)];
+}
+
+/** D87: supersede a multi-member digest and put the oldest queued hint alone in a new digest. */
+function splitDigest(ctx: InboxContext, digestId: string): string {
+  const { db } = ctx;
+  db.prepare(`UPDATE events SET status = 'superseded' WHERE id = ? AND status = 'queued'`).run(digestId);
+  db.prepare(
+    `UPDATE events SET status = 'queued' WHERE status = 'in_digest' AND id IN
+       (SELECT event_id FROM digest_members WHERE digest_id = ? AND open = 1)`,
+  ).run(digestId);
+  db.prepare(`UPDATE digest_members SET open = 0 WHERE digest_id = ?`).run(digestId);
+  const oldest = db
+    .prepare(
+      `SELECT id FROM events WHERE target = 'coordinator' AND kind = 'hint' AND status = 'queued'
+       ORDER BY created_at, id LIMIT 1`,
+    )
+    .get() as { id: string };
+  const single = createDigest(ctx, [oldest.id]);
+  writeAudit(db, ctx.clock, {
+    actor: "projectd",
+    action: "digest_split",
+    subject: "coordinator",
+    eventId: single,
+    detail: { superseded: digestId, member: oldest.id },
+  });
+  return single;
 }
 
 /** O4 (01 §1.4): a thread run coalesces every deliverable inbox event into one prompt, in priority order. */
