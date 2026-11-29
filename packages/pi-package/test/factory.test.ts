@@ -103,6 +103,7 @@ describe("package factory (D60)", () => {
       "on:agent_before_settle",
       "on:agent_settled",
       "on:session_before_compact",
+      "on:before_agent_start",
       "on:session_start",
     ]);
   });

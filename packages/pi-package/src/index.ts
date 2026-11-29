@@ -4,7 +4,7 @@
 //       down (S22: 4-12 ms);
 //   (2) send `hello{proto, pkg_version, pi_version, build}`;
 //   (3) await `welcome` for 5 s (fixed) or throw, which fails pi's extension load (03 §1.6 check 1);
-//   (4) register the role tools, the bash override and the hooks from `welcome`;
+//   (4) register the role tools, the bash override, the hooks and the prompt sections from `welcome`;
 //   (5) send `ready{active_tools, tools}` from `session_start`, the first point where `getActiveTools` works.
 // pi reads RPC stdin only after the factory resolves, so no prompt is accepted before `welcome` (S22).
 
@@ -26,6 +26,7 @@ import type { PackageContext } from "./context.ts";
 import { BatchState } from "./hooks/batch.ts";
 import { installHooks } from "./hooks/index.ts";
 import { ChannelLog } from "./log.ts";
+import { installPrompt } from "./prompt.ts";
 import { RunTracker } from "./run.ts";
 import { registerRoleTools } from "./tools/index.ts";
 
@@ -96,6 +97,7 @@ export async function startPackage(pi: ExtensionAPI, deps: StartDeps): Promise<P
   registerRoleTools(ctx);
   installBash(ctx);
   installHooks(ctx);
+  installPrompt(ctx);
 
   // (5) Once: a later session_start (a new or switched session) is not a new handshake.
   let readySent = false;
