@@ -27,7 +27,13 @@ import { prepareSpawn, type TestSpawnHooks } from "../host/spawn-spec.ts";
 import type { ChildHost, ChildIdentity, ExitInfo, SpawnResult } from "../host/types.ts";
 import type { IdGen } from "../ids.ts";
 import { unackedIds } from "../inbox/acks.ts";
-import { commitDispatch, type CommittedDispatch, selectCoordinatorEvents } from "../inbox/dispatch.ts";
+import { type DigestLimits, flushDigest, flushDue, startWaitExpiries } from "../inbox/digest.ts";
+import {
+  commitDispatch,
+  type CommittedDispatch,
+  coordinatorDeliverable,
+  selectCoordinatorEvents,
+} from "../inbox/dispatch.ts";
 import { createDigest, type InboxContext } from "../inbox/events.ts";
 import { postOperator } from "../inbox/posts.ts";
 import { type SettleCause, settleDispatch } from "../inbox/settle.ts";
@@ -204,6 +210,11 @@ export class CoordinatorActor {
 
   private step(): Promise<void> | void {
     if (this.stopped) return;
+    // 01 §5.3: due hints become the digest first, so a digest alone wakes the coordinator (K1) or is dispatched (K3).
+    const limits = this.digestLimits();
+    if (flushDue(this.d.db, this.d.clock.wallMs(), limits) !== null) {
+      this.d.txns.tx("dispatch", (db) => flushDigest(this.ctx(db), limits));
+    }
     const s = this.state();
     if (s === "down" && this.deliverable() && this.probeAllows()) return this.k1();
     if (s === "idle" && this.child !== undefined && this.deliverable() && this.probeAllows()) {
@@ -213,14 +224,11 @@ export class CoordinatorActor {
   }
 
   private deliverable(): boolean {
-    return (
-      this.d.db
-        .prepare(
-          `SELECT 1 FROM events WHERE target = 'coordinator' AND status = 'queued' AND kind <> 'hint'
-             AND available_at <= ? LIMIT 1`,
-        )
-        .get(this.d.clock.wallMs()) !== undefined
-    );
+    return coordinatorDeliverable(this.d.db, this.d.clock.wallMs());
+  }
+
+  private digestLimits(): DigestLimits {
+    return { windowMs: this.d.config.durationMs("digest.window"), maxHints: this.d.config.number("digest.max_hints") };
   }
 
   // ---- K1, K2: spawn and handshake ----
@@ -389,6 +397,7 @@ export class CoordinatorActor {
       const eventIds = selectCoordinatorEvents(ctx);
       if (eventIds.length === 0) return undefined;
       const c = commitDispatch(ctx, { owner: "coordinator", threadRunId: child.runId, mode: "initial", eventIds });
+      startWaitExpiries(ctx, c.dispatchId, this.d.config.durationMs("waits.coordinator_expiry"));
       this.setState(db, "dispatching", "k3");
       text = renderDispatchPrompt({
         mode: "initial",
