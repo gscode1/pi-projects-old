@@ -98,8 +98,9 @@ describe("D70 (c-mac): leaderless groups where ps reports no sid", () => {
     const g = await tick();
     ps.rows = [row(PGID, PGID, clock.wallMs() - 4000)]; // pid == pgid with another start: (b) fails
     expect(await kill(g)).toBe("identity_mismatch");
-    ps.rows = [row(4500, PGID, clock.wallMs() + 500)]; // every member newer than the last poll: (d) fails
-    expect(await kill(g)).toBe("identity_mismatch");
+    // Every member newer than the last poll and none trusted: with 1 s starts that is "cannot prove", not reuse.
+    ps.rows = [row(4500, PGID, clock.wallMs() + 500)];
+    expect(await kill(g)).toBe("unverifiable");
     expect(ps.kills).toEqual([]);
   });
 

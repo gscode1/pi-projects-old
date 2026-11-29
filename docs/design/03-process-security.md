@@ -368,7 +368,8 @@ only, per boot (no store change), dropped when a poll finds the group empty or c
 `int.gap` (`ChildHost.forgetObservations`). If (b), (c) or (d) fails, nothing is signalled and the row becomes
 `exited` with audit `pgid_reused` (the registered group is gone; it does not hold the slot and is not `unkillable`).
 If members cannot be enumerated (macOS `ps` failure) or (c-mac) cannot be shown (no trusted member survives), the
-proof is missing, not failed: the row is treated as historical, `stale`, never signalled, with the operator notice.
+proof is missing, not failed (checked before (d), which a trusted member implies and which a young group cannot show
+at 1 s resolution): the row is treated as historical, `stale`, never signalled, with the operator notice.
 `ChildHost.signal` returns `identity_mismatch` for (b)-(d) failing (→ `exited`, `pgid_reused`) and `unverifiable`
 for a historical or non-enumerable group or a missing (c-mac) (→ `stale`). For
 the pi group itself, (a) is the host's own observation: it saw the leader exit and uses that time as `last_seen_at`. For a **historical** leaderless group (found at startup, or after a gap in observation) projectd never

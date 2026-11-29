@@ -184,10 +184,13 @@ export class LocalChildHost implements ChildHost {
     // A start time is exact only to the table's resolution, so a member counts as older only with that margin.
     const older = members.some((p) => p.startMs + this.procs.startResolutionMs <= lastSeenAt);
     if (this.platform === "darwin") {
-      if (!older) return "identity_mismatch";
       // A member still here that a verified poll saw means the group never emptied, so the pgid was not reused.
+      // Checked before (d): with lstart's 1 s resolution a young registered group cannot show (d) either, and a
+      // missing proof is `stale` (operator notice), not `pgid_reused`. A trusted member started in an earlier second
+      // than a poll, so it implies (d); (d) is still checked.
       const known = this.trusted.get(groupKey(pgid, leaderStart));
       if (known === undefined || !members.some((p) => known.get(p.pid) === p.startMs)) return "unverifiable";
+      if (!older) return "identity_mismatch";
     } else {
       if (members.some((p) => p.sid === undefined)) return "unverifiable";
       if (!members.every((p) => p.sid === pgid)) return "identity_mismatch";
