@@ -710,6 +710,8 @@ the same PR. † = no writer yet: the `detail` shown is the target shape, and th
 | `launch_rejected` | run id | `{reason, detail}`; `reason` is a handshake reason (03 §1.6), a launch-check reason (D92) or `spawn` | launch contract check (03 §1.6); a failed spawn (§3 step 4) |
 | `fault_set`, `fault_clear` | `project` | `{class, detail?}` (`class`: `config`, `auth`, `provider_down`, …) | `int.fault_set` / `int.fault_clear` (01 §2.3), each with its operator post |
 | `project_row` | — | `{project_id, root}` | first start of a registered project: the `project` row from the `index.db` registry (D93) |
+| `card_created` | thread id, or the card id for a non-blocking card | `{decision_id, blocking, tickets}` (`op_id` = `decision_request` or `projectd_card`; actor `coordinator` or `projectd`) | card created (§7.1, D65, D119) |
+| `card_answered` | thread id, or the card id | `{decision_id, option, action, message_id}` | T-decision winner (§7.1, 01 T19, D66) |
 | `memory_set`, `memory_delete` | memory key | `{revision, source_kind, source_id}` (`op_id`, `run_gen` columns; never the value) | `memory_set`/`memory_delete` (03 §6.2, D112); `pp memory` from M7 |
 | `memory_expire` | memory key | — | the purge of expired rows inside a memory write (D112) |
 | `proposal_expire` | proposal id | — | an `open` proposal past `memory.proposal_ttl` (03 §6.4, D113) |

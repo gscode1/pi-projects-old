@@ -164,7 +164,8 @@ cap; no progress heuristic exists (D1).
   `answered_by_message_id` set). Cards with `origin=projectd` (T18, T25, deadline, thread cost) are rejected with
   `E_NOT_ALLOWED`; the only non-operator resolution of a projectd card is T20 (late ticket answer to a T18 card). It
   does not ack the operator event: that still needs `reply` (§5.2).
-- Several cards per thread are allowed; each is its own obligation. A cancelled thread cancels its cards; a late
+- Several cards per thread are allowed; each is its own obligation; T19 makes the thread `ready` only when its last
+  blocking card is answered (D120). Option actions, answer results and the `decision_close` checks: D119-D121. A cancelled thread cancels its cards; a late
   answer gets "thread cancelled at T".
 
 ### 1.6 Deadline and caps (D9)

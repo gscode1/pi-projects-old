@@ -16,6 +16,9 @@ import { type EnvInput, operatorPiAgentDir, PiPinError, piEntry, resolvePiRoot }
 import { LocalChildHost } from "./host/local.ts";
 import type { TestSpawnHooks } from "./host/spawn-spec.ts";
 import type { SpawnResult } from "./host/types.ts";
+import { addCardMethods } from "./cards/methods.ts";
+import type { CardEnv } from "./cards/env.ts";
+import { expireWaits } from "./cards/expiry.ts";
 import { CoordinatorActor } from "./coord/actor.ts";
 import { reconcileFilesPuts, sweepFilesTmp } from "./files/recover.ts";
 import { interimRunEnd } from "./thread/run-end.ts";
@@ -284,6 +287,18 @@ export async function main(argv: readonly string[], env: Env): Promise<number> {
   // A registered project gets its `project` row on the first start; an unregistered one runs without a coordinator.
   const registered = ensureProjectRow(db, paths.indexDb, args.project, clock);
   const projectRow = db.prepare("SELECT root FROM project WHERE id = 1").get() as { root: string } | undefined;
+  const ops = new Operations({ txns, clock, ids, push: () => config.boolean("channels.ntfy.enabled") });
+  // Decision cards (D10, D65, D66): `decision.answer`, the coordinator's card tools and T18 on the tick.
+  const cards: CardEnv = {
+    db,
+    txns,
+    clock,
+    ids,
+    ops,
+    config,
+    onOutbound: () => opsock.notifyOutbound(),
+    onReady: () => threads?.kick(),
+  };
   let opsock: OperatorSocket;
   try {
     opsock = await OperatorSocket.open({
@@ -295,9 +310,12 @@ export async function main(argv: readonly string[], env: Env): Promise<number> {
         ids,
         projectId: args.project,
       },
-      methods: withDaemonStop(
-        withCoordinatorKick(coreMethods(), () => coordinator?.kick()),
-        (cause) => requestStop(cause),
+      methods: addCardMethods(
+        withDaemonStop(
+          withCoordinatorKick(coreMethods(), () => coordinator?.kick()),
+          (cause) => requestStop(cause),
+        ),
+        () => cards,
       ),
       server: { root: projectRow?.root ?? "", pkgVersion: PKG_VERSION, piVersion: PI_PIN, build: BUILD },
       procs: systemProcessTable,
@@ -315,7 +333,6 @@ export async function main(argv: readonly string[], env: Env): Promise<number> {
   }
   logger.info("opsock.listening", { path: safe(socketPath) });
 
-  const ops = new Operations({ txns, clock, ids, push: () => config.boolean("channels.ntfy.enabled") });
   // 02 §4 steps 6-7 for `files_put` (D104): settle rows a crash left pending, then drop orphaned temp files.
   reconcileFilesPuts({ db, txns, clock, ops, filesDir: paths.files });
   sweepFilesTmp({ db, filesDir: paths.files });
@@ -405,6 +422,13 @@ export async function main(argv: readonly string[], env: Env): Promise<number> {
     void shells.poll();
     coordinator?.tick();
     threads?.tick();
+    if (threads !== undefined) {
+      try {
+        expireWaits(cards);
+      } catch (e) {
+        logger.error("cards.wait_expiry_failed", {}, e);
+      }
+    }
     opsock.notifyOutbound();
   });
 
