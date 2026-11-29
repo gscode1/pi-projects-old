@@ -20,9 +20,9 @@ export interface RunStamp {
   pkg_sha: string | null;
   pi_version: string;
   build: "release" | "test";
-  /** sha256 of the assembled role prompt; null until role prompts exist (M3-9). */
+  /** sha256 of the assembled role prompt (`welcome.sections.role_prompt`, projectd/src/prompts). */
   role_prompt_hash: string | null;
-  /** Per prompt file (`package/prompts/<name>`) sha256, so a grader can tell which part changed; empty until M3-9. */
+  /** Per prompt file (`packages/projectd/prompts/<name>`) sha256, so a grader can tell which part changed. */
   prompt_hashes: Record<string, string>;
   instructions_hash: string | null;
   /** `<provider>/<model id>`: each child has one model. */
