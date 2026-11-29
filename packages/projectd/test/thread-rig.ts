@@ -1,6 +1,8 @@
 // The T1 rig of the thread actor tests: ThreadScheduler over FakeChildHost + FakeBackend with a fake clock. The launch
 // guard is stood in for (its own tests cover it); everything after it is the production path.
 
+import { mkdirSync } from "node:fs";
+import { join } from "node:path";
 import type { HandshakeResult } from "../src/agent/handshake.ts";
 import { ShellRegistry } from "../src/agent/shells.ts";
 import { enqueueEvent } from "../src/inbox/events.ts";
@@ -26,6 +28,7 @@ export const OK: HandshakeResult = {
 export interface Rig {
   s: ThreadStore;
   host: FakeChildHost;
+  /** The shell registry the actors answer `shell_start` through (D70 tests register groups here). */
   shells: ShellRegistry;
   sched: ThreadScheduler;
   backends: Map<string, FakeBackend>;
@@ -66,7 +69,8 @@ export function rig(
       auth: { authSource: "auth.json" },
     },
     makeBackend: (_res, runId) => {
-      const b = new FakeBackend(s.clock);
+      mkdirSync(s.project.paths.logs, { recursive: true });
+      const b = new FakeBackend(s.clock, { rpcLog: join(s.project.paths.logs, `rpc-${runId}.jsonl`) });
       b.state = { ...b.state, sessionFile: `/sessions/${runId}.jsonl` };
       backends.set(runId, b);
       o.onBackend?.(b);
