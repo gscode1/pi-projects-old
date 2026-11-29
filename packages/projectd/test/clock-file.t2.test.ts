@@ -17,7 +17,8 @@ async function startProjectd(p: TestProject) {
   });
   let err = "";
   child.stderr.setEncoding("utf8").on("data", (d: string) => (err += d));
-  const exited = new Promise<number | null>((r) => child.once("exit", (code) => r(code)));
+  // "close", not "exit": the refusal test reads stderr afterwards, and "exit" can fire before the pipe is drained.
+  const exited = new Promise<number | null>((r) => child.once("close", (code) => r(code)));
   onTestFinished(() => {
     if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
   });
@@ -32,6 +33,7 @@ async function startProjectd(p: TestProject) {
     void exited.then((code) => reject(new Error(`projectd exited ${code}: ${err}`)));
   });
   return {
+    exited,
     stop: async () => {
       child.kill("SIGTERM");
       return exited;
@@ -89,7 +91,11 @@ describe("PP_CLOCK lockstep file driver", () => {
     const clock = new ClockFileWriter(p.clockFile ?? "", { tickMs: 60_000 });
     const d = await startProjectd(p);
     clock.advance("1m");
-    await expect(clock.settled(5000)).rejects.toThrow(/acked 0 of 1/);
-    expect(await new Promise((r) => setTimeout(() => r(d.stderr()), 200))).toContain("exceeds clock.tick");
+    // The refusal ends projectd (crash handler, exit 70), so waiting for the exit bounds nothing by wall time: a
+    // loaded machine only makes it slower. Once it has exited, no tick can be acked any more.
+    expect(await d.exited).toBe(70);
+    expect(d.stderr()).toContain("exceeds clock.tick");
+    expect(clock.acked()).toBe(0);
+    await expect(clock.settled(0)).rejects.toThrow(/acked 0 of 1/);
   });
 });
