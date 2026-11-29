@@ -7,3 +7,4 @@ export { FakeClock } from "./clock.ts";
 export { FakeBackend, type FakeMethod, type FakeTraceEntry } from "./fake-backend.ts";
 export { readTestHooks, type TestHooks } from "./hooks.ts";
 export { FakeChildHost, type FakeChildEnds, type FakeSignalEntry } from "./fake-child-host.ts";
+export { FakeWorkspaceProvider, type FakeWorkspaceCall, type FakeWorkspaceMethod } from "./fake-workspace-provider.ts";

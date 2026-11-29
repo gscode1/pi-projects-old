@@ -14,7 +14,7 @@ This file **owns** every state enum and event name below; `design/02-store.md` o
 | **child** | One pi 1.7.0 RPC process (coordinator or thread), spawned via `ChildHost.spawn` as a group leader; it has an RPC stream and an agent stream (D5, D24; the local host carries the agent stream on fd 3). One child = one `thread_runs` row (02's "child run") |
 | **run** | One pi prompt from `dispatch` to `rpc.agent_settled` (pi's meaning) = one `dispatches` row in 02. A child may host several runs in sequence |
 | **ChildHost** | D24 seam for every process effect: `spawn` → {rpc stream, agent stream, identity}, `signal`, `killTree`, `reap`, `isAlive(identity)`. v1 has one local implementation (03 §4.0) |
-| **WorkspaceProvider** | D24 seam for every workspace effect: `prepare`, `collect` (deliverable as a git branch, pushed by projectd, D34), `cleanup`. v1: worktree/shared/none (02 §5) |
+| **WorkspaceProvider** | D24 seam for every workspace effect: `inspect`, `prepare`, `collect` (= `snapshot`, then `push` by projectd, D34, D100), `cleanup`, `probe`. v1: worktree/shared/none (02 §5) |
 | **run_gen** | Per-thread (and per-coordinator) integer, incremented by every `dispatch`. Fences every event and action (§3.4) |
 | **slot** | A `max_running` unit (default 2). Held by a thread while it has a `thread_runs` row with `run_state ≠ ended` |
 | **obligation** | A durable wait item owned by a thread: `ticket` (from `ask_coordinator`), `timer` (from `wake_me`), `decision` (blocking card for the thread). Status `open → satisfied → delivered`, or `expired`/`cancelled` |
