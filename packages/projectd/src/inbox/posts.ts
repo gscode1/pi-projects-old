@@ -22,6 +22,12 @@ export interface PostContext {
   ids: IdGen;
   /** `channels.ntfy.enabled`: also queue a content-free push (03 §5 channel rules). */
   push?: boolean;
+  /**
+   * Wakes operator-socket long polls (`OperatorSocket.notifyOutbound`). Called inside the transaction: a woken
+   * `replies.pull` resumes in a later microtask, after the synchronous commit, so it sees the row (or, on a rollback,
+   * finds nothing new and waits again).
+   */
+  onOutbound?: () => void;
 }
 
 /** Writes the post (and its push row); returns the `messages` id. */
@@ -43,5 +49,6 @@ export function postOperator(ctx: PostContext, post: ProjectdPost): string {
        VALUES (?, 'ntfy', ?, ?, 1, ?, ?)`,
     ).run(ids(), id, `${unseen.n} items need you`, now, now);
   }
+  ctx.onOutbound?.();
   return id;
 }

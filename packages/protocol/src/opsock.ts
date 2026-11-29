@@ -1,0 +1,92 @@
+// Operator-socket methods (04 §3); the views they return are in tools/views.ts (04 §1.3). The handshake payloads are in frames.ts.
+// Only the methods M3 serves are typed here; later milestones add theirs next to them (additive minors, 04 §2).
+
+import Type, { type Static } from "typebox";
+import type { MessageView, StatusView } from "./tools/views.ts";
+
+/** `"m:<message ULID>"`, opaque to clients (D26). */
+export const CURSOR_PATTERN = "^m:[0-9A-HJKMNP-TV-Z]{26}$";
+
+export const StatusParams = Type.Object({});
+export type StatusParams = Static<typeof StatusParams>;
+
+export const MessageSendParams = Type.Object({
+  text: Type.String({ minLength: 1, maxLength: 8000 }),
+  client_msg_id: Type.String({ minLength: 1, maxLength: 128 }),
+});
+export type MessageSendParams = Static<typeof MessageSendParams>;
+
+export interface MessageSendResult {
+  message_id: string;
+  event_id: string;
+  /** The `client_msg_id` was already stored; the ids are the first send's (02 §1.1 dedupe). */
+  duplicate: boolean;
+}
+
+export const RepliesPullParams = Type.Object({
+  cursor: Type.Optional(Type.String({ pattern: CURSOR_PATTERN })),
+  limit: Type.Optional(Type.Integer({ minimum: 1, maximum: 200 })),
+  wait_ms: Type.Optional(Type.Integer({ minimum: 0, maximum: 25_000 })),
+  mark_seen: Type.Optional(Type.Boolean()),
+});
+export type RepliesPullParams = Static<typeof RepliesPullParams>;
+
+export interface RepliesPullResult {
+  items: MessageView[];
+  /** Cursor of the last item returned; the request's cursor when nothing new; null when there is no post yet. */
+  cursor: string | null;
+  unseen: number;
+}
+
+/** Params and result per typed method, for `pp/client`'s typed calls. */
+export interface OpMethods {
+  status: { params: StatusParams; result: StatusView };
+  "message.send": { params: MessageSendParams; result: MessageSendResult };
+  "replies.pull": { params: RepliesPullParams; result: RepliesPullResult };
+}
+export type OpMethodName = keyof OpMethods;
+
+/** Methods whose effect needs the ancestry check (04 §3 "Gate"). */
+export type OpGate = "none" | "ancestry";
+
+export interface SocketPathInput {
+  platform: string;
+  env: Readonly<Record<string, string | undefined>>;
+  uid: number;
+  projectId: string;
+}
+
+/** `sun_path` holds 104 bytes on macOS and 108 on Linux, the terminating NUL included (03 §3.3). */
+export function sunPathMax(platform: string): number {
+  return (platform === "linux" ? 108 : 104) - 1;
+}
+
+const byteLength = (s: string): number => new TextEncoder().encode(s).byteLength;
+const trimSlash = (s: string): string => s.replace(/\/+$/, "");
+
+/** FNV-1a, 32 bits, as 8 hex chars: the `<short id>` of the `sun_path` fallback. Stable across builds. */
+export function shortProjectId(projectId: string): string {
+  let h = 0x811c9dc5;
+  for (const b of new TextEncoder().encode(projectId)) {
+    h ^= b;
+    h = Math.imul(h, 0x01000193) >>> 0;
+  }
+  return h.toString(16).padStart(8, "0");
+}
+
+/**
+ * The operator socket path of 02 §6.1 / 03 §3.3: Linux `$XDG_RUNTIME_DIR/pi-projects/<id>/op.sock`, macOS
+ * `$TMPDIR/pp-<uid>/<id>/op.sock`; when that is longer than `sun_path` (or the base dir is unset),
+ * `/tmp/pp-<uid>/<short id>/op.sock`. projectd and `pp` both call this, so they agree on the path.
+ */
+export function operatorSocketPath(i: SocketPathInput): string {
+  const base =
+    i.platform === "linux"
+      ? i.env["XDG_RUNTIME_DIR"] && `${trimSlash(i.env["XDG_RUNTIME_DIR"])}/pi-projects`
+      : i.env["TMPDIR"] && `${trimSlash(i.env["TMPDIR"])}/pp-${i.uid}`;
+  if (base) {
+    const p = `${base}/${i.projectId}/op.sock`;
+    if (byteLength(p) <= sunPathMax(i.platform)) return p;
+  }
+  return `/tmp/pp-${i.uid}/${shortProjectId(i.projectId)}/op.sock`;
+}

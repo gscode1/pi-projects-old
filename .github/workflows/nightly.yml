@@ -32,3 +32,25 @@ jobs:
           echo "XDG_RUNTIME_DIR=$rt" >> "$GITHUB_ENV"
           for _ in $(seq 1 30); do [ -S "$rt/bus" ] && break; sleep 1; done
       - run: pnpm test:t2 --repeat 3
+
+  s15d:
+    # ADR 0001 stage B S15d (M3-8): a connect to the operator socket from another uid (`sudo -u nobody`) is refused.
+    # The runners are VMs with passwordless sudo; the test is skipped without PP_S15D=1.
+    name: S15d other uid (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm exec vitest run --project t1 packages/projectd/test/s15d-other-uid.test.ts
+        env:
+          PP_S15D: "1"

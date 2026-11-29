@@ -343,13 +343,17 @@ Payloads are 04 §2's (canonical, D60); this table lists the frames only.
 - Path: Linux `$XDG_RUNTIME_DIR/pi-projects/<id>/op.sock`; macOS `$TMPDIR/pp-<uid>/<id>/op.sock`. `sun_path` is ≤
   104 bytes on macOS and 108 on Linux; if longer, fall back to `/tmp/pp-<uid>/<short id>/`. projectd creates the
   dirs with mode 0700, `listen`s with umask 0177, then verifies with `lstat` that dir and socket are owned by
-  `process.getuid()`, are not symlinks, and have modes 0700/0600. Any mismatch is fatal at startup [code].
+  `process.getuid()`, are not symlinks, and have modes 0700/0600. Any mismatch is fatal at startup (exit 78) [code].
+  With the default path projectd also owns and checks the parent (`pi-projects/` or `pp-<uid>/`); an explicit
+  `--socket` owns only its own dir. A leftover socket file is removed only when nothing accepts on it (D90).
 - **"uid check" (clarifies D5):** Node has no `getpeereid`/`SO_PEERCRED` (F13, P23), so the uid guarantee is the
   0700 directory owned by the uid (search permission is enforced on Linux and macOS; socket-file mode alone is not
   honoured by all BSDs) **[spike S15d]**. No native addon in v1.
-- **Ancestry check [best effort, honest clients only]:** `pp` sends its own pid in its first frame. projectd rejects
-  the connection if `ps -o ppid=,sid= -p` walking up from that pid reaches any live child pid, or if the pid's sid
-  is a registered shell pgid (shells are session leaders). Works on both OSes. A hostile process can lie; a confused
+- **Ancestry check [best effort, honest clients only]:** `pp` sends its own pid in its first frame. projectd refuses
+  every ancestry-gated method (04 §3) on that connection with `E_ANCESTRY` if `ps -o ppid=,sid= -p` walking up from
+  that pid reaches any live child pid or a process in a child's or registered shell's group, or if the pid's sid is
+  a registered shell pgid (shells are session leaders); a pid that does not exist fails `hello` (D90). Works on both
+  OSes (macOS `ps` has no sid, so there the group test carries a reparented `pp`). A hostile process can lie; a confused
   agent running `pp` from `bash` cannot (P33). There is no TTY gate (D32 reversed, Fable FB17): the operator API is
   the same headless or interactive, in release and test builds. `pp run forget` asks for an interactive
   confirmation on the client side (`--yes` skips it).

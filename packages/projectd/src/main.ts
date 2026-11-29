@@ -1,7 +1,9 @@
 // `projectd` entry point (04 §5 `projectd` CLI; 02 §4 startup order). Exit codes: 0 clean, 70 internal fatal,
-// 75 already running, 78 config invalid, unknown project, downgrade refused, or a test hook in a release build.
+// 75 already running, 78 config invalid, unknown project, downgrade refused, a test hook in a release build, or an
+// unsafe operator-socket dir.
 
 import { existsSync } from "node:fs";
+import { operatorSocketPath } from "@pp/protocol";
 import { type Clock, realClock } from "./clock/index.ts";
 import { gapWatcher, intervalTicks, type TickSource } from "./clock/tick.ts";
 import { writeAudit } from "./audit/audit.ts";
@@ -11,7 +13,9 @@ import { PiPinError, resolvePiRoot } from "./host/launch.ts";
 import { installCrashHandlers } from "./log/crash.ts";
 import { type Level, Logger, safe, type LogSink } from "./log/logger.ts";
 import { FileSink, StderrSink, writeCrashFile } from "./log/sinks.ts";
-import { osBootId, processStartMs } from "./os/proc.ts";
+import { createIdGen } from "./ids.ts";
+import { coreMethods, liveChildren, OperatorSocket, OpSockSetupError, ownedDirsFor } from "./opsock/index.ts";
+import { osBootId, processStartMs, systemProcessTable } from "./os/proc.ts";
 import { type Db, openProjectDb, StoreOpenError } from "./store/db.ts";
 import { dataRoot, ensureStateDirs, type Env, globalConfigFile, isProjectId, statePaths } from "./store/layout.ts";
 import { acquireInstanceLock, releaseInstanceLock } from "./store/lock.ts";
@@ -233,11 +237,52 @@ export async function main(argv: readonly string[], env: Env): Promise<number> {
     });
     logger.warn("int.gap", { kind: safe(g.gap ?? ""), dm_ms: g.dmMs, dw_ms: g.dwMs });
   });
-  const stopTicks = (testTicks ?? intervalTicks)(tickMs)(onTick);
+
+  // Step 11: the operator socket (03 §3.3). An unsafe dir or socket is fatal; it never fixes itself, so the exit is
+  // 78 and the service manager does not restart into the same failure (`pp doctor --fix-perms`).
+  const socketPath =
+    args.socket ??
+    operatorSocketPath({ platform: process.platform, env, uid: process.getuid?.() ?? 0, projectId: args.project });
+  const lastMessage = db.prepare("SELECT max(id) AS id FROM messages").get() as { id: string | null };
+  const projectRow = db.prepare("SELECT root FROM project WHERE id = 1").get() as { root: string } | undefined;
+  let opsock: OperatorSocket;
+  try {
+    opsock = await OperatorSocket.open({
+      socketPath,
+      ownedDirs: ownedDirsFor(socketPath, args.socket === undefined),
+      deps: {
+        db,
+        clock,
+        ids: createIdGen(clock, undefined, lastMessage.id === null ? {} : { after: lastMessage.id }),
+        projectId: args.project,
+      },
+      methods: coreMethods(),
+      server: { root: projectRow?.root ?? "", pkgVersion: PKG_VERSION, piVersion: PI_PIN, build: BUILD },
+      procs: systemProcessTable,
+      liveChildren: () => liveChildren(db),
+      log: logger.child("opsock"),
+    });
+  } catch (e) {
+    if (!(e instanceof OpSockSetupError)) throw e;
+    logger.error("opsock.setup_failed", { path: safe(socketPath) }, e);
+    err(`operator socket: ${e.message}`);
+    recordCleanStop(db, clock, boot.bootId);
+    db.close();
+    releaseInstanceLock();
+    return EXIT.config;
+  }
+  logger.info("opsock.listening", { path: safe(socketPath) });
+
+  // A waiting `replies.pull` re-checks each tick too, so a writer that forgets `notifyOutbound` costs latency only.
+  const stopTicks = (testTicks ?? intervalTicks)(tickMs)(() => {
+    onTick();
+    opsock.notifyOutbound();
+  });
 
   const signal = await stopSignal;
   stopTicks();
   logger.info("stopping", { signal: safe(signal) });
+  await opsock.close();
   recordCleanStop(db, clock, boot.bootId);
   db.close();
   releaseInstanceLock(); // last (04 §7.4)

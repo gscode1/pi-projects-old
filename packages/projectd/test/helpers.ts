@@ -28,6 +28,8 @@ export interface TestEnv extends Record<string, string> {
   HOME: string;
   XDG_DATA_HOME: string;
   XDG_CONFIG_HOME: string;
+  XDG_RUNTIME_DIR: string;
+  TMPDIR: string;
 }
 
 export interface TestEnvironment {
@@ -47,7 +49,11 @@ export function testEnvironment(opts: { config?: string; projectId?: string } = 
     HOME: join(root, "home"),
     XDG_DATA_HOME: join(root, "data"),
     XDG_CONFIG_HOME: join(root, "config"),
+    // The operator socket's base dir (03 §3.3): per test, never the shared /tmp/pp-<uid> fallback.
+    XDG_RUNTIME_DIR: join(root, "run"),
+    TMPDIR: join(root, "run"),
   };
+  mkdirSync(env.XDG_RUNTIME_DIR, { mode: 0o700 });
   const stateDir = join(env.XDG_DATA_HOME, "pi-projects", projectId);
   mkdirSync(stateDir, { recursive: true, mode: 0o700 });
   writeFileSync(join(stateDir, "config.toml"), opts.config ?? VALID_CONFIG);
@@ -70,8 +76,12 @@ export interface Daemon {
 }
 
 /** Starts `projectd --project <id>` and resolves once it logged `started` (step 3 done). */
-export async function startDaemon(t: TestEnvironment, extraEnv: Record<string, string> = {}): Promise<Daemon> {
-  const child = spawn(process.execPath, [projectdBin(), "--project", t.projectId], {
+export async function startDaemon(
+  t: TestEnvironment,
+  extraEnv: Record<string, string> = {},
+  extraArgs: string[] = [],
+): Promise<Daemon> {
+  const child = spawn(process.execPath, [projectdBin(), "--project", t.projectId, ...extraArgs], {
     env: { ...t.env, ...extraEnv },
     stdio: ["ignore", "pipe", "pipe"],
   });
