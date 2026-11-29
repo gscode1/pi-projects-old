@@ -7,6 +7,7 @@
 import { errorBody, isToolName, PpError, ROLE_TOOLS, ToolReqParams, type ToolName, TOOLS } from "@pp/protocol";
 import { Value } from "typebox/value";
 import type { ChildRequest, RequestOutcome } from "../agent/channel.ts";
+import { memoryThreadHandlers, type MemoryThreadDeps } from "../memory/thread.ts";
 import type { WebFetchDeps } from "../webfetch/fetch.ts";
 import { webFetchHandler } from "../webfetch/handler.ts";
 
@@ -15,6 +16,8 @@ export type ThreadType = "readonly" | "code";
 /** What every thread tool handler may use; each lane adds its own field. */
 export interface ThreadToolDeps {
   webFetch: WebFetchDeps;
+  /** Absent: the memory tools answer `E_UNAVAILABLE` (tests that exercise other tools). */
+  memory?: MemoryThreadDeps;
 }
 
 export interface ThreadToolCall {
@@ -32,6 +35,7 @@ export type ThreadToolHandler = (
 
 export const THREAD_TOOL_HANDLERS: ReadonlyMap<ToolName, ThreadToolHandler> = new Map<ToolName, ThreadToolHandler>([
   ["web_fetch", webFetchHandler],
+  ...memoryThreadHandlers,
 ]);
 
 const fail = (code: Parameters<typeof errorBody>[0], message: string): RequestOutcome => ({
