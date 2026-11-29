@@ -145,7 +145,8 @@ failed), `commands`. `launchHandshake` runs checks 1-5 and is the one call point
 `launch-contract.t2.test.ts`; the release-build S10 with a mock HTTP provider via `models.json` is the nightly
 `s10-release.test.ts`.
 
-Only then does projectd `dispatch` (01 T3: `launching` → `dispatching`; coordinator K2).
+Only then does projectd `dispatch` (01 T3: `launching` → `dispatching`; coordinator K2). A check 1 that runs out of
+start window (`no_hello`, `no_ready`) is the R0 rung of 01 §3.3, not T4; every other rejection is T4 (D96).
 
 ## 2. The `pi-projects` package
 

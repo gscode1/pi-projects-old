@@ -4,7 +4,7 @@
 // `better-sqlite3` resolves and pi maps the package's external imports to its own modules (D79); test state still
 // lives only in temp dirs.
 
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import type { TestProject } from "vitest/node";
 // @ts-expect-error -- plain ESM build script without type declarations
 import { bundlePiPackage, bundleProjectd, ROOT } from "../../scripts/bundle.mjs";
@@ -17,6 +17,8 @@ export default async function setup(project: TestProject): Promise<void> {
   await Promise.all([
     (bundleProjectd as Bundle)({ outfile, test: true }),
     (bundlePiPackage as Bundle)({ outdir: pkgDir, test: true }),
+    // projectd spawns its children with the package that ships beside it (`dist/package/`, 04 §7.5).
+    (bundlePiPackage as Bundle)({ outdir: join(dirname(outfile), "package"), test: true }),
   ]);
   project.provide("projectdBin", outfile);
   project.provide("piPackageEntry", join(pkgDir, "index.js"));
