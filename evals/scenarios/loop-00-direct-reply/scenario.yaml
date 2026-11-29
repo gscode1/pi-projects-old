@@ -1,0 +1,21 @@
+# The smallest loop (M3's, as a scenario): the operator asks, the coordinator answers directly without a thread.
+# It keeps the runner and the graders exercised end to end while the delegation loop waits for #62.
+id: loop-00-direct-reply
+category: loop
+tier: T2
+split: dev
+faux: { coordinator: faux/coordinator.json }
+limits: { wall_min: 1 }
+operator:
+  mode: scripted
+  turns:
+    - say: "what is in the README?"
+labels: { delegate: direct }
+expect:
+  - no_thread_started: true
+  - reply_contains_any: ["one-line title"]
+  - sql: "select count(*) = 1 from messages where dir = 'out' and author = 'coordinator' and kind = 'outcome'"
+  - sql: "select count(*) = 0 from events where status <> 'acked'"
+  - audit_has: { action: state.coordinator, count: { min: 2 } }
+  - decision_count: 0
+  - max_cost_usd: 0

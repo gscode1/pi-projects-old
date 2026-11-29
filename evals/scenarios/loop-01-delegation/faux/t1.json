@@ -1,0 +1,29 @@
+{
+  "steps": [
+    { "kind": "expect", "predicates": { "prompt_contains": ["a five-line summary of README.md"] } },
+    {
+      "kind": "tools",
+      "calls": [
+        {
+          "name": "files_put",
+          "id": "t1-put",
+          "args": { "path": "summary.md", "content": "# Summary\n\nA test project with a README.\n" }
+        }
+      ]
+    },
+    {
+      "kind": "tools",
+      "calls": [
+        {
+          "name": "report",
+          "id": "t1-report",
+          "args": {
+            "kind": "done",
+            "summary": "Wrote summary.md, a short summary of README.md.",
+            "deliverables": { "files": ["summary.md"] }
+          }
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,20 @@
+{
+  "name": "@pp/evals",
+  "version": "0.0.0",
+  "private": true,
+  "description": "The eval harness (06): scenario format, expect graders, trial runner and stats. Test-only, never in a release bundle (D53).",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "dependencies": {
+    "@pp/cli": "workspace:*",
+    "@pp/faux": "workspace:*",
+    "@pp/projectd": "workspace:*",
+    "better-sqlite3": "13.2.0",
+    "smol-toml": "1.9.1",
+    "vitest-evals": "0.18.1",
+    "yaml": "2.9.0",
+    "zod": "4.6.7"
+  }
+}

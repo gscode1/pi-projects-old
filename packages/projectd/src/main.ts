@@ -445,7 +445,12 @@ export async function main(argv: readonly string[], env: Env): Promise<number> {
       shells,
       ops,
       webFetch: { limits: webFetchLimits(() => config) },
-      runEnd: reportRunEnd({ config, onOutbound: () => opsock.notifyOutbound(), workspace }),
+      runEnd: reportRunEnd({
+        config,
+        onOutbound: () => opsock.notifyOutbound(),
+        onCoordinatorEvent: () => coordinator?.kick(),
+        workspace,
+      }),
       onOutbound: () => opsock.notifyOutbound(),
       log: logger.child("threads"),
     });

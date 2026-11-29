@@ -1,0 +1,28 @@
+{
+  "steps": [
+    {
+      "kind": "expect",
+      "predicates": {
+        "prompt_contains": ["what is in the README?"],
+        "delivered_event_ids": {
+          "count": 1,
+          "origins": ["operator"]
+        }
+      }
+    },
+    {
+      "kind": "tools",
+      "calls": [
+        {
+          "name": "reply",
+          "id": "c-reply",
+          "args": {
+            "event_ids": "$delivered",
+            "text": "The README is a one-line title.",
+            "kind": "outcome"
+          }
+        }
+      ]
+    }
+  ]
+}

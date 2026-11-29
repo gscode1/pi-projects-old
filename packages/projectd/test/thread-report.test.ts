@@ -59,7 +59,7 @@ interface Rig {
   hints(): Record<string, unknown>[];
 }
 
-function rig(o: { toml?: string; workspace?: OutcomeEnv["workspace"] } = {}): Rig {
+function rig(o: { toml?: string; workspace?: OutcomeEnv["workspace"]; onCoordinatorEvent?: () => void } = {}): Rig {
   const s = threadStore(o.toml === undefined ? {} : { toml: o.toml });
   const host = new FakeChildHost(s.clock);
   const backends = new Map<string, FakeBackend>();
@@ -89,7 +89,11 @@ function rig(o: { toml?: string; workspace?: OutcomeEnv["workspace"] } = {}): Ri
     shells: new ShellRegistry({ db: s.db, txns: s.txns, clock: s.clock, host }),
     ops,
     webFetch: WEB_FETCH,
-    runEnd: reportRunEnd({ config: s.config, ...(o.workspace === undefined ? {} : { workspace: o.workspace }) }),
+    runEnd: reportRunEnd({
+      config: s.config,
+      ...(o.workspace === undefined ? {} : { workspace: o.workspace }),
+      ...(o.onCoordinatorEvent === undefined ? {} : { onCoordinatorEvent: o.onCoordinatorEvent }),
+    }),
     onOutbound: () => undefined,
     log,
     sleep: () => Promise.resolve(),
@@ -375,6 +379,19 @@ describe("O1 done (D61, D67, D71)", () => {
     ok(await r.call("t1", "report", { kind: "done", summary: "ok" }));
     await r.end("t1");
     expect(calls).toEqual(["snapshot", "deliver:origin"]);
+  });
+});
+
+describe("coordinator kick at run end", () => {
+  it("every run end kicks the coordinator, so its hint or digest does not wait for the tick", async () => {
+    let kicks = 0;
+    const { r } = await admitted({ onCoordinatorEvent: () => void kicks++ });
+    expect(kicks).toBe(0);
+    ok(await r.call("t1", "report", { kind: "done", summary: "wrote it" }));
+    await r.end("t1");
+    expect(r.s.state("t1").state).toBe("done");
+    expect(r.hints().find((h) => h["flush"] === "done")).toBeDefined();
+    expect(kicks).toBe(1);
   });
 });
 

@@ -8,7 +8,8 @@
     ".": "./src/index.ts",
     "./script": "./src/script.ts",
     "./placement": "./src/placement.ts",
-    "./record": "./src/record.ts"
+    "./record": "./src/record.ts",
+    "./stream": "./src/stream.ts"
   },
   "dependencies": {
     "@earendil-works/pi-ai": "1.7.0",

@@ -25,6 +25,12 @@ export interface OutcomeEnv {
   /** Live keys: `channels.ntfy.enabled`, `deliver.push`, `workspace.push_remote`. */
   config: EffectiveConfig;
   onOutbound?: () => void;
+  /**
+   * Called on every run end: an outcome may leave the coordinator a hint or flush a digest, and the coordinator would
+   * otherwise see it only on its next tick. Called inside the run_end transaction, so it must only schedule work
+   * (`CoordinatorActor.kick` queues a step that runs after the commit).
+   */
+  onCoordinatorEvent?: () => void;
   /** The D67 terminal step and the after-reap snapshot/push; absent in tests that have no workspace. */
   workspace?: Pick<WorkspaceService, "terminal" | "snapshot" | "deliver">;
 }
@@ -49,7 +55,7 @@ interface ThreadCounters {
 }
 
 export function reportRunEnd(env: OutcomeEnv): RunEndPolicy {
-  return (i) => {
+  const decide: RunEndPolicy = (i) => {
     const ctx: InboxContext = {
       db: i.db,
       clock: i.clock,
@@ -78,6 +84,11 @@ export function reportRunEnd(env: OutcomeEnv): RunEndPolicy {
       case "waiting":
         return decisionOutcome(i.db, i.threadId, "waiting") ?? waiting(i, ctx, report);
     }
+  };
+  return (i) => {
+    const decision = decide(i);
+    env.onCoordinatorEvent?.();
+    return decision;
   };
 }
 
