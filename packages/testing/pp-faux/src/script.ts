@@ -24,7 +24,23 @@ export type Step =
   | { kind: "hang_after"; n: number }
   | { kind: "malformed" }
   | { kind: "error"; status: number; message?: string; usage?: Usage }
-  | { kind: "length"; text?: string; usage?: Usage };
+  | { kind: "length"; text?: string; usage?: Usage }
+  | { kind: "expect"; predicates: ExpectPredicates };
+
+/**
+ * An `expect(...)` step's declarative predicate set (06 §2.1, 04 §8.2), checked against the provider call that reaches
+ * it; every key given must hold. "The prompt" is the newest user message, the one projectd sent last.
+ * - `prompt_contains`: each string occurs in the prompt.
+ * - `prompt_lists_completed_calls`: each op id or tool call id occurs in the prompt (a resume or redelivery prompt
+ *   lists what was already done, 01 §3.5, 02 §2).
+ * - `delivered_event_ids`: the `<event id=…>` blocks of the newest delivering prompt: their number, their origins in
+ *   order, or their exact ids.
+ */
+export type ExpectPredicates = {
+  prompt_contains?: string[];
+  prompt_lists_completed_calls?: string[];
+  delivered_event_ids?: { count?: number; origins?: string[]; equals?: string[] };
+};
 
 export type ModelSpec = {
   id?: string;
@@ -110,7 +126,7 @@ export function slow(tps: number, step: Step): Step {
 
 /** Puts scripted usage and cost on `step`'s final message. */
 export function usage(u: Usage, step: Step): Step {
-  if (step.kind === "hang" || step.kind === "hang_after" || step.kind === "malformed") {
+  if (step.kind === "hang" || step.kind === "hang_after" || step.kind === "malformed" || step.kind === "expect") {
     throw new Error(`pp-faux: ${step.kind} has no final message to carry usage`);
   }
   return { ...step, usage: u };
@@ -124,6 +140,41 @@ function checkUsage(u: unknown, at: string): void {
   if (!isObj(u) || !isNum(u.input) || !isNum(u.output)) throw new Error(`${at}: usage needs numeric input and output`);
   for (const k of ["cacheRead", "cacheWrite", "cost"]) {
     if (u[k] !== undefined && !isNum(u[k])) throw new Error(`${at}: usage.${k} must be a number`);
+  }
+}
+
+/**
+ * An `expect(...)` step: not a provider response. pp-faux checks the predicates against the call that reaches it, then
+ * serves the next step; a predicate that does not hold ends that call with a non-retryable provider error naming it,
+ * recorded in the call log (`expect_failed`), so a test sees it instead of a confusing later step.
+ */
+export function expectPrompt(predicates: ExpectPredicates): Step {
+  return { kind: "expect", predicates };
+}
+
+const isStrings = (v: unknown): v is string[] => Array.isArray(v) && v.every((x) => typeof x === "string");
+
+function checkExpect(p: unknown, at: string): void {
+  if (!isObj(p) || Object.keys(p).length === 0) throw new Error(`${at}: expect needs at least one predicate`);
+  for (const [k, v] of Object.entries(p)) {
+    switch (k) {
+      case "prompt_contains":
+      case "prompt_lists_completed_calls":
+        if (!isStrings(v) || v.length === 0) throw new Error(`${at}: ${k} needs a non-empty string array`);
+        break;
+      case "delivered_event_ids":
+        if (!isObj(v)) throw new Error(`${at}: delivered_event_ids needs {count?, origins?, equals?}`);
+        if (v.count !== undefined && (!isNum(v.count) || v.count < 0)) throw new Error(`${at}: count must be >= 0`);
+        for (const f of ["origins", "equals"]) {
+          if (v[f] !== undefined && !isStrings(v[f])) throw new Error(`${at}: delivered_event_ids.${f} needs strings`);
+        }
+        for (const f of Object.keys(v)) {
+          if (!["count", "origins", "equals"].includes(f)) throw new Error(`${at}: unknown delivered_event_ids.${f}`);
+        }
+        break;
+      default:
+        throw new Error(`${at}: unknown expect predicate ${k}`);
+    }
   }
 }
 
@@ -151,6 +202,9 @@ export function parseScript(json: string): Script {
         break;
       case "error":
         if (!isNum(s.status)) throw new Error(`${at}: error needs a status`);
+        break;
+      case "expect":
+        checkExpect(s.predicates, at);
         break;
       case "hang":
       case "malformed":

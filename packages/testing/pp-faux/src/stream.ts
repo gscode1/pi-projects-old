@@ -17,7 +17,7 @@ import {
   type SimpleStreamOptions,
   type TranscriptContext,
 } from "@earendil-works/pi-ai";
-import type { Script, Step, Usage } from "./script.ts";
+import type { ExpectPredicates, Script, Step, Usage } from "./script.ts";
 import { testModule } from "./sentinel.ts";
 
 testModule("__pp_test_sentinel__ pp-faux/stream");
@@ -27,7 +27,13 @@ export const DEFAULT_PROVIDER = "pp-faux";
 export const DEFAULT_MODEL = "faux-1";
 
 /** One provider call, as written to the call log (tests count calls and inspect what the child sent). */
-export type CallRecord = { index: number; messages: number; lastUserText: string | null };
+export type CallRecord = {
+  index: number;
+  messages: number;
+  lastUserText: string | null;
+  /** Set when an `expect(...)` step this call reached did not hold (06 §2.1): what failed. */
+  expect_failed?: string;
+};
 
 export type FauxStreamDeps = {
   script: Script;
@@ -105,6 +111,41 @@ export function deliveredEvents(context: TranscriptContext): { id: string; origi
   return [];
 }
 
+/** The newest user message's text: the prompt projectd sent last. */
+function promptText(context: TranscriptContext): string {
+  const m = [...context.messages].reverse().find((x) => x.role === "user");
+  return m === undefined ? "" : messageText(m.content);
+}
+
+/** The predicates of an `expect(...)` step that do not hold for `context`, one line each (empty: all hold). */
+export function expectFailures(p: ExpectPredicates, context: TranscriptContext): string[] {
+  const out: string[] = [];
+  const prompt = promptText(context);
+  for (const s of p.prompt_contains ?? []) {
+    if (!prompt.includes(s)) out.push(`prompt_contains ${JSON.stringify(s)}`);
+  }
+  for (const id of p.prompt_lists_completed_calls ?? []) {
+    if (!prompt.includes(id)) out.push(`prompt_lists_completed_calls ${JSON.stringify(id)}`);
+  }
+  const d = p.delivered_event_ids;
+  if (d !== undefined) {
+    const events = deliveredEvents(context);
+    const got = (xs: readonly unknown[]) => JSON.stringify(xs);
+    if (d.count !== undefined && events.length !== d.count) {
+      out.push(`delivered_event_ids.count ${d.count}, got ${events.length}`);
+    }
+    const origins = events.map((e) => e.origin);
+    if (d.origins !== undefined && got(origins) !== got(d.origins)) {
+      out.push(`delivered_event_ids.origins ${got(d.origins)}, got ${got(origins)}`);
+    }
+    const ids = events.map((e) => e.id);
+    if (d.equals !== undefined && got(ids) !== got(d.equals)) {
+      out.push(`delivered_event_ids.equals ${got(d.equals)}, got ${got(ids)}`);
+    }
+  }
+  return out;
+}
+
 /**
  * Tool-call args may name delivered ids, which projectd only assigns at run time: a string value that is exactly
  * `$delivered` (every id), `$delivered:operator`, `$delivered:other` (arrays) or `$delivered.<n>` (one id) is replaced
@@ -132,9 +173,21 @@ export function createFauxStream(deps: FauxStreamDeps): StreamSimple {
 
   return (model, context, options) => {
     const out = createAssistantMessageEventStream();
-    const index = deps.takeIndex();
-    deps.onCall?.({ index, messages: context.messages.length, lastUserText: lastUserText(context) });
-    const step = deps.script.steps[index];
+    // `expect(...)` steps are checks, not responses: each one this call reaches is checked and passed over.
+    let index = deps.takeIndex();
+    let step = deps.script.steps[index];
+    let failed: string | undefined;
+    while (step?.kind === "expect" && failed === undefined) {
+      const f = expectFailures(step.predicates, context);
+      if (f.length > 0) failed = `step ${index}: ${f.join("; ")}`;
+      else {
+        index = deps.takeIndex();
+        step = deps.script.steps[index];
+      }
+    }
+    const rec: CallRecord = { index, messages: context.messages.length, lastUserText: lastUserText(context) };
+    if (failed !== undefined) rec.expect_failed = failed;
+    deps.onCall?.(rec);
     const base = (): AssistantMessage => ({
       role: "assistant",
       content: [],
@@ -156,6 +209,14 @@ export function createFauxStream(deps: FauxStreamDeps): StreamSimple {
     });
 
     const run = async (s: Step | undefined): Promise<void> => {
+      if (failed !== undefined) {
+        // A 4xx text, so pi-ai does not retry it: the run ends with the failure as its error stop.
+        out.push({ type: "start", partial: base() });
+        return fail(
+          { ...base(), stopReason: "error", errorMessage: `400 status code: pp-faux expect failed at ${failed}` },
+          "error",
+        );
+      }
       if (s === undefined) {
         out.push({ type: "start", partial: base() });
         return fail(
@@ -168,6 +229,8 @@ export function createFauxStream(deps: FauxStreamDeps): StreamSimple {
           out.push({ type: "start", partial: base() });
           await aborted(options?.signal);
           return fail(abortedMessage(), "aborted");
+        case "expect":
+          throw new Error("pp-faux: an expect step reached the stream"); // the loop above passes or fails each one
         case "hang_after": {
           const partial = { ...base(), content: [fauxText("")] };
           out.push({ type: "start", partial: base() });
