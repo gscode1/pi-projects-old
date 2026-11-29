@@ -698,4 +698,4 @@ the same PR. † = no writer yet: the `detail` shown is the target shape, and th
 | `orphaned` † | worktree path | — | startup (§4) |
 | `run_forget` † | run id | `{reason, message_id}` | `pp run forget` (04 §2) |
 | `compaction_blocked` † | run id | `{reason}` | agent channel (03 §2.2) |
-| `terminal_reject`, `nudge_fired`, `fetch_to_shell` † | run id | `{tool_call_id?}` (`fetch_to_shell`: `{command_hash, host}`) | `run_label` frames (04 §2, R-E11) |
+| `terminal_reject`, `nudge_fired`, `fetch_to_shell` † | run id | `{tool_call_id?}` (`fetch_to_shell`: `{tool_call_id?, command_hash, host}`, `host` null unless a plain host name; the first per thread also posts to the operator, D74) | `run_label` frames (04 §2, R-E11) |
