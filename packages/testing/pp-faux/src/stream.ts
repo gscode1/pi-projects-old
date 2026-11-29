@@ -84,6 +84,48 @@ function lastUserText(context: TranscriptContext): string | null {
   return m === undefined ? null : JSON.stringify(m.content).slice(0, 2000);
 }
 
+/** `<event id=… origin=…>` blocks of projectd's coordinator prompts (projectd/src/coord/prompt.ts), newest prompt only. */
+const EVENT_TAG = /<event id="([^"]+)" kind="[^"]*" origin="([^"]+)"/g;
+
+function messageText(content: unknown): string {
+  if (typeof content === "string") return content;
+  if (!Array.isArray(content)) return "";
+  return content
+    .map((b: unknown) => (typeof b === "object" && b !== null && "text" in b ? String(b.text) : ""))
+    .join("\n");
+}
+
+/** The ids and origins of the events in the newest message that delivers any (a dispatch or a K4b re-prompt). */
+export function deliveredEvents(context: TranscriptContext): { id: string; origin: string }[] {
+  for (const m of [...context.messages].reverse()) {
+    if (m.role !== "user") continue;
+    const found = [...messageText(m.content).matchAll(EVENT_TAG)].map((x) => ({ id: x[1] ?? "", origin: x[2] ?? "" }));
+    if (found.length > 0) return found;
+  }
+  return [];
+}
+
+/**
+ * Tool-call args may name delivered ids, which projectd only assigns at run time: a string value that is exactly
+ * `$delivered` (every id), `$delivered:operator`, `$delivered:other` (arrays) or `$delivered.<n>` (one id) is replaced
+ * from the newest delivering prompt. Test-only: lets a static script ack what a live projectd delivered.
+ */
+export function resolveDelivered(args: unknown, events: readonly { id: string; origin: string }[]): unknown {
+  if (typeof args === "string") {
+    if (args === "$delivered") return events.map((e) => e.id);
+    if (args === "$delivered:operator") return events.filter((e) => e.origin === "operator").map((e) => e.id);
+    if (args === "$delivered:other") return events.filter((e) => e.origin !== "operator").map((e) => e.id);
+    const n = /^\$delivered\.(\d+)$/.exec(args);
+    if (n !== null) return events[Number(n[1])]?.id ?? args;
+    return args;
+  }
+  if (Array.isArray(args)) return args.map((a) => resolveDelivered(a, events));
+  if (typeof args === "object" && args !== null) {
+    return Object.fromEntries(Object.entries(args).map(([k, v]) => [k, resolveDelivered(v, events)]));
+  }
+  return args;
+}
+
 export function createFauxStream(deps: FauxStreamDeps): StreamSimple {
   const provider = deps.script.provider ?? DEFAULT_PROVIDER;
   const models = [modelDefinition(deps.script)];
@@ -171,7 +213,13 @@ export function createFauxStream(deps: FauxStreamDeps): StreamSimple {
           const content: FauxContentBlock[] = [];
           if (s.thinking !== undefined) content.push(fauxThinking(s.thinking));
           if (s.text !== undefined) content.push(fauxText(s.text));
-          if (s.kind === "tools") for (const c of s.calls) content.push(fauxToolCall(c.name, c.args, { id: c.id }));
+          if (s.kind === "tools") {
+            const delivered = deliveredEvents(context);
+            for (const c of s.calls) {
+              const args = resolveDelivered(c.args, delivered) as typeof c.args;
+              content.push(fauxToolCall(c.name, args, { id: c.id }));
+            }
+          }
           // A fresh core per call: the pacing (tps) is a core option, and no state carries between calls.
           const core = createFauxCore({
             api: FAUX_API,
