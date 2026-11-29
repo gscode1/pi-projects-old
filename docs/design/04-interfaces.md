@@ -88,7 +88,7 @@ C = coordinator, R = thread `readonly`, K = thread `code`. Identity fields are 0
 | `report` | R K | yes | none (one per scope) | T-report (outcome at T-run-end) | `E_NO_OBLIGATION`, `E_TOO_LARGE` |
 | `ask_coordinator` | R K | no | `question` | DB tool call (ticket; digest flush) | — |
 | `propose_fact` | R K | no | all args | DB tool call (`proposals`) | `E_RESERVED`, `E_SECRET`, `E_CAP` |
-| `web_fetch` | R | no | — (read; executed by projectd, 03 §2.3, D58) | — | `E_FETCH` (network, status, refused address), `E_TOO_LARGE`, `E_SCHEMA` (scheme) |
+| `web_fetch` | R | no | — (read; executed by projectd, 03 §2.3, D58) | — | `E_FETCH` (network, status, timeout, redirects, content type, refused address; D109-D111), `E_SCHEMA` (scheme, credentials); an oversize page is cut and marked `truncated`, never `E_TOO_LARGE` (D109) |
 
 Common errors for every tool: `E_SCHEMA`, `E_NOT_ALLOWED`, `E_STALE_RUN`, `E_CONFLICT`, `E_UNCERTAIN`, `E_STORE`,
 `E_UNAVAILABLE` (package side). `thread_close` (01 T27, D47) is in 03 §2.3's coordinator row. `react` and
