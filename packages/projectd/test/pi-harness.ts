@@ -3,6 +3,7 @@
 // `LocalChildHost`, `RpcBackend`), plus projectd's `AgentChannel` on its agent stream. Unlike t2-harness.ts (whose
 // package is a no-op stand-in), the child here waits for `welcome`, so each test runs the handshake.
 
+import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Script } from "@pp/faux/script";
 import { inject, onTestFinished } from "vitest";
@@ -12,7 +13,7 @@ import { realClock } from "../src/clock/index.ts";
 import { piEntry, resolvePiRoot } from "../src/host/launch.ts";
 import { LocalChildHost } from "../src/host/local.ts";
 import { prepareSpawn } from "../src/host/spawn-spec.ts";
-import type { ExitInfo, SpawnResult } from "../src/host/types.ts";
+import type { ExitInfo, SpawnResult, ThreadType } from "../src/host/types.ts";
 import { RpcBackend } from "../src/rpc/backend.ts";
 import { readTestHooks } from "../src/testing/hooks.ts";
 import { createTestProject, FAUX_MODEL, type TestProject } from "../src/testing/project.ts";
@@ -41,22 +42,27 @@ export interface SpawnPiOptions {
   extensions?: readonly string[];
   /** Called right after spawn, before any frame is read (e.g. to pause the agent stream). */
   beforeRead?: (res: SpawnResult) => void;
-  /** A `code` thread `t1` (`sessions/threads/th1`) instead of the coordinator. */
+  /** A `code` thread `t1` (`sessions/threads/th1`) instead of the coordinator (same as `thread: "code"`). */
   codeThread?: boolean;
+  /** A thread `t1` (`sessions/threads/th1`) of this type instead of the coordinator. */
+  thread?: ThreadType;
+  /** Edits the child's `settings.json` before spawn (e.g. small compaction limits for S13). */
+  settings?: (s: Record<string, unknown>) => void;
 }
 
 let runSeq = 0;
 
-/** A coordinator child (`sessions/coordinator/1`), or a `code` thread, in a fresh test project. */
+/** A coordinator child (`sessions/coordinator/1`), or a thread, in a fresh test project. */
 export async function spawnPi(o: SpawnPiOptions = {}): Promise<PiChild> {
   const project = createTestProject(tempDir("pp-t2-"));
-  if (o.script !== undefined) project.writeScript(o.codeThread === true ? "t1" : "coordinator", o.script);
+  const threadType = o.thread ?? (o.codeThread === true ? "code" : undefined);
+  if (o.script !== undefined) project.writeScript(threadType === undefined ? "coordinator" : "t1", o.script);
   const env = { ...project.env, PP_TEST_EXTENSIONS: ["pp-faux", ...(o.extensions ?? [])].join(",") };
   const runId = `01AGENTCH${++runSeq}`;
   const role =
-    o.codeThread === true
-      ? ({ role: "thread", threadId: "th1", threadSeq: 1, threadType: "code" } as const)
-      : ({ role: "coordinator", coordinatorGen: 1 } as const);
+    threadType === undefined
+      ? ({ role: "coordinator", coordinatorGen: 1 } as const)
+      : ({ role: "thread", threadId: "th1", threadSeq: 1, threadType } as const);
   const spec = await prepareSpawn(
     {
       runId,
@@ -71,6 +77,12 @@ export async function spawnPi(o: SpawnPiOptions = {}): Promise<PiChild> {
     },
     readTestHooks(env),
   );
+  if (o.settings !== undefined) {
+    const file = join(spec.agentDir, "settings.json");
+    const settings = JSON.parse(readFileSync(file, "utf8")) as Record<string, unknown>;
+    o.settings(settings);
+    writeFileSync(file, JSON.stringify(settings));
+  }
   if (o.tools !== undefined) spec.argv[spec.argv.indexOf("--tools") + 1] = o.tools.join(",");
   const host = new LocalChildHost({ entry: piEntry(resolvePiRoot()), clock: realClock, pollMs: 50 });
   const res = await host.spawn(spec);

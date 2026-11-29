@@ -395,7 +395,9 @@ delivered: [{event_id, origin}]}` on the agent stream before the stdin prompt wr
 tool result carries `unacked: string[]`. So the package knows which delivered ids are still unacked.
 
 **Nudge policy:** one kind only (the memory nudge is cut, D1). `agent_before_settle` appends one `custom_message`
-once per run: for a thread when no `report` was accepted ("End the run with report(...)"); for the coordinator when
+once per run, and only while no terminal tool was accepted (rule 2 would block any answer) and the run did not end
+in an error stop (D89): for a thread when
+no `report` was accepted ("End the run with report(...)"); for the coordinator when
 **unacked delivered ids exist** ("…with reply or decision_request for operator events X, a visible action for Y").
 Aborted runs skip it. projectd's re-prompt (thread O7 miss 1, coordinator K4b) is the second and last chance.
 T2 test (FB1): coordinator `thread_start(event_ids=[operator id])` then stop → `E_NEEDS_REPLY`, nudge, `reply`.

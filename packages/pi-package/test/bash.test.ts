@@ -15,6 +15,7 @@ import { killGroup, ShellGroups } from "../src/bash/groups.ts";
 import { clampTimeout, ppBashOperations, STDIN_TRANSPORT_REFUSED } from "../src/bash/operations.ts";
 import { PackageChannel } from "../src/channel.ts";
 import type { PackageContext } from "../src/context.ts";
+import { BatchState } from "../src/hooks/batch.ts";
 import { RunTracker } from "../src/run.ts";
 
 const LIMITS: WelcomePayload["limits"] = {
@@ -264,7 +265,14 @@ function ctxFor(toolNames: string[]) {
     sections: { role_prompt: "", project_instructions: "", project_memory: "", repo_context: "" },
     tool_names: toolNames,
   };
-  const ctx: PackageContext = { pi: fake.pi, channel: h.channel, welcome, run: new RunTracker(), log: () => undefined };
+  const ctx: PackageContext = {
+    pi: fake.pi,
+    channel: h.channel,
+    welcome,
+    run: new RunTracker(),
+    batch: new BatchState(),
+    log: () => undefined,
+  };
   const deps = {
     onProcessExit: (fn: () => void) => c.exitHooks.push(fn),
     kill: (pgid: number, sig: "SIGTERM" | "SIGKILL" | 0) => {

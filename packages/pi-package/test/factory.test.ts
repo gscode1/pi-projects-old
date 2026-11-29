@@ -95,7 +95,16 @@ describe("package factory (D60)", () => {
     s.send("welcome", WELCOME);
     const ctx = await s.started;
     expect(ctx.welcome).toEqual(WELCOME);
-    expect(s.fake.calls).toEqual(["on:session_start"]);
+    // The hooks (M3-3) register before `ready`'s session_start handler; the coordinator also cancels compaction.
+    expect(s.fake.calls).toEqual([
+      "on:message_end",
+      "on:tool_call",
+      "on:tool_result",
+      "on:agent_before_settle",
+      "on:agent_settled",
+      "on:session_before_compact",
+      "on:session_start",
+    ]);
   });
 
   it("has its EOF handler installed before welcome: a closed parent end exits the child", async () => {

@@ -72,8 +72,23 @@ describe("role tools in a real pi coordinator", () => {
 
       expect(reqs.map((r) => [r.m, r.p])).toEqual([
         ["thread_list", { tool_call_id: "c1", args: { limit: 5 } }],
-        ["no_reply_needed", { tool_call_id: "c2", args: { event_ids: [E1], reason: "noise" } }],
-        ["reply", { tool_call_id: "c3", args: { event_ids: [E1], text: "done", kind: "outcome" } }],
+        [
+          "no_reply_needed",
+          {
+            tool_call_id: "c2",
+            args: { event_ids: [E1], reason: "noise" },
+            raw_args: { event_ids: [E1], reason: "noise" },
+          },
+        ],
+        // Terminal tools carry the raw arguments too (S21, D81; hooks.t2.test.ts).
+        [
+          "reply",
+          {
+            tool_call_id: "c3",
+            args: { event_ids: [E1], text: "done", kind: "outcome" },
+            raw_args: { event_ids: [E1], text: "done", kind: "outcome" },
+          },
+        ],
       ]);
       const ends = pc.events.flatMap(({ e }) => (e.type === "tool_end" ? [[e.toolCallId, e.isError]] : []));
       expect(ends).toEqual([

@@ -52,14 +52,17 @@ export function registerRoleTools(ctx: PackageContext): void {
       parameters: spec.args,
       // The signal is not forwarded: once sent, the call belongs to projectd, and operation identity makes a retry
       // after an abort safe (02 §2).
-      execute: (toolCallId, params) => callTool(ctx, name, toolCallId, params),
+      // Terminal tools also carry the raw arguments (S21, D81): pi coerces a copy before `execute`, and projectd
+      // validates what the model actually sent (03 §2.4). Only terminal ones: `files_put` content would double.
+      execute: (toolCallId, params) =>
+        callTool(ctx, name, toolCallId, params, spec.terminal ? ctx.batch.rawArgs(toolCallId) : undefined),
     });
   }
 }
 
 /**
  * Forwards one call (04 §2 `req m=<tool>`) and maps the answer to a pi tool result. `rawArgs` is the S21 fallback
- * (D81), read by the hooks from the cached `message_end` (M3-3).
+ * (D81), read from the `message_end` the hooks cache.
  */
 export async function callTool(
   ctx: PackageContext,
