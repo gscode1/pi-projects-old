@@ -75,7 +75,7 @@ One vocabulary for the whole doc set. The full tables are [01 §0](design/01-run
 - **A thin pi package** (`pi-projects`) runs inside every child. It registers the role tools, overrides `bash` (so
   every shell is timed out and contained), fences untrusted context and adds one run-end nudge. Every rule that
   matters is enforced again in projectd.
-- **Front ends are channels.** v1 ships the CLI (`pp chat`, `pp attach`, `pp status`, `pp decide`, …) and a
+- **Front ends are channels.** v1 ships the CLI (the `/pp` extension in the operator's pi, `pp attach`, `pp status`, `pp decide`, …) and a
   content-free, send-only ntfy push. Telegram and a view-only Rex plugin are v1.1.
 - **Threat model for v1:** it protects against *confused* agents and injected content, not against a hostile thread
   with `bash`. v1 has **no irreversible-action gate** (D3); see §8.
@@ -628,7 +628,7 @@ hash is stamped on every run ([04 §7.3](design/04-interfaces.md)). They were wr
 
 - Loads only when `REX_SERVER` is a local Unix socket and the `rex` CLI is present. The core never depends on it.
 - Opens one Rex window per thread running a read-only `pp attach <id>` view, plus a pinned chat window titled with
-  the project. Input stays in `pp chat` and `pp attach`; Rex sends nothing to threads.
+  the project. Input stays in `/pp` and `pp attach`; Rex sends nothing to threads.
 - Maps state to OSC 7501 from projectd's state, never from thread text: `running`/`stalled` → working,
   `waiting_operator` → blocked, `done` → done, `failed` → error. OSC 7577 lets Rex reopen views after a restart.
   Closing every Rex window leaves all work running.
@@ -731,7 +731,7 @@ choices are D60-D81, and those marked CRITICAL await Fable's review.
 | Thread reports ack their dispatch's events; `attempts` counts attributable failed dispatches (coordinator: delivered alone); a dead operator message gets a template reply; redelivery is one event after any K6 failure *(Fable critical)* | Every thread brief would have gone `dead`; outages and crash loops killed operator messages; a message that crashed the coordinator would have looped forever | D61 |
 | Operator messages coalesced per coordinator run; degraded templates also for messages pending at entry | Corrections were handled after the action they corrected; pending messages got no answer | D62, D63 |
 | Provider errors are classified first: never a coordinator failure or a counted restart; waits free the slot | An outage drove the coordinator into degraded mode and held slots | D64 |
-| Cards link tickets, are posted to the operator stream, and projectd card options have defined actions | Questions were asked twice; cards were invisible in `pp chat`; "extend" did nothing | D65, D66 |
+| Cards link tickets, are posted to the operator stream, and projectd card options have defined actions | Questions were asked twice; cards were invisible in the operator's chat; "extend" did nothing | D65, D66 |
 | Snapshot after reap, in the terminal transaction; worktree creation owned by projectd; no push at startup | Lost uncommitted work after a crash; partial checkouts; D39 contradiction | D67-D69 |
 | Live leaderless shell groups are killable; cancel wins over a pending successor; late events superseded | `nohup` daemons held slots; cancelled threads could resume | D70, D71 |
 | Coordinator overshoot at the cap ≤ one turn; reserve bounded in tokens too; under `capped` or a fault the 30 min expiry runs from entry *(Fable critical)* | The coordinator could run 30 more turns past the cap; $0 models had no reserve bound; an immediate card unblocked nothing | D72 |

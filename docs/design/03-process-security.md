@@ -359,7 +359,7 @@ Payloads are 04 §2's (canonical, D60); this table lists the frames only.
   dirs with mode 0700, `listen`s with umask 0177, then verifies with `lstat` that dir and socket are owned by
   `process.getuid()`, are not symlinks, and have modes 0700/0600. Any mismatch is fatal at startup (exit 78) [code].
   With the default path projectd also owns and checks the parent (`pi-projects/` or `pp-<uid>/`); an explicit
-  `--socket` owns only its own dir. A leftover socket file is removed only when nothing accepts on it (D90).
+  `--socket` owns only its own dir. A leftover socket file is removed only when nothing accepts on it (D90). The operator pi extension (D129) is an ordinary operator client: D90 applies to it, and it is never loaded into children, which run `-ne`.
 - **"uid check" (clarifies D5):** Node has no `getpeereid`/`SO_PEERCRED` (F13, P23), so the uid guarantee is the
   0700 directory owned by the uid (search permission is enforced on Linux and macOS; socket-file mode alone is not
   honoured by all BSDs) **[spike S15d]**. No native addon in v1.

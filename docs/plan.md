@@ -287,14 +287,14 @@ the M4 gate; T3 smoke per prompt/tool/limit/model PR from M6; the core T4 set (D
 - **Goal:** the operator uses pi-projects from a terminal; the eval harness drives it headless.
 - **Deliverables:** `pp` with global flags, project discovery, on-demand start, exit codes, `--json` (04 §5); full
   `pp init` on top of M3-11 (`instructions.md`, warnings, token caps, ntfy topic; it prints "watchdog: not
-  installed" until M9-2 adds the watchdog); `pp chat/send/inbox/status/threads/thread/attach/decide/deliver/run
+  installed" until M9-2 adds the watchdog); `pp send/inbox/status/threads/thread/attach/decide/deliver/run
   forget/op resolve/logs/config/daemon/trace export`; attach sanitizer in projectd (03 §5, SEC-6); card reminders as
   card posts, `pp decide` (incl. `--text`) and the T-decision race tests (01 §1.5, 03 §6.1; the card core is M4-10);
   `pp deliver` with diff stat, skipped-snapshot warning and confirmation; interactive confirmation for
   `pp run forget` (D32 reversed: no TTY gate); `pp eval run`, scripted operator, 10 T3 scenarios, PR smoke job with
   the MDE line (06 §4.3, §6).
-- **Acceptance:** exit-code table test; `--json` shape test per command; PTY tests (dev-only `node-pty`) for chat
-  (async reply printed above the pinned input line) and attach; non-TTY chat emits JSON lines; `pp decide` works
+- **Acceptance:** exit-code table test; `--json` shape test per command; PTY tests (dev-only `node-pty`) for attach;
+  the `/pp` extension tests are M6-3; `pp decide` works
   headless (`ssh host pp decide …` without `-t`); ESC/OSC/CSI, C1 and bidi fixtures stripped;
   attach to a terminal thread refused with state; card asked once and answer recorded (M-G4c = 0 dup, M-G4d = 100 %
   on T2); concurrent `pp decide` and `decision_close` → one winner; a card without a thread blocks nothing and its
@@ -417,7 +417,7 @@ worktrees; "→ #" means it starts after that issue merges. Paths are under `pac
 | M5-8 | PP_FAULT points and actions, PP_BOOT_ID (D78) | parser per 04 §8.2; each action at each boundary in T1; release build exits 78 when set | B |
 | M6-1 | pp skeleton: flags, discovery, on-demand start, exit codes, --json | exit-code table test; `--no-start`; read-only fallback; FS-17 | A |
 | M6-2 | pp init (full) and registry | extends M3-11: git and non-git fixtures; warnings shown; token caps required for unpriced models; ntfy topic; prints "watchdog: not installed" until M9-2 | → M6-1 |
-| M6-3 | pp chat; full send, inbox, status | PTY test of pinned input line; non-TTY JSON lines; `pp send --wait` ends on the acking post | → M6-1 |
+| M6-3 | /pp operator extension (D129); full send, inbox, status | T1 fake ExtensionAPI against a real opsock (send, bare pull, decide, `@project` rebind, no-project error, cursor shared with `pp inbox`, poller stops on `session_shutdown`); registration invariant (two commands, zero tools, no `sendMessage`/`sendUserMessage`, no context/input handlers); children run `-ne` and never `-e …pi-operator.js`; T2 real pi 1.7.0 RPC (`-ne -e dist/pi-operator.js` + pp-faux): `prompt "/pp hi"` is handled, writes a `messages(channel='cli')` row, makes zero faux provider requests, and the next normal prompt's request holds neither the `/pp` text nor the reply; T2 gate: the extension in a pi under a thread's bash gets `E_ANCESTRY`; `pp send --wait` ends on the acking post; probes first: P1 `appendEntry` from a background timer renders live (else `ctx.ui.notify` and append on the next `/pp`), P2 `pi install` loads only the manifest entry | → M6-1 |
 | M6-4 | pp attach and projectd sanitizer | escape fixtures stripped; terminal thread refused | → M6-1 |
 | M6-5 | Card reminders and pp decide | reminders as card posts; race → one winner; card without thread blocks nothing; headless `pp decide`; `--text` re-brief | → M6-1 |
 | M6-6 | Remaining verbs: threads, thread, deliver, run forget, op resolve, logs, config, daemon, trace export | happy and error path per verb; deliver shows diff stat, warns on a skipped snapshot, works on `closed`, and asks; run forget confirms | → M6-1 |
