@@ -134,7 +134,7 @@ Fault suite FS-1..19 is separate; its normative list is 06 §2.2 (rev 3.2): FS-1
 | S15d | B | Op-socket connect from another uid with 0700 dir | refused on both OSes | 03 §3.3 |
 | S16 | B | Single instance via SQLite `fcntl` lock (D25) | second projectd refused; released on kill -9 10/10 | 02 §6.2 |
 | S17 | B | pgid identity under simulated pid reuse and reboot | 0 kills of non-owned processes | 03 §4.1 |
-| S18 | B | 3 concurrent children for 30 min | 0 protocol errors; 0 leaked pgids; RSS under ADR budget; spawn → `agent_start` p95 < 3 s | 01 §3.2 (start window); plan (budget) |
+| S18 | B | 3 concurrent children for 30 min; threads do 5 runs and end, new threads admitted (D134) | 0 protocol errors; 0 leaked pgids; total RSS ≤ 750 MB and ≤ 300 MB per child; spawn → `agent_start` p95 < 3 s | 01 §3.2 (start window); plan (budget); D134 |
 | S19 | B | One real-model smoke: message → thread → report → reply | completes once | plan |
 | S20 | B | Span event names for retry/compaction; does hidden thinking emit events (D19) | names identified in 5/5 forced spans; thinking-event cadence recorded | 01 §3.2 |
 | S21 | B | Raw `toolCall.arguments` in `message_end` differ from coerced params and arrive before the agent-stream `req` | 10/10 observable first (fallback: the package forwards raw args from its cached `message_end`, D81) | 03 §2.4 |
