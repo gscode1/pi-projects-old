@@ -313,6 +313,10 @@ clear; no thread restart budget is consumed; the probe is a coordinator (or thre
 - All deliveries (coordinator sends, attach input per D12, answers, timers, ladder prompts) are inbox/outbox events
   delivered only by the actor at a run boundary. While `pending_action` is set, deliveries are held (FS-2: a send
   between `clear_queue` and `abort` cannot reach pi).
+- Implementation (M5-1, D136-D138): `actor/` holds the mailbox, the action slot and the fence. `pending_action` is
+  `<kind>[:<detail>]`; migration `0002-actor.sql` makes the CAS a store rule, and `commitDispatch` refuses a dispatch
+  while an action is pending unless it completes that action. `stopRun(successor)` implements §3.5 for the `resume`
+  and `cancel` successors; the others arrive with M5-3.
 
 ### 3.5 `stop_run(successor)` and the after-abort rule
 

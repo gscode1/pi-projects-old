@@ -335,6 +335,10 @@ project-fault notice (P8) and no spawn.
 transaction that also sets `user_version`, preceded by `VACUUM INTO 'backups/project-v<old>-<ts>.db'` (last 3 kept). A
 downgrade is refused (§4 step 2). `meta` records package, pi and prompt versions; a pi version change is audited.
 
+The DDL of §7 is migration `0001-init.sql`. Later migrations are deltas, listed here: **v2** (`0002-actor.sql`, M5-1,
+D136) adds `thread_runs.action_since` and two triggers that make the `pending_action` CAS a store rule (no action on an
+ended run; a set action changes only to `stop_run:cancel` from a `stop_run`, or to NULL).
+
 ## 7. DDL (better-sqlite3, SQLite ≥ 3.37, WAL)
 
 Connection pragmas: `journal_mode=WAL` (persistent), `synchronous=FULL` (an intent row must be on disk before its
@@ -707,6 +711,7 @@ the same PR. † = no writer yet: the `detail` shown is the target shape, and th
 | `version_change` | — | `{key, from, to}` (`pkg_version` \| `pi_version`) | startup (§6.4) |
 | `clock_gap` | — | `{kind: skew \| stall, dm_ms, dw_ms}` | `int.gap` (01 §6) |
 | `fenced` | the write's subject | `{at, …}`: `dispatch` `{thread_run_id}`, `settle` `{dispatch_id, cause}`; other writers `{table, expected_run_gen}` | a 0-row fenced update (§7) |
+| `action_done` | thread id | `{kind, successor, in_place}` | `int.action_done`: a `stop_run` committed its successor (01 §3.5 step 5, D137) |
 | `launch_rejected` | run id | `{reason, detail}`; `reason` is a handshake reason (03 §1.6), a launch-check reason (D92) or `spawn` | launch contract check (03 §1.6); a failed spawn (§3 step 4) |
 | `fault_set`, `fault_clear` | `project` | `{class, detail?}` (`class`: `config`, `auth`, `provider_down`, …) | `int.fault_set` / `int.fault_clear` (01 §2.3), each with its operator post |
 | `project_row` | — | `{project_id, root}` | first start of a registered project: the `project` row from the `index.db` registry (D93) |
