@@ -30,6 +30,7 @@ export default defineConfig({
           exclude: ["**/node_modules/**"],
           testTimeout: 60_000,
           hookTimeout: 60_000,
+          globalSetup: ["test/setup/test-build.ts"],
         },
       },
     ],

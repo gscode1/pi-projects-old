@@ -2,7 +2,9 @@
 // 75 already running, 78 config invalid, unknown project, downgrade refused, or a test hook in a release build.
 
 import { existsSync } from "node:fs";
-import { realClock } from "./clock/index.ts";
+import { type Clock, realClock } from "./clock/index.ts";
+import { gapWatcher, intervalTicks, type TickSource } from "./clock/tick.ts";
+import { writeAudit } from "./audit/audit.ts";
 import { ConfigError, defaultsSnapshot, type EffectiveConfig, loadConfig } from "./config/load.ts";
 import { PI_CATALOG_PRICES } from "./config/pi-catalog.ts";
 import { PiPinError, resolvePiRoot } from "./host/launch.ts";
@@ -74,9 +76,26 @@ export async function main(argv: readonly string[], env: Env): Promise<number> {
     }
   }
   let bootIdOverride: string | undefined;
+  let clock: Clock = realClock;
+  let testTicks: ((tickMs: number) => TickSource) | undefined;
   if (__PP_TEST__) {
-    const { readTestHooks } = await import("./testing/hooks.ts");
-    bootIdOverride = readTestHooks(env).bootId;
+    const { readTestHooks, TestHookError } = await import("./testing/hooks.ts");
+    try {
+      const hooks = readTestHooks(env);
+      bootIdOverride = hooks.bootId;
+      if (hooks.clockFile !== undefined) {
+        const { FileClock } = await import("./testing/clock-file.ts");
+        const fileClock = new FileClock(hooks.clockFile, realClock);
+        clock = fileClock;
+        testTicks = (tickMs) => fileClock.ticks(tickMs);
+      }
+    } catch (e) {
+      if (e instanceof TestHookError) {
+        err(`E_CONFIG: ${e.message}`);
+        return EXIT.config;
+      }
+      throw e;
+    }
   }
 
   const args = parseArgs(argv);
@@ -108,7 +127,6 @@ export async function main(argv: readonly string[], env: Env): Promise<number> {
     throw e;
   }
 
-  const clock = realClock;
   const paths = statePaths(dataRoot(env), args.project);
   if (!existsSync(paths.stateDir)) {
     err(`unknown project ${args.project}: no state dir ${paths.stateDir} (run pp init)`);
@@ -182,8 +200,6 @@ export async function main(argv: readonly string[], env: Env): Promise<number> {
     process.once("SIGTERM", resolve);
     process.once("SIGINT", resolve);
   });
-  // Nothing else holds the event loop open until the tick and sockets exist (later milestones).
-  const keepAlive = setInterval(() => undefined, 1 << 30);
 
   // Step 3: boot row; a crash start counts toward safe mode.
   const boot = recordBoot(
@@ -205,8 +221,22 @@ export async function main(argv: readonly string[], env: Env): Promise<number> {
     build: safe(BUILD),
   });
 
+  // The tick (01 §3.1, §6): for now it only detects gaps; rungs, timers and polls join it in later milestones. It
+  // also holds the event loop open. Under PP_CLOCK the harness's lines drive it instead of real time (04 §8.1).
+  const tickMs = config.durationMs("clock.tick");
+  const onTick = gapWatcher(clock, { tickMs, thresholdMs: config.durationMs("clock.gap_threshold") }, (g) => {
+    // `int.gap`: internal and audited, never an operator post (01 §5.1). Its handling lands with M5-7.
+    writeAudit(db, clock, {
+      actor: "projectd",
+      action: "clock_gap",
+      detail: { kind: g.gap, dm_ms: g.dmMs, dw_ms: g.dwMs },
+    });
+    logger.warn("int.gap", { kind: safe(g.gap ?? ""), dm_ms: g.dmMs, dw_ms: g.dwMs });
+  });
+  const stopTicks = (testTicks ?? intervalTicks)(tickMs)(onTick);
+
   const signal = await stopSignal;
-  clearInterval(keepAlive);
+  stopTicks();
   logger.info("stopping", { signal: safe(signal) });
   recordCleanStop(db, clock, boot.bootId);
   db.close();
