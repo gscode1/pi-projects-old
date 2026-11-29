@@ -83,6 +83,7 @@
   "models.thinking.readonly": "medium",
   "safe.crash_starts": 3,
   "safe.crash_window": "30m",
+  "safe.retry": "30s",
   "stop.abort": "30s",
   "stop.clear_queue": "5s",
   "stop.reap_confirm": "5s",
