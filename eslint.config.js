@@ -18,6 +18,11 @@ export default tseslint.config(
     },
   },
   {
+    // Spike probe harness, not shipped: `!` marks a value the probe has just waited for; a wrong one fails the probe run.
+    files: ["tools/probes/**/*.ts"],
+    rules: { "@typescript-eslint/no-non-null-assertion": "off" },
+  },
+  {
     // 04 §8.1: projectd reads time only through Clock; the pi package and the CLI use real time (D60).
     files: ["packages/projectd/**/*.ts"],
     ignores: ["packages/projectd/src/clock/**"],
