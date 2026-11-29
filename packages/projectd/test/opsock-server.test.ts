@@ -19,6 +19,7 @@ import {
 } from "../src/opsock/index.ts";
 import type { ProcEntry, ProcessTable } from "../src/os/proc.ts";
 import { systemProcessTable } from "../src/os/proc.ts";
+import { postOperator } from "../src/inbox/posts.ts";
 import { FakeClock } from "../src/testing/clock.ts";
 import { tempDir } from "./helpers.ts";
 import { NO_CHILDREN, opsockFixture } from "./opsock-harness.ts";
@@ -274,7 +275,7 @@ describe("ancestry gate (03 §3.3)", () => {
     return { startResolutionMs: 10, get: (pid) => map.get(pid), list: () => [...map.values()], kill: () => "esrch" };
   };
 
-  it("a client inside a live child may read but not use a gated method", async () => {
+  it("a client inside a live child gets status only; replies.pull and message.send are gated", async () => {
     const procs = fakeProcs([
       { pid: 5000, ppid: 4000, pgid: 5000 },
       { pid: 4000, ppid: 1, pgid: 4000 },
@@ -285,7 +286,7 @@ describe("ancestry gate (03 §3.3)", () => {
 
     const inside = await f.connect({ pid: 5000 });
     expect(await code(inside.call("status", {}))).toBe("ok");
-    expect(await code(inside.call("replies.pull", {}))).toBe("ok");
+    expect(await code(inside.call("replies.pull", { mark_seen: true }))).toBe("E_ANCESTRY");
     expect(await code(inside.call("message.send", { text: "x", client_msg_id: "c1" }))).toBe("E_ANCESTRY");
     expect(f.db.prepare("SELECT count(*) AS n FROM messages").get()).toEqual({ n: 0 });
 
@@ -391,6 +392,17 @@ describe("replies.pull (D26)", () => {
     await c.call("status", {});
     await f.sock.close();
     expect(await code(parked)).toBe("E_UNAVAILABLE");
+  });
+
+  it("a projectd post (postOperator with onOutbound) wakes a waiting long poll at once", async () => {
+    const f = await opsockFixture();
+    const c = await f.connect();
+    const waiting = c.call("replies.pull", { wait_ms: 25_000 });
+    await c.call("status", {});
+    const ctx = { db: f.db, clock: f.clock, ids: f.ids, onOutbound: () => f.sock.notifyOutbound() };
+    const id = f.db.transaction(() => postOperator(ctx, { kind: "notice", text: "t1 failed" })).immediate();
+    // No tick runs in this test: only the hook can wake the poll before its 25 s deadline.
+    expect((await waiting).items.map((m) => m.message_id)).toEqual([id]);
   });
 
   it("pullFromCursor stores the cursor only after the items were handled", async () => {

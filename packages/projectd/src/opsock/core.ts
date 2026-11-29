@@ -1,4 +1,5 @@
-// The methods M3 serves (plan M3 deliverables: `status`, `message.send`, `replies.pull`). Gates as 04 §3.
+// The methods M3 serves (plan M3 deliverables: `status`, `message.send`, `replies.pull`). Gates as 04 §3: only
+// `status` is open to a process inside a child; a thread has no need to read or mark operator posts (D90).
 
 import { MessageSendParams, RepliesPullParams, StatusParams } from "@pp/protocol";
 import { sendOperatorMessage } from "./message-send.ts";
@@ -19,7 +20,7 @@ export function coreMethods(): MethodTable {
     ],
     [
       "replies.pull",
-      defineMethod({ gate: "none", params: RepliesPullParams, handle: (ctx, p) => pullReplies(ctx, p) }),
+      defineMethod({ gate: "ancestry", params: RepliesPullParams, handle: (ctx, p) => pullReplies(ctx, p) }),
     ],
   ]);
 }

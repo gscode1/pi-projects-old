@@ -122,19 +122,24 @@ describe("ancestry with real processes (03 §3.3)", () => {
     const inChild = join(f.dir, "in-child.json");
     const child = sh(`${cmd(inChild)}; exit 0`);
     f.live.current = { pids: new Set([child.pid]), pgids: new Set(), shellPgids: new Set() };
-    expect(await waitForFile(inChild)).toMatchObject({ hello: "ok", status: "ok", send: "E_ANCESTRY" });
+    expect(await waitForFile(inChild)).toMatchObject({
+      hello: "ok",
+      status: "ok",
+      pull: "E_ANCESTRY",
+      send: "E_ANCESTRY",
+    });
     await child.done;
 
     // A registered shell group (a session leader): the probe double-forks out of the tree and is still refused.
     const inShell = join(f.dir, "in-shell.json");
     const shell = sh(`(${cmd(inShell)} &) ; exit 0`, { session: true });
     f.live.current = { pids: new Set(), pgids: new Set([shell.pid]), shellPgids: new Set([shell.pid]) };
-    expect(await waitForFile(inShell)).toMatchObject({ hello: "ok", send: "E_ANCESTRY" });
+    expect(await waitForFile(inShell)).toMatchObject({ hello: "ok", pull: "E_ANCESTRY", send: "E_ANCESTRY" });
 
     // The operator's own run: nothing registered above it.
     const own = join(f.dir, "own.json");
     const op = sh(`${cmd(own)}; exit 0`);
-    expect(await waitForFile(own)).toMatchObject({ hello: "ok", status: "ok", send: "ok" });
+    expect(await waitForFile(own)).toMatchObject({ hello: "ok", status: "ok", pull: "ok", send: "ok" });
     await op.done;
     expect(f.db.prepare("SELECT count(*) AS n FROM messages WHERE dir = 'in'").get()).toEqual({ n: 1 });
   });
