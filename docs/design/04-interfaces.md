@@ -224,16 +224,21 @@ authoritative; a remote host would add partition handling, D24).
   in a response is a server-side path, labelled `server_path`.
 - **Handshake:** client `req hello{proto: "1.0", client: "pp/<ver>", pid}` →
   `res {proto, project_id, root, pkg_version, pi_version, build, server_time, caps: string[]}`. projectd runs the
-  ancestry check (03 §3.3) on `pid`; a pid that does not exist on this host is rejected `E_ANCESTRY` (D41 deferred,
-  Fable FB23). There is no TTY claim and no test token (D32 reversed): release and test builds expose the same API.
-- **Requests** are `req` frames; one connection may pipeline. Long-running methods (`attach.open`, `logs.tail`,
-  `replies.pull` with `wait_ms`) stream `evt` frames tagged with the request id in `p.req`, ended by the `res`.
+  ancestry check (03 §3.3) on `pid` once per connection; a pid that does not exist on this host is rejected
+  `E_ANCESTRY` and the connection closes (D41 deferred, Fable FB23). A pid inside a live child keeps the connection,
+  but every method gated "ancestry" below answers `E_ANCESTRY` (D90). Any request before `hello`, or a major
+  mismatch, is `E_PROTO` and closes the connection. There is no TTY claim and no test token (D32 reversed): release and test builds expose the same API.
+- **Requests** are `req` frames; one connection may pipeline. Streaming methods (`attach.open`, `logs.tail`,
+  `trace.export`) send `evt` frames tagged with the request id in `p.req`, ended by the `res`. `replies.pull` with
+  `wait_ms` is a long poll: it holds its `res` until a post arrives, `wait_ms` passes or the connection ends, and
+  streams nothing. The dispatch table (`projectd/src/opsock`) holds each method's params schema (`E_SCHEMA`), gate
+  and handler; milestones add their methods to it.
 
 | Method | Params | Result | Gate |
 |---|---|---|---|
 | `status` | `{}` | `StatusView` (§1.3): project mode/state, coordinator state, threads by state, open cards, unseen count, cost 24 h, faults, failing push, `uncertain` ops, unkillable runs | — |
 | `message.send` | `{text ≤ 8000, client_msg_id}` | `{message_id, event_id, duplicate}`; stored as `messages(channel='cli', external_id=client_msg_id)` (02 §1.1 dedupe) | ancestry |
-| `replies.pull` | `{cursor?, limit ≤ 200, wait_ms ≤ 25000, mark_seen}` | `{items: MessageView[], cursor, unseen}` | — |
+| `replies.pull` | `{cursor?, limit? ≤ 200 (100), wait_ms? ≤ 25000 (0), mark_seen? (false)}` | `{items: MessageView[], cursor, unseen}` | ancestry (D90) |
 | `threads.list` / `thread.get` | `{states?, limit}` / `{thread_id, reports?}` | `{threads: ThreadView[]}` / `{thread: ThreadView, reports: ReportView[], obligations: ObligationView[], workspace: WorkspaceView}` | — |
 | `thread.cancel` / `.close` / `.restart` | `{thread_id, delete_branch?}` | `{state}` (`op.thread_*`) | ancestry |
 | `attach.open` | `{thread_id}` | streams `evt attach.output{text}` (sanitized in projectd, 03 §5); `res` on detach | — |
@@ -251,8 +256,10 @@ authoritative; a remote host would add partition handling, D24).
 | `daemon.stop` | `{}` | `{stopping: true}` then clean shutdown (§7.4) | ancestry |
 
 - **Cursor pull (D26):** `cursor` is the opaque string `"m:<message ULID>"` of the last item returned. projectd is the
-  only writer and assigns monotonic ULIDs, so `WHERE dir='out' AND id > ? ORDER BY id` is complete and gap-free.
-  Without `cursor` the server starts at the oldest unseen row. `mark_seen` sets `seen_at` on returned rows (global
+  only writer and assigns monotonic ULIDs inside the write transaction, seeded above the newest stored id at startup
+  (D90), so `WHERE dir='out' AND id > ? ORDER BY id` is complete and gap-free.
+  Without `cursor` the server starts at the oldest unseen row; an empty page returns the request's cursor, or without
+  one the newest post's cursor (`null` before the first post). `mark_seen` sets `seen_at` on returned rows (global
   unseen count; each client keeps its own cursor in `$XDG_STATE_HOME/pi-projects/<project-id>/cursor`). Duplicates are
   impossible by construction; a client that loses its cursor re-reads from the oldest unseen.
 - **Errors:** `e.code` from §7.1; protocol-level: `E_PROTO` (major mismatch: "upgrade pp"/"restart projectd"),
@@ -354,8 +361,8 @@ project without a state dir → exit 78.
 3 projectd unreachable or did not start in 10 s; 4 not found; 5 rejected by state or conflict (`E_STATE`,
 `E_CONFLICT`, `E_STALE_REVISION`, `E_OVER_LIMIT`); 6 permission (`E_ANCESTRY`, `E_NOT_ALLOWED`,
 `E_RESERVED`); 7 timeout (`--wait`); 8 `doctor` warnings; 9 `doctor` failures; 130 interrupted. projectd itself: 0
-clean, 70 internal fatal, 75 already running (02 §4), 78 config invalid, downgrade refused, or a test hook in a release
-build.
+clean, 70 internal fatal, 75 already running (02 §4), 78 config invalid, downgrade refused, a test hook in a release
+build, or an unsafe operator-socket dir or socket (03 §3.3).
 
 **Output:** human text by default (tables, relative times, no ANSI when not a TTY). `--json`: exactly one JSON object
 on stdout, `{"ok": true, "data": …}` or `{"ok": false, "error": {"code", "message", "retryable"}}`; streaming commands
