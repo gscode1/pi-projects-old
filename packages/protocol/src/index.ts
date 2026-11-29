@@ -4,3 +4,4 @@ export * from "./frames.ts";
 export * from "./config.ts";
 export * from "./tools/index.ts";
 export * from "./fence.ts";
+export * from "./opsock.ts";
