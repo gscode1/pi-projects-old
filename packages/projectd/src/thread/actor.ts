@@ -63,6 +63,7 @@ import type { Txns } from "../store/txn.ts";
 import { auditRung, auditStateChange } from "../trace/schema.ts";
 import { capFailure } from "../watchdog/caps.ts";
 import { extensionMs, watchdogLimits } from "../watchdog/limits.ts";
+import { GapGrace } from "../watchdog/gap.ts";
 import { type CapFailure, type Rung, selectRung } from "../watchdog/rungs.ts";
 import { writeRunStamp } from "../trace/stamp.ts";
 import { ChildSignals } from "../rpc/signals.ts";
@@ -114,6 +115,8 @@ interface Child {
   channel: AgentChannel;
   exited: Promise<ExitInfo>;
   spawnedMono: number;
+  /** The grace window after `int.gap` (01 §6): per child, so a new child starts without one. */
+  grace: GapGrace;
   handshake: AbortController;
   /** Set once projectd owns the child's end: its events are consumed, not acted on. */
   owned: boolean;
@@ -368,6 +371,7 @@ export class ThreadActor {
       channel: new AgentChannel(res.agent),
       exited: res.exited,
       spawnedMono: clock.monotonicMs(),
+      grace: new GapGrace(),
       handshake: new AbortController(),
       owned: false,
     };
@@ -779,6 +783,17 @@ export class ThreadActor {
     await this.evaluate(alive);
   }
 
+  /** `int.gap` (01 §6): baselines restart and one idle window of grace opens; active time adds only `dm` (D73). */
+  gap(): void {
+    void this.enqueue("gap", () => {
+      this.child?.grace.open(
+        this.d.clock.monotonicMs(),
+        watchdogLimits(this.d.config, this.a.type).idleMs,
+        this.run?.signals,
+      );
+    });
+  }
+
   /** The rungs of 01 §3.3, first match wins (`selectRung`); the tick and a failing `turn_end` check both land here. */
   private evaluate(pgidAlive: boolean): Promise<void> | void {
     const child = this.child;
@@ -801,8 +816,8 @@ export class ThreadActor {
       limits: watchdogLimits(config, this.a.type),
       runState,
       pgidAlive,
-      windowStartedAt: run === undefined ? child.spawnedMono : run.dispatchedMono,
-      graceUntil: 0,
+      windowStartedAt: child.grace.windowStart(run === undefined ? child.spawnedMono : run.dispatchedMono),
+      graceUntil: child.grace.until,
       elapsedMs: t.active_ms,
       deadlineMs: t.deadline_ms,
       steer: { extensions: t.extensions, sentPeriod: t.steer_sent_period },

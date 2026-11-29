@@ -510,8 +510,9 @@ nudges are redeliveries of existing events (02 §1.1), not kinds. `trigger` (v1.
 - **Gap detection** each tick: `dw` = wall delta, `dm` = monotonic delta. `|dw − dm| > 30 s` (suspend: monotonic
   pauses on Linux and macOS; or an NTP step), or `dm > tick + 30 s` (event-loop stall) → `int.gap`.
 - `int.gap` is audited (`clock_gap {kind: skew|stall, dm_ms, dw_ms}`), never posted (§5.1).
-- On `int.gap`: reset `last_event_at` and open-tool/span start times to now; no R2/R4/R6/R0 for one idle window;
-  active time and the coordinator run time add only `dm` (a suspend never fires R8 on the coordinator, D73). Due
+- On `int.gap`: reset `last_event_at`, open-tool/span start times and the start window to now; no R2/R4/R6/R0 for one
+  idle window per child, not stacked (D160); active time adds only `dm`, and the coordinator run time also leaves out
+  the part of `dm` beyond one tick (a suspend never fires R8 on the coordinator, D73, D162). Due
   `wake_me` timers fire once each, coalesced per thread into one dispatch. Wait expiries and reminders that came due
   during the gap move to `now + 5 min` instead of firing. `tm.coord_idle` and `tm.retention` may fire after a gap;
   both are harmless (an idle stop is not a failure).

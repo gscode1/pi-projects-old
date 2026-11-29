@@ -1,5 +1,5 @@
 // The tick source and gap detection of 01 §6. A tick only reads and enqueues (01 §3.1); this module decides when one
-// runs and whether the time since the previous one is a gap. Handling a gap (grace window, timer coalescing) is M5-7.
+// runs and whether the time since the previous one is a gap. What a gap does is `watchdog/gap.ts` (D160-D163).
 
 import type { Clock } from "./index.ts";
 
