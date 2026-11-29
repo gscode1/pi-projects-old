@@ -291,8 +291,7 @@ export async function main(argv: readonly string[], env: Env): Promise<number> {
   // A registered project gets its `project` row on the first start; an unregistered one runs without a coordinator.
   const registered = ensureProjectRow(db, paths.indexDb, args.project, clock);
   const projectRow = db.prepare("SELECT root, vcs FROM project WHERE id = 1").get() as
-    | { root: string; vcs: "git" | "none" }
-    | undefined;
+    { root: string; vcs: "git" | "none" } | undefined;
   const ops = new Operations({ txns, clock, ids, push: () => config.boolean("channels.ntfy.enabled") });
   // Decision cards (D10, D65, D66): `decision.answer`, the coordinator's card tools and T18 on the tick.
   const cards: CardEnv = {
