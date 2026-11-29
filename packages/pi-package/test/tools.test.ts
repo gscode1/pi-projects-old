@@ -107,7 +107,14 @@ describe("registration (03 §2.3)", () => {
     expect([...s.tools.keys()]).toEqual(["reply", "thread_list"]);
   });
 
+  it("a code thread's welcome may name bash; it is left to the bash override (M3-2 x M3-4)", async () => {
+    const s = await boot(welcomeFor("code", [...ROLE_TOOLS.code, "bash"]));
+    for (const name of ROLE_TOOLS.code) expect(s.tools.has(name), name).toBe(true);
+  });
+
   it.each([
+    ["bash in a readonly thread", welcomeFor("readonly", ["bash"]), /bash is not a readonly tool/],
+    ["bash in the coordinator", welcomeFor("coordinator", ["bash"]), /bash is not a coordinator tool/],
     ["a coordinator tool in a thread", welcomeFor("code", ["reply"]), /reply is not a code tool/],
     ["web_fetch in a code thread", welcomeFor("code", ["web_fetch"]), /web_fetch is not a code tool/],
     ["report in the coordinator", welcomeFor("coordinator", ["report"]), /report is not a coordinator tool/],
