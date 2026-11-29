@@ -469,7 +469,8 @@ export async function main(argv: readonly string[], env: Env): Promise<number> {
   // A waiting `replies.pull` re-checks each tick too, so a writer that forgets `notifyOutbound` costs latency only.
   const stopTicks = (testTicks ?? intervalTicks)(tickMs)(() => {
     onTick();
-    void shells.poll();
+    // With threads the scheduler's tick polls the shell rows (D70); without them (safe mode) nothing else would.
+    if (threads === undefined) void shells.poll();
     if (threads !== undefined) {
       try {
         // `tm.wake_due` before the actors' tick, so a woken thread or coordinator event goes out on this tick.

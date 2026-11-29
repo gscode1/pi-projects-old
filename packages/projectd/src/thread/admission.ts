@@ -161,7 +161,7 @@ function placement(
 }
 
 /** 02 §7.1 cost guard, project part: rolling-window spend below the cap, in dollars and, where set, tokens. */
-function projectGuard(db: Db, now: number, l: AdmissionLimits): boolean {
+export function projectGuard(db: Db, now: number, l: AdmissionLimits): boolean {
   const u = db
     .prepare(
       `SELECT coalesce(sum(cost_micros), 0) AS micros, coalesce(sum(input_tokens + output_tokens), 0) AS tokens
@@ -172,7 +172,7 @@ function projectGuard(db: Db, now: number, l: AdmissionLimits): boolean {
 }
 
 /** Thread part: lifetime spend below `cost.thread_cap` × (1 + `cap_raises`) (D66), tokens likewise. */
-function threadGuard(db: Db, c: Candidate, l: AdmissionLimits): boolean {
+export function threadGuard(db: Db, c: Pick<Candidate, "id" | "cap_raises">, l: AdmissionLimits): boolean {
   const u = db
     .prepare(
       `SELECT coalesce(sum(cost_micros), 0) AS micros, coalesce(sum(input_tokens + output_tokens), 0) AS tokens

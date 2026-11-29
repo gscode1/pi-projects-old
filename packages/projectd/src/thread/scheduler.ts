@@ -9,6 +9,7 @@ import { join } from "node:path";
 import { admissionLimits, admitNext } from "./admission.ts";
 import type { Operations } from "../ops/operations.ts";
 import type { WebFetchDeps } from "../webfetch/fetch.ts";
+import { ActiveTime } from "../watchdog/active.ts";
 import { ThreadActor, type ThreadActorDeps } from "./actor.ts";
 import { threadToolHandlers } from "./handlers.ts";
 import { ThreadTools } from "./tools.ts";
@@ -27,9 +28,11 @@ export class ThreadScheduler {
   private chain: Promise<void> = Promise.resolve();
   private stopped = false;
   private readonly tools: ThreadTools;
+  private readonly active: ActiveTime;
 
   constructor(d: ThreadSchedulerDeps) {
     this.d = d;
+    this.active = new ActiveTime(d.db, d.clock);
     const run = (threadId: string) => {
       const r = this.actor(threadId)?.currentRun();
       return r === undefined ? undefined : { scope: r.scope, dispatchId: r.dispatchId, runGen: r.runGen };
@@ -64,8 +67,13 @@ export class ThreadScheduler {
     void this.enqueue("admit", () => this.admitAll());
   }
 
-  /** The 01 §3.1 tick: each live actor's start window, then admission. */
+  /**
+   * The 01 §3.1 tick, which only reads and enqueues: the poll of every `alive` shell row (D70), active time (§6), each
+   * live actor's rungs, then admission.
+   */
   tick(): void {
+    this.d.shells.poll().catch((err: unknown) => this.d.log.error("shells.poll_failed", {}, err));
+    this.active.tick();
     for (const a of this.actors.values()) a.tick();
     this.kick();
   }

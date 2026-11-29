@@ -51,7 +51,11 @@ import type { Db } from "../store/db.ts";
 import type { StatePaths } from "../store/layout.ts";
 import type { Txns } from "../store/txn.ts";
 import { auditRung, auditStateChange } from "../trace/schema.ts";
+import { capFailure } from "../watchdog/caps.ts";
+import { extensionMs, watchdogLimits } from "../watchdog/limits.ts";
+import { type CapFailure, type Rung, selectRung } from "../watchdog/rungs.ts";
 import { writeRunStamp } from "../trace/stamp.ts";
+import { ChildSignals } from "../rpc/signals.ts";
 import { recordTurnUsage } from "../trace/usage.ts";
 import type { Admitted } from "./admission.ts";
 import { renderThreadPrompt } from "./prompt.ts";
@@ -111,6 +115,12 @@ interface Run extends ToolRun {
   toolNames: Map<string, string>;
   builtinToolEnds: number;
   lastStop: { stopReason: string | null; errorMessage: string | null } | null;
+  /** 01 §3.1 signals of this dispatch, read by the tick (rungs R2, R4, R6). */
+  signals: ChildSignals;
+  /** ≥ 1 `rpc.tool_end` or an assistant message since the dispatch: a free resume is eligible (01 §3.6). */
+  progress: boolean;
+  /** A `turn_end` check found a cost or token cap failing (R7, 01 §7); the next tick request the stop. */
+  cap: CapFailure | null;
 }
 
 /** `stop_run` steps 2-3 in progress (01 §3.5); the claim and the successor are in `pending_action`. */
@@ -126,6 +136,9 @@ type Successor =
   { kind: "none"; afterReap?: () => Promise<unknown> } | { kind: "resume"; rung: string; counted: boolean };
 
 const realSleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
+/** The R8c steer (01 §1.6): the run must end with a checkpoint report instead of starting new work. */
+const CHECKPOINT_STEER =
+  "pp: your deadline is near. Finish the current tool, end the run with report(kind = checkpoint), and start no new work.";
 /** pi 1.7.0's only preflight class it reports by text (spike S5, 01 T5). */
 const AUTH_FAILURE = /No API key found/i;
 /** Role tools (04 §1.2) are projectd's; every other tool a thread runs is one of pi's built-ins. */
@@ -459,6 +472,9 @@ export class ThreadActor {
       toolNames: new Map(),
       builtinToolEnds: 0,
       lastStop: null,
+      signals: new ChildSignals(this.d.clock, ROLE_TOOL_NAMES),
+      progress: false,
+      cap: null,
     };
     this.run = run;
     // The prompt result is an input like any other: the mailbox never waits on the child.
@@ -498,8 +514,9 @@ export class ThreadActor {
 
   private onBackendEvent(child: Child, e: BackendEvent): Promise<void> | void {
     if (child !== this.child || child.owned) return;
-    if (this.action !== undefined) return this.onActionEvent(child, this.action, e);
     const run = this.run;
+    run?.signals.apply(e);
+    if (this.action !== undefined) return this.onActionEvent(child, this.action, e);
     switch (e.type) {
       case "agent_start":
         if (run === undefined) return;
@@ -517,21 +534,28 @@ export class ThreadActor {
       case "tool_end": {
         if (run === undefined) return;
         run.toolEnds++;
+        run.progress = true;
         const name = run.toolNames.get(e.toolCallId);
         if (name !== undefined && !ROLE_TOOL_NAMES.has(name)) run.builtinToolEnds++;
         return;
       }
       case "message_end":
-        if (run !== undefined) run.lastStop = { stopReason: e.stopReason, errorMessage: e.errorMessage };
+        if (run !== undefined) {
+          run.lastStop = { stopReason: e.stopReason, errorMessage: e.errorMessage };
+          if (e.errorMessage === null) run.progress = true;
+        }
         return;
       case "turn_end":
         if (run === undefined) return;
         this.d.txns.tx("turn_end", (db) => {
           if (!fenced(db, this.d.clock, this.threadId, run.runGen, "turn_end")) {
             recordTurnUsage(db, this.d.clock, { dispatchId: run.dispatchId, usage: e.usage });
+            // R7 (01 §7): the guards of admission, re-read after every `usage` insert. Threads have no turn cap (D1).
+            run.cap = capFailure(db, this.d.clock, this.d.config, this.threadId);
           }
         });
-        return;
+        // The cap is checked at the turn, not at the next tick (01 §7); the child is alive, it just ended a turn.
+        return run.cap === null ? undefined : this.evaluate(true);
       case "agent_settled":
         return this.onSettled(child, e.aborted);
       case "exit":
@@ -651,21 +675,149 @@ export class ThreadActor {
     return this.endChild(child, rung, { clean: !o.counted }, { kind: "resume", rung, counted: o.counted });
   }
 
-  private onTick(): Promise<void> | void {
+  /** 01 §3.1 tick: a stop step past its deadline, else the rungs on the signals as they stand. */
+  private async onTick(): Promise<void> {
     const child = this.child;
     if (child === undefined || child.owned) return;
-    const now = this.d.clock.monotonicMs();
     if (this.action !== undefined) {
       // A step that outlives its deadline falls back to step 4 (01 §3.5).
-      return now > this.action.deadlineMono ? this.escalate(`${this.action.step}_timeout`) : undefined;
+      if (this.d.clock.monotonicMs() > this.action.deadlineMono) await this.escalate(`${this.action.step}_timeout`);
+      return;
     }
-    const window = this.d.config.durationMs(`limits.${this.a.type}.start_window`);
-    // R0 while launching: aborting the handshake resolves it as `no_hello`/`no_ready`.
-    if (this.phase === "launching" && now - child.spawnedMono > window) child.handshake.abort();
+    const alive = await this.d.host.isAlive(child.identity);
+    // The await let nothing else run in this mailbox, but a stop may have been claimed from outside it.
+    if (child !== this.child || child.owned || this.action !== undefined) return;
+    await this.evaluate(alive);
+  }
+
+  /** The rungs of 01 §3.3, first match wins (`selectRung`); the tick and a failing `turn_end` check both land here. */
+  private evaluate(pgidAlive: boolean): Promise<void> | void {
+    const child = this.child;
+    if (child === undefined || child.owned || this.action !== undefined) return;
+    const { clock, config, db } = this.d;
     const run = this.run;
-    if (run !== undefined && !run.started && now - run.dispatchedMono > window) {
-      return this.failure("R0", { counted: true });
+    const now = clock.monotonicMs();
+    const t = db
+      .prepare("SELECT active_ms, deadline_ms, extensions, steer_sent_period FROM threads WHERE id = ?")
+      .get(this.threadId) as {
+      active_ms: number;
+      deadline_ms: number;
+      extensions: number;
+      steer_sent_period: number | null;
+    };
+    const runState =
+      this.phase === "launching" ? "launching" : run === undefined ? "idle" : run.started ? "streaming" : "dispatching";
+    const rung = selectRung({
+      now,
+      limits: watchdogLimits(config, this.a.type),
+      runState,
+      pgidAlive,
+      windowStartedAt: run === undefined ? child.spawnedMono : run.dispatchedMono,
+      graceUntil: 0,
+      elapsedMs: t.active_ms,
+      deadlineMs: t.deadline_ms,
+      steer: { extensions: t.extensions, sentPeriod: t.steer_sent_period },
+      cap: run?.cap ?? null,
+      oldestToolAt: run?.signals.oldestOpenTool()?.startedAt ?? null,
+      spanAt: run?.signals.openSpan?.startedAt ?? null,
+      lastEventAt: run?.signals.lastEventAt ?? now,
+    });
+    if (rung === null) return;
+    return this.applyRung(rung, t.extensions);
+  }
+
+  /** The rung's successor is only requested here; the stop's steps and the restart count are `stopRun`'s. */
+  private applyRung(rung: Rung, extensions: number): Promise<void> | void {
+    const child = this.child;
+    const run = this.run;
+    if (child === undefined) return;
+    switch (rung) {
+      case "R1":
+        return this.failure("R1", { counted: true });
+      case "R0":
+        // While launching, aborting the handshake resolves it as `no_hello`/`no_ready`, which is R0.
+        if (this.phase === "launching") return void child.handshake.abort();
+        return this.failure("R0", { counted: true });
+      case "R8":
+        if (extensions === 0) return this.extendInPlace();
+        return void this.requestStop(rung, { kind: "wait", state: "waiting_operator", cause: "deadline" });
+      case "R8c":
+        return this.checkpointSteer(child);
+      case "R7":
+        return void this.requestStop(
+          rung,
+          run?.cap === "project"
+            ? { kind: "wait", state: "ready", cause: "capped" }
+            : { kind: "wait", state: "waiting_operator", cause: "thread_cost" },
+        );
+      case "R2":
+        return void this.requestStop(rung, { kind: "resume", rung, counted: true });
+      case "R6":
+      case "R4": {
+        // Free when the run made progress and the free resumes between valid reports are not used up (01 §3.6).
+        const t = this.d.db.prepare("SELECT free_resumes FROM threads WHERE id = ?").get(this.threadId) as {
+          free_resumes: number;
+        };
+        const free =
+          run?.progress === true && t.free_resumes < this.d.config.number(`limits.${this.a.type}.free_resumes`);
+        return void this.requestStop(rung, { kind: "resume", rung, counted: !free });
+      }
     }
+  }
+
+  private requestStop(rung: Rung, successor: StopSuccessor): boolean {
+    const run = this.run;
+    if (!this.beginStop(successor)) return false;
+    this.d.txns.tx("run_end", (db) => {
+      auditRung(db, this.d.clock, {
+        rung,
+        subject: this.threadId,
+        runGen: run?.runGen ?? 0,
+        successor: encodeSuccessor(successor),
+      });
+    });
+    return true;
+  }
+
+  /** R8, extension unused (D9, D66): `deadline_ms` raised in place; no action, no abort, audited. */
+  private extendInPlace(): void {
+    const { clock, config } = this.d;
+    const ms = extensionMs(config, this.a.type);
+    this.d.txns.tx("run_end", (db) => {
+      db.prepare("UPDATE threads SET deadline_ms = deadline_ms + ?, extensions = extensions + 1 WHERE id = ?").run(
+        ms,
+        this.threadId,
+      );
+      auditRung(db, clock, {
+        rung: "R8",
+        subject: this.threadId,
+        runGen: this.run?.runGen ?? 0,
+        successor: "extend",
+        detail: { extension_ms: ms },
+      });
+    });
+  }
+
+  /** R8c (D76): one `checkpoint_steer` per deadline period, recorded before it is sent. It does not hold the child. */
+  private checkpointSteer(child: Child): void {
+    const run = this.run;
+    if (run === undefined) return;
+    const sent = this.d.txns.tx("run_end", (db) => {
+      if (fenced(db, this.d.clock, this.threadId, run.runGen, "checkpoint_steer")) return false;
+      db.prepare("UPDATE threads SET steer_sent_period = extensions WHERE id = ?").run(this.threadId);
+      auditRung(db, this.d.clock, {
+        rung: "R8c",
+        subject: this.threadId,
+        runGen: run.runGen,
+        successor: "checkpoint_steer",
+      });
+      return true;
+    });
+    if (sent)
+      child.backend.steer(CHECKPOINT_STEER).then(
+        () => undefined,
+        () => undefined,
+      );
   }
 
   // ---- process end (01 §3.5 steps 4-5, 03 §4.2) ----
@@ -752,6 +904,8 @@ export class ThreadActor {
     const { clock, config } = this.d;
     const s = action.successor;
     if (s.kind === "cancel") return this.escalate("cancel");
+    // `wait` needs no process in place; its steps are M5-3's, until then the process ends like any other stop.
+    if (s.kind !== "resume") return this.escalate("settled");
     // Step 5, in place: the process lives and the budget allows it.
     const t = getThread(this.d.db, this.threadId);
     const budget = config.number(`limits.${this.a.type}.restart_budget`);
