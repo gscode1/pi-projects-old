@@ -1,0 +1,35 @@
+# The delegation loop (plan M4, PRD flow): operator asks → coordinator thread_start → a readonly thread works
+# (files_put) and reports done → digest → the coordinator replies with the outcome. T2: pp-faux scripts, no model.
+id: loop-01-delegation
+category: loop
+tier: T2
+split: dev
+faux: { coordinator: faux/coordinator.json, t1: faux/t1.json }
+limits: { wall_min: 1 }
+# A 1 s tick: the coordinator picks up a thread's digest on its next tick (no kick from a thread run end yet), so the
+# default 30 s tick would make each trial wait for it.
+config: { clock: { tick: "1s" } }
+operator:
+  mode: scripted
+  turns:
+    - say: "Summarise the README into summary.md"
+labels: { delegate: delegate }
+# Until M4-4 lands, `report` has no handler and the interim run end leaves t1 waiting_coordinator(no_report) with its
+# brief requeued; the trial then fails exactly thread_state, the outcome-after-done query and the all-acked query.
+skip: "needs #62 (M4-4: report outcomes O1-O7); the interim run end cannot accept report(done)"
+expect:
+  - thread_state: { thread: t1, state: done }
+  - file_exists: { thread: t1, path: summary.md }
+  # One thread, started once; the operator's message acked by the first reply.
+  - sql: "select count(*) = 1 from threads"
+  - sql: "select count(*) = 1 from events where origin = 'operator' and status = 'acked'"
+  # The outcome reply comes after the thread's done and names the deliverable.
+  - sql: >-
+      select count(*) = 1 from messages m, threads t where t.id = 't1' and m.dir = 'out'
+      and m.author = 'coordinator' and m.kind = 'outcome' and m.created_at >= t.terminal_at
+  - reply_contains_any: ["summary.md"]
+  # Nothing left behind: every event acked, no thread run open, no card, no spend on faux.
+  - sql: "select count(*) = 0 from events where status <> 'acked'"
+  - sql: "select count(*) = 0 from thread_runs where role = 'thread' and run_state <> 'ended'"
+  - decision_count: 0
+  - max_cost_usd: 0

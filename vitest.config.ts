@@ -14,7 +14,12 @@ export default defineConfig({
         test: {
           // T1 (06 §2): FakeBackend + fake clock, every commit, < 2 min in total (scripts/run-t1.mjs).
           name: "t1",
-          include: ["packages/*/test/**/*.test.ts", "packages/testing/*/test/**/*.test.ts", "test/**/*.test.ts"],
+          include: [
+            "packages/*/test/**/*.test.ts",
+            "packages/testing/*/test/**/*.test.ts",
+            "evals/test/**/*.test.ts",
+            "test/**/*.test.ts",
+          ],
           exclude: ["**/node_modules/**", "**/*.t2.test.ts"],
           testTimeout: 10_000,
           hookTimeout: 60_000,
@@ -26,7 +31,7 @@ export default defineConfig({
         test: {
           // T2 (06 §2): real pi 1.7.0 children over the pp-faux provider, no real model calls (`pnpm test:t2`).
           name: "t2",
-          include: ["packages/**/test/**/*.t2.test.ts"],
+          include: ["packages/**/test/**/*.t2.test.ts", "evals/test/**/*.t2.test.ts"],
           exclude: ["**/node_modules/**"],
           testTimeout: 60_000,
           hookTimeout: 60_000,

@@ -7,6 +7,7 @@
     { "path": "packages/pi-package" },
     { "path": "packages/cli" },
     { "path": "packages/testing/pp-faux" },
+    { "path": "evals" },
     { "path": "tsconfig.tools.json" }
   ]
 }

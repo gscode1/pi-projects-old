@@ -1,6 +1,7 @@
 packages:
   - packages/*
   - packages/testing/*
+  - evals
 allowBuilds:
   better-sqlite3: true
   esbuild: true

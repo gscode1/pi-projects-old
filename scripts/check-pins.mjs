@@ -10,7 +10,7 @@ const EXACT = /^\d+\.\d+\.\d+$/;
 const problems = [];
 const readJson = (p) => JSON.parse(readFileSync(p, "utf8"));
 
-// The workspace globs of pnpm-workspace.yaml: packages/* and the test-only packages/testing/*.
+// The workspace globs of pnpm-workspace.yaml: packages/*, the test-only packages/testing/* and evals.
 const packageDirs = (dir) =>
   readdirSync(dir)
     .map((d) => join(dir, d))
@@ -20,6 +20,7 @@ const manifests = [
   ...[...packageDirs(join(ROOT, "packages")), ...packageDirs(join(ROOT, "packages/testing"))].map((d) =>
     join(d, "package.json"),
   ),
+  join(ROOT, "evals/package.json"),
 ];
 
 const piPin = /export const PI_PIN = "([^"]+)"/.exec(
