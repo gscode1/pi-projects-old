@@ -105,7 +105,14 @@ export function createTestProject(dir: string, config: TestProjectConfig = {}): 
     XDG_CONFIG_HOME: join(dir, "config"),
     ...(config.faux === false ? {} : { PP_TEST_FAUX_DIR: fauxDir, PP_TEST_EXTENSIONS: "pp-faux" }),
   };
-  for (const k of ["PATH", "TMPDIR", "LANG", ...(config.passEnv ?? [])]) {
+  // The operator socket lives under TMPDIR (macOS) or XDG_RUNTIME_DIR (Linux), keyed by project id, and every test
+  // project is "t2". A shared base dir made concurrent projectds collide on `op.sock` ("served by another
+  // process", exit 78) before their tick loop attached, so each project gets its own (03 §3.3).
+  const run = join(dir, "run");
+  mkdirSync(run, { recursive: true, mode: 0o700 });
+  env["TMPDIR"] = run;
+  env["XDG_RUNTIME_DIR"] = run;
+  for (const k of ["PATH", "LANG", ...(config.passEnv ?? [])]) {
     const v = process.env[k];
     if (v !== undefined) env[k] = v;
   }
