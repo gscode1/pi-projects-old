@@ -645,6 +645,10 @@ carries the stable ids of §7.2; `pp eval` writes `eval_run_id`, `scenario_id`, 
   FS-3/4/7), `sqlite_full` (the next store write throws `SQLITE_FULL`, FS-16 and the M5 safe-mode test), `enospc` /
   `eio` (the effect at that boundary throws `ENOSPC` / `EIO`: `admit:after_txn1` covers agent- and session-dir creation,
   `worktree_create`, `snapshot` and `files_put` the rest; FS-16).
+  Semantics (D141): `@n` counts one point and fires once; a duplicate point and `@n` is an error; `enospc` / `eio` throw
+  at the boundary; `sqlite_full` fails the next `Txns` transaction with `SQLITE_FULL`. Wiring (D140): `Txns` fires the
+  boundaries of every `tx` / `external` / `txn2` call; the site table is `FAULT_SITES` in `projectd/src/fault/spec.ts`.
+  A release projectd exits 78 when `PP_FAULT` or `PP_BOOT_ID` is set (D142).
 - **`PP_BOOT_ID=<str>`** (test builds) overrides the boot-id helper, so T2 can simulate a reboot for FS-7 and S17
   with `LocalChildHost`.
 

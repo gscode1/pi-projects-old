@@ -133,10 +133,11 @@ export class Operations {
       try {
         effect = await steps.effect(intent, begin.opId);
       } catch (err) {
-        this.txns.tx(op, (db) => this.finish(db, begin.opId, "failed", { error: errorText(err) }));
+        this.txns.txn2(op, (db) => this.finish(db, begin.opId, "failed", { error: errorText(err) }));
         throw err;
       }
-      return this.txns.tx(op, (db) => {
+      this.txns.afterEffect(op);
+      return this.txns.txn2(op, (db) => {
         const result = steps.complete(db, effect, intent, begin.opId);
         this.finish(db, begin.opId, "done", { result });
         return result;

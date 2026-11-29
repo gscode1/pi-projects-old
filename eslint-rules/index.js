@@ -43,7 +43,7 @@ const noDirectTime = {
   },
 };
 
-const TESTING_SOURCE = /(^|\/)testing(\/|$)|^@pp\/(faux|chaos)(\/|$)/;
+const TESTING_SOURCE = /(^|\/)testing(\/|$)|(^|\/)fault\/(driver|spec)(\.ts)?$|^@pp\/(faux|chaos)(\/|$)/;
 
 /** Test hooks are imported only inside `if (__PP_TEST__)`, so a release build drops them (04 §8.6, D53). */
 const testingImportGuard = {
