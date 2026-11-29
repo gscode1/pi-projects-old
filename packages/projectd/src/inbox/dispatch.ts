@@ -138,6 +138,11 @@ export interface DispatchRequest {
   eventIds: readonly string[];
   /** `resume`/`nudge`: the dispatch this one continues; its scope is reused (02 §2). */
   continues?: string;
+  /**
+   * The dispatch is the successor of a pending `stop_run` (01 §3.5 step 5): it needs that action pending and clears it.
+   * Any other dispatch needs the child's `pending_action` empty (01 §3.4: deliveries are held while an action runs).
+   */
+  completesAction?: boolean;
 }
 
 export interface CommittedDispatch {
@@ -157,11 +162,21 @@ export function commitDispatch(ctx: InboxContext, req: DispatchRequest): Committ
 
   const run = db
     .prepare(
-      `UPDATE thread_runs SET run_state = 'dispatching'
+      `UPDATE thread_runs SET run_state = 'dispatching',
+         pending_action = CASE WHEN ? THEN NULL ELSE pending_action END,
+         action_since = CASE WHEN ? THEN NULL ELSE action_since END
        WHERE id = ? AND run_state IN ('launching', 'settled') AND role = ? AND ifnull(thread_id, '') = ?
+         AND (pending_action IS NOT NULL) = ?
        RETURNING id`,
     )
-    .get(req.threadRunId, isCoordinator ? "coordinator" : "thread", isCoordinator ? "" : req.owner);
+    .get(
+      req.completesAction === true ? 1 : 0,
+      req.completesAction === true ? 1 : 0,
+      req.threadRunId,
+      isCoordinator ? "coordinator" : "thread",
+      isCoordinator ? "" : req.owner,
+      req.completesAction === true ? 1 : 0,
+    );
   if (run === undefined) {
     writeAudit(db, clock, {
       actor: "projectd",

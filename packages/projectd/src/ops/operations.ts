@@ -12,6 +12,7 @@ import { postOperator } from "../inbox/posts.ts";
 import type { Db } from "../store/db.ts";
 import type { TxnOp, Txns } from "../store/txn.ts";
 import { digestOf, normalizedJson, summarize } from "./canonical.ts";
+import { assertCurrent } from "../actor/fence.ts";
 import { identityOf, isOpTool } from "./identity.ts";
 
 export type OpStatus = "pending" | "done" | "failed" | "uncertain";
@@ -223,6 +224,8 @@ export class Operations {
   }
 
   private begin(db: Db, call: OpCall, cls: OpClass): Begin {
+    // 01 §3.4: a call from a run that is no longer the owner's current dispatch has no effect.
+    if (call.runGen !== undefined) assertCurrent(db, call.actor, call.runGen);
     const identity = identityDigest(call);
     const argsDigest = digestOf(call.args);
     const row = db
