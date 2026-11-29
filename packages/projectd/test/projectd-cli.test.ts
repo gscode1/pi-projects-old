@@ -117,6 +117,8 @@ describe("projectd CLI (04 §5)", () => {
     const log = readFileSync(join(t.stateDir, "logs", "projectd.jsonl"), "utf8")
       .trim()
       .split("\n");
-    expect(log.map((l) => (JSON.parse(l) as { msg: string }).msg)).toEqual(["started", "started", "stopping"]);
+    // Step 11's `opsock.listening` may or may not precede the kill -9 of the first daemon; steps 1-3 are checked here.
+    const msgs = log.map((l) => (JSON.parse(l) as { msg: string }).msg).filter((m) => !m.startsWith("opsock."));
+    expect(msgs).toEqual(["started", "started", "stopping"]);
   });
 });
