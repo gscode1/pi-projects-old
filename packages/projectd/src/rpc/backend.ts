@@ -9,6 +9,7 @@
 import { closeSync, openSync, writeSync } from "node:fs";
 import { StringDecoder } from "node:string_decoder";
 import type {
+  BackendCommand,
   BackendEvent,
   BackendState,
   ChildBackend,
@@ -178,6 +179,14 @@ export class RpcBackend implements ChildBackend {
     const t = isObj(d["tokens"]) ? d["tokens"] : {};
     // Same shape as one turn's usage: `tokens` holds the counts, `cost` the session total in dollars.
     return parseUsage({ ...t, cost: { total: num(d["cost"]) } });
+  }
+
+  async getCommands(): Promise<BackendCommand[]> {
+    const r = await this.send({ type: "get_commands" });
+    if (!r.success) throw new Error(`get_commands failed: ${r.error ?? "unknown"}`);
+    const d = isObj(r.data) ? r.data : {};
+    const list = Array.isArray(d["commands"]) ? (d["commands"] as unknown[]) : [];
+    return list.filter(isObj).map((c) => ({ name: String(c["name"]), source: String(c["source"]) }));
   }
 
   closeStdin(): void {
