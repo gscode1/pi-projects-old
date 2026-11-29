@@ -27,4 +27,13 @@ jobs:
           node-version: ${{ matrix.node }}
           cache: pnpm
       - run: pnpm install --frozen-lockfile
+      # S8b (03 §4.3) needs a systemd user manager; a runner has none until lingering starts one.
+      - name: Start a systemd user manager (Linux, S8b)
+        if: runner.os == 'Linux'
+        run: |
+          sudo loginctl enable-linger "$USER"
+          rt="/run/user/$(id -u)"
+          echo "XDG_RUNTIME_DIR=$rt" >> "$GITHUB_ENV"
+          for _ in $(seq 1 30); do [ -S "$rt/bus" ] && break; sleep 1; done
+          XDG_RUNTIME_DIR="$rt" systemctl --user is-system-running || true
       - run: pnpm check
