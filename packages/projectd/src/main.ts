@@ -21,7 +21,9 @@ import type { CardEnv } from "./cards/env.ts";
 import { expireWaits } from "./cards/expiry.ts";
 import { CoordinatorActor } from "./coord/actor.ts";
 import { reconcileFilesPuts, sweepFilesTmp } from "./files/recover.ts";
-import { interimRunEnd } from "./thread/run-end.ts";
+import { restartCard } from "./cards/thread-tools.ts";
+import { reportRunEnd } from "./thread/report/outcomes.ts";
+import { fireDueTimers } from "./timers/fire.ts";
 import { ThreadScheduler } from "./thread/scheduler.ts";
 import { threadWorkspaceHooks } from "./thread/workspace-hooks.ts";
 import { webFetchLimits } from "./webfetch/handler.ts";
@@ -265,6 +267,8 @@ export async function main(argv: readonly string[], env: Env): Promise<number> {
   const shells = new ShellRegistry({ db, txns, clock, host });
   let coordinator: CoordinatorActor | undefined;
   let threads: ThreadScheduler | undefined;
+  /** `tm.retention` (01 T27): the auto-close sweep, at most one at a time; set once the workspace service exists. */
+  let retention: (() => Promise<unknown>) | undefined;
 
   // The tick (01 §3.1, §6): gap detection, the shell-group poll (D70) and the coordinator's rungs and deliveries. It
   // also holds the event loop open. Under PP_CLOCK the harness's lines drive it instead of real time (04 §8.1).
@@ -422,7 +426,7 @@ export async function main(argv: readonly string[], env: Env): Promise<number> {
       expect,
       onOutbound: () => opsock.notifyOutbound(),
       log: logger.child("coordinator"),
-      threadTools: { workspace, threads: () => threads },
+      threadTools: { workspace, threads: () => threads, restartCard: restartCard(cards) },
     });
     coordinator.kick();
     // Threads (01 §1): admitted on each tick and on every reap; tools and outcomes register into these seams (M4).
@@ -441,19 +445,37 @@ export async function main(argv: readonly string[], env: Env): Promise<number> {
       shells,
       ops,
       webFetch: { limits: webFetchLimits(() => config) },
-      runEnd: interimRunEnd,
+      runEnd: reportRunEnd({ config, onOutbound: () => opsock.notifyOutbound(), workspace }),
       onOutbound: () => opsock.notifyOutbound(),
       log: logger.child("threads"),
     });
     threads.kick();
+    retention = () => workspace.sweepRetention(config.number("workspace.retention_days"));
   } else {
     logger.info("coordinator.disabled", { registered, safe: boot.enterSafe });
   }
 
+  let sweeping = false;
   // A waiting `replies.pull` re-checks each tick too, so a writer that forgets `notifyOutbound` costs latency only.
   const stopTicks = (testTicks ?? intervalTicks)(tickMs)(() => {
     onTick();
     void shells.poll();
+    if (threads !== undefined) {
+      try {
+        // `tm.wake_due` before the actors' tick, so a woken thread or coordinator event goes out on this tick.
+        fireDueTimers({
+          db,
+          txns,
+          clock,
+          ids,
+          push: () => config.boolean("channels.ntfy.enabled"),
+          onReady: () => threads?.kick(),
+          onCoordinatorEvent: () => coordinator?.kick(),
+        });
+      } catch (e) {
+        logger.error("timers.fire_failed", {}, e);
+      }
+    }
     coordinator?.tick();
     threads?.tick();
     if (threads !== undefined) {
@@ -462,6 +484,12 @@ export async function main(argv: readonly string[], env: Env): Promise<number> {
       } catch (e) {
         logger.error("cards.wait_expiry_failed", {}, e);
       }
+    }
+    if (retention !== undefined && !sweeping) {
+      sweeping = true;
+      void retention()
+        .catch((e: unknown) => logger.error("workspace.retention_failed", {}, e))
+        .finally(() => (sweeping = false));
     }
     opsock.notifyOutbound();
   });

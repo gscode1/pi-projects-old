@@ -11,7 +11,11 @@ import { describe, expect, it } from "vitest";
 import type { ChildRequest, RequestOutcome } from "../src/agent/channel.ts";
 import type { HandshakeResult } from "../src/agent/handshake.ts";
 import { ShellRegistry } from "../src/agent/shells.ts";
-import { threadCoordinatorHandlers, type ThreadToolsWiring } from "../src/coord/thread-tools/index.ts";
+import {
+  type RestartCard,
+  threadCoordinatorHandlers,
+  type ThreadToolsWiring,
+} from "../src/coord/thread-tools/index.ts";
 import { CoordinatorTools, type ToolRun } from "../src/coord/tools.ts";
 import { commitDispatch } from "../src/inbox/dispatch.ts";
 import { acceptOperatorMessage, enqueueEvent } from "../src/inbox/events.ts";
@@ -20,7 +24,8 @@ import { Operations } from "../src/ops/operations.ts";
 import { FakeBackend } from "../src/testing/fake-backend.ts";
 import { FakeChildHost } from "../src/testing/fake-child-host.ts";
 import { FakeWorkspaceProvider } from "../src/testing/fake-workspace-provider.ts";
-import { interimRunEnd } from "../src/thread/run-end.ts";
+import { reportRunEnd } from "../src/thread/report/outcomes.ts";
+import { restartCard } from "../src/cards/thread-tools.ts";
 import { ThreadScheduler } from "../src/thread/scheduler.ts";
 import { ThreadTools } from "../src/thread/tools.ts";
 import { threadWorkspaceHooks } from "../src/thread/workspace-hooks.ts";
@@ -106,7 +111,7 @@ function rig(o: { toml?: string; vcs?: "git" | "none"; wiring?: Partial<ThreadTo
     tools: new ThreadTools({ webFetch: WEB_FETCH }),
     ops,
     webFetch: WEB_FETCH,
-    runEnd: interimRunEnd,
+    runEnd: reportRunEnd({ config: s.config }),
     onOutbound: () => undefined,
     log,
     sleep: () => Promise.resolve(),
@@ -536,6 +541,26 @@ describe("thread_restart", () => {
     });
     expect(seen).toEqual(["t1:flaky"]);
     expect(r.s.state("t1").state).toBe("failed");
+  });
+
+  it("failed → T25 through the card core: one blocking projectd card per entry, an identical repeat replays", async () => {
+    // The card core needs the rig's store, so the seam forwards to it once both exist.
+    const holder: { card?: RestartCard } = {};
+    const r = rig({ wiring: { restartCard: (db, t) => (holder.card as RestartCard)(db, t) } });
+    holder.card = restartCard({ db: r.s.db, txns: r.s.txns, clock: r.s.clock, ids: r.s.ids, ops: new Operations(r.s) });
+    r.s.thread(1, { state: "failed" });
+    const first = await ok(r.call("thread_restart", { thread_id: "t1", reason: "flaky" }));
+    expect(first).toMatchObject({ state: "failed", decision_id: expect.any(String) as unknown });
+    expect(r.s.db.prepare("SELECT thread_id, origin, status, options FROM decisions").all()).toEqual([
+      { thread_id: "t1", origin: "projectd", status: "open", options: JSON.stringify(["yes, restart", "no"]) },
+    ]);
+    expect(r.posts().some((p) => p.startsWith(`Decision ${String(first["decision_id"])} (t1): Restart t1?`))).toBe(
+      true,
+    );
+    expect(await ok(r.call("thread_restart", { thread_id: "t1", reason: "flaky" }))).toMatchObject({
+      decision_id: first["decision_id"],
+      replayed: true,
+    });
   });
 });
 
