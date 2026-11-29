@@ -6,6 +6,7 @@
     { "path": "packages/projectd" },
     { "path": "packages/pi-package" },
     { "path": "packages/cli" },
+    { "path": "packages/testing/pp-faux" },
     { "path": "tsconfig.tools.json" }
   ]
 }

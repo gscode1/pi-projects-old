@@ -1,7 +1,7 @@
 // `pnpm check:pins` (plan §5, AGENT.md, D79): every dependency is an exact version; pi is 1.7.0 everywhere and equal
 // to projectd's PI_PIN; typebox equals pi's own typebox dependency; pi's own @earendil-works deps are the same pin.
 
-import { readFileSync, readdirSync, realpathSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync, realpathSync } from "node:fs";
 import { join } from "node:path";
 import { ROOT } from "./bundle.mjs";
 
@@ -10,9 +10,16 @@ const EXACT = /^\d+\.\d+\.\d+$/;
 const problems = [];
 const readJson = (p) => JSON.parse(readFileSync(p, "utf8"));
 
+// The workspace globs of pnpm-workspace.yaml: packages/* and the test-only packages/testing/*.
+const packageDirs = (dir) =>
+  readdirSync(dir)
+    .map((d) => join(dir, d))
+    .filter((d) => existsSync(join(d, "package.json")));
 const manifests = [
   join(ROOT, "package.json"),
-  ...readdirSync(join(ROOT, "packages")).map((d) => join(ROOT, "packages", d, "package.json")),
+  ...[...packageDirs(join(ROOT, "packages")), ...packageDirs(join(ROOT, "packages/testing"))].map((d) =>
+    join(d, "package.json"),
+  ),
 ];
 
 const piPin = /export const PI_PIN = "([^"]+)"/.exec(
@@ -27,7 +34,9 @@ for (const file of manifests) {
     for (const [name, spec] of Object.entries(pkg[field] ?? {})) {
       if (spec.startsWith("workspace:")) continue;
       if (!EXACT.test(spec)) problems.push(`${file}: ${name}@${spec} is not an exact version`);
-      if (name === PI && spec !== piPin) problems.push(`${file}: ${PI}@${spec} differs from PI_PIN ${piPin}`);
+      if (name.startsWith("@earendil-works/") && spec !== piPin) {
+        problems.push(`${file}: ${name}@${spec} differs from PI_PIN ${piPin}`);
+      }
       if (name === "typebox") typeboxPins.add(spec);
     }
   }

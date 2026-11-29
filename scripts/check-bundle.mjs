@@ -1,5 +1,5 @@
 // `pnpm check:bundle` (plan §5, 04 §8.6, D53, D79) on the release build in packages/pi-projects/dist:
-//  1. 0 occurrences of the testing sentinel in any file;
+//  1. 0 occurrences of the testing sentinel in any file, and no reference to the test-only pp-faux extension;
 //  2. the pi package bundle holds no pi or typebox sources (they stay external, resolved to pi's own modules);
 //  3. `projectd --build-info` reports a release build without test hooks;
 //  4. a release projectd exits 78 when any test-hook env var is set.
@@ -28,8 +28,11 @@ try {
 }
 
 for (const f of all) {
-  const n = readFileSync(f, "utf8").split(SENTINEL).length - 1;
+  const text = readFileSync(f, "utf8");
+  const n = text.split(SENTINEL).length - 1;
   if (n > 0) problems.push(`${relative(ROOT, f)}: ${n} occurrence(s) of ${SENTINEL}`);
+  const faux = /pp-faux|@pp\/faux|faux-script/.exec(text);
+  if (faux) problems.push(`${relative(ROOT, f)}: references the test-only pp-faux (${faux[0]}, D53)`);
 }
 
 // esbuild marks every bundled module with a `// <path>` comment; a pi or typebox path means pi sources were inlined.

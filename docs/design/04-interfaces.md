@@ -556,12 +556,12 @@ carries the stable ids of §7.2; `pp eval` writes `eval_run_id`, `scenario_id`, 
 
 ### 8.2 Faux, chaos and fault points (R-E6, R-E7)
 
-- **`pp-faux`** (D78) is a pi extension that calls `fauxProvider({provider, models: [{id, contextWindow, cost}]})`
-  from pi-ai and registers it with `pi.registerProvider(id, {api, baseUrl, apiKey, models, streamSimple})` (the
+- **`pp-faux`** (D78; `packages/testing/pp-faux`, `@pp/faux`) is a pi extension that registers a provider with
+  `pi.registerProvider(id, {api, baseUrl, apiKey, models: [{id, contextWindow, cost}], streamSimple})` (the
   pattern of pi's regression test 8964), so the per-child `settings.json` default model resolves to it and
   `get_state.model` is set. `registerFauxProvider` alone is not used: it puts a stream into pi-ai's API registry
   only. Its `streamSimple` is pp-faux's own, built on `createAssistantMessageEventStream`: it delegates normal steps to
-  the faux core but writes the scripted `usage` and `cost` onto the final `done`/`error` message (pi's faux replaces
+  pi-ai's faux core (`createFauxCore`, one per call) but writes the scripted `usage` and `cost` onto the final `done`/`error` message (pi's faux replaces
   usage with an estimate and zero cost, `faux.ts:246-287, 513-524`), and implements `hang()` (rejects on
   `options.signal` abort), `hang_after(n)` (n text deltas, then no bytes until abort), `malformed()` (a stream
   that ends without a `done`/`error` event; S1: pi does not reject it, the run never settles and RPC `abort` does not
@@ -574,8 +574,9 @@ carries the stable ids of §7.2; `pp eval` writes `eval_run_id`, `scenario_id`, 
   script per owner: `coordinator.json`, `t<seq>.json` (registered by the harness, or by `pp eval` from a scenario).
   Before every spawn projectd copies the owner's script to `agents/<run>/faux-script.json` and links
   `agents/<run>/faux-cursor` to the per-owner cursor file `<state>/testing/faux/<owner>/cursor`. pp-faux reads the
-  script lazily from `getAgentDir()` and advances the cursor after each provider call, so a respawn, resume or
-  rotation continues the script where the dead child stopped. `expect(...)` steps are a declarative JSON predicate
+  script from `getAgentDir()` when it loads and advances the cursor as each provider call starts (so a step that hung
+  or wedged the child is consumed), so a respawn, resume or rotation continues the script where the dead child
+  stopped. The copy and link are `stageFauxScript` in `@pp/faux/placement`, which the test build's spawn path calls. `expect(...)` steps are a declarative JSON predicate
   DSL (`prompt_contains`, `prompt_lists_completed_calls`, `delivered_event_ids`), never JS functions.
 - **Fault points (D78; the only definition: 02 §10 and 06 §2.2 cite this).** `PP_FAULT=<op>:<boundary>[@<n>][:<action>]`,
   comma-separated. `<op>` = an 02 §7.1 row kind (`dispatch`, `reply`, `thread_start`, `worktree_create`, `admit`,
