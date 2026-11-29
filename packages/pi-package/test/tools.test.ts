@@ -217,7 +217,7 @@ describe("forwarding (04 §1.1, §2)", () => {
     const s = await boot(welcomeFor("code"));
     const pending = s.call("wake_me", { in_minutes: 5, reason: "poll" });
     await new Promise((r) => setImmediate(r));
-    s.parentEnd.destroy();
+    s.parentEnd.end(); // like the factory test: on Node 22 a destroyed duplexPair end does not end its peer
     const res = await pending;
     expect(res.isError).toBe(true);
     expect(text(res)).toBe("E_UNAVAILABLE: supervisor unavailable");
