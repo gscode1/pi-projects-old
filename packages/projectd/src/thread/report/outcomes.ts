@@ -17,6 +17,7 @@ import type { InboxContext } from "../../inbox/events.ts";
 import { postOperator } from "../../inbox/posts.ts";
 import { settleDispatch } from "../../inbox/settle.ts";
 import type { Db } from "../../store/db.ts";
+import { classifyProviderStop } from "../../restart/provider.ts";
 import type { WorkspaceService } from "../../workspace/service.ts";
 import type { RunEndDecision, RunEndInput, RunEndPolicy } from "../run-end.ts";
 import { cancelObligations, markDelivered, obligationCounts } from "./obligations.ts";
@@ -37,8 +38,6 @@ export interface OutcomeEnv {
 
 /** O4: the 3rd consecutive idle `checkpoint` run stops the thread (D1, a count). */
 export const NO_PROGRESS_RUNS = 3;
-/** 01 §3.6: the free-resume waits, also the hold after a provider/transport error stop (D64). */
-const RESUME_WAITS_MS = [30_000, 120_000, 300_000] as const;
 
 interface Report {
   id: string;
@@ -65,7 +64,7 @@ export function reportRunEnd(env: OutcomeEnv): RunEndPolicy {
     };
     const report = acceptedReport(i.db, i.dispatchId);
     if (report === undefined) {
-      if (i.lastStop?.stopReason === "error") return providerErrorStop(i, ctx);
+      if (i.lastStop?.stopReason === "error") return providerErrorStop(i, ctx, env.config);
       return reportMiss(i, ctx);
     }
     ackAllDelivered(ctx, i.dispatchId, report.op_id);
@@ -300,21 +299,26 @@ function reportMiss(i: RunEndInput, ctx: InboxContext): RunEndDecision {
 
 /**
  * 01 §3.6 (D64), before O1-O7: a run without an accepted report that ended on a provider/transport error stop is not
- * a miss and never counted. The events wait the free-resume time; the child stops (a wait longer than a tick frees
- * the slot) and the thread is `ready` at the end of the wait. The streak grows only without progress. The project
- * fault and the `waiting_operator(provider_error)` repeat rule are M5-3.
+ * a miss and never counted. The events wait the free-resume time; the child stops (a wait frees the slot) and the
+ * thread is `ready` at the end of the wait. `classifyProviderStop` owns the streak, the project fault and the repeat
+ * rule (D150): a child that keeps failing alone goes to `waiting_operator(provider_error)` with a card.
  */
-function providerErrorStop(i: RunEndInput, ctx: InboxContext): RunEndDecision {
-  const prev = counters(i.db, i.threadId).provider_error_streak;
-  const streak = i.toolEnds > 0 ? 0 : prev + 1;
-  i.db.prepare("UPDATE threads SET provider_error_streak = ? WHERE id = ?").run(streak, i.threadId);
-  const wait = RESUME_WAITS_MS[Math.min(Math.max(streak - 1, 0), RESUME_WAITS_MS.length - 1)] ?? 0;
-  const readyAt = i.clock.wallMs() + wait;
+function providerErrorStop(i: RunEndInput, ctx: InboxContext, config: EffectiveConfig): RunEndDecision {
+  const plan = classifyProviderStop(ctx, config, {
+    threadId: i.threadId,
+    seq: i.seq,
+    progress: i.progress,
+    detail: i.lastStop?.errorMessage ?? null,
+  });
+  const readyAt = plan.to === "ready" ? plan.readyAt : i.clock.wallMs();
   settleDispatch(ctx, {
     dispatchId: i.dispatchId,
     cause: "provider_error",
     deadAfterAttempts: i.deadAfterAttempts,
     availableAt: readyAt,
   });
+  if (plan.to === "waiting_operator") {
+    return { next: "stop", row: "T9", to: "waiting_operator", cause: "provider_error", card: plan.card };
+  }
   return { next: "stop", row: "T9", to: "ready", cause: "provider_error", readyAt };
 }

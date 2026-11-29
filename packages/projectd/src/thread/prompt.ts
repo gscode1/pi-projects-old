@@ -8,6 +8,8 @@ export interface ThreadPrompt {
   runGen: number;
   mode: "initial" | "resume" | "nudge" | "continue";
   events: readonly PromptEvent[];
+  /** A resume's lines (01 §3.5): the interrupted run and the calls completed since the checkpoint. */
+  resume?: readonly string[];
 }
 
 const CONTRACT = "End the run with report(kind = done, failed, waiting or checkpoint).";
@@ -18,5 +20,5 @@ export function renderThreadPrompt(p: ThreadPrompt): string {
     p.mode === "nudge"
       ? `pp: run ${p.runGen} re-delivers what the last run ended without a report. ${CONTRACT}`
       : `pp: run ${p.runGen}, ${n} event${n === 1 ? "" : "s"} delivered. ${CONTRACT}`;
-  return [head, ...p.events.map(renderEvent)].join("\n\n");
+  return [head, ...(p.resume ?? []), ...p.events.map(renderEvent)].join("\n\n");
 }
