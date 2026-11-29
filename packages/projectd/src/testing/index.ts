@@ -8,4 +8,4 @@ export { FakeBackend, type FakeMethod, type FakeTraceEntry } from "./fake-backen
 export { readTestHooks, type TestHooks } from "./hooks.ts";
 export { FakeChildHost, type FakeChildEnds, type FakeSignalEntry } from "./fake-child-host.ts";
 export { FakeWorkspaceProvider, type FakeWorkspaceCall, type FakeWorkspaceMethod } from "./fake-workspace-provider.ts";
-export { createTestProject, FAUX_MODEL, type TestProject, type TestProjectConfig } from "./project.ts";
+export { createTestProject, FAUX_MODEL, type ModelRole, type TestProject, type TestProjectConfig } from "./project.ts";

@@ -5,6 +5,7 @@
 
 import { chmodSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { stringify as toToml } from "smol-toml";
 import type { FauxOwner } from "@pp/faux/placement";
 import type { Script } from "@pp/faux/script";
 import { type Clock, realClock } from "../clock/index.ts";
@@ -17,12 +18,26 @@ testModule("__pp_test_sentinel__ project");
 /** pp-faux's provider and default model (`@pp/faux` stream.ts). */
 export const FAUX_MODEL = "pp-faux/faux-1";
 
+export type ModelRole = "coordinator" | "readonly" | "code";
+
 export interface TestProjectConfig {
   projectId?: string;
   /** Model map for every role; defaults to pp-faux's model. */
   model?: string;
-  /** Extra TOML appended to the generated `config.toml`. */
+  /** Per-role models (`provider/model`) over `model`: T3 binds a real model per role (06 §4.1). */
+  models?: Partial<Record<ModelRole, string>>;
+  /** `models.thinking.<role>` (01 §3.2). */
+  thinking?: Partial<Record<ModelRole, string>>;
+  /** Config overrides, merged table by table over the generated base (so a scenario may set `cost.project_cap`). */
+  config?: Record<string, unknown>;
+  /** Extra TOML appended to the generated `config.toml`; must not repeat a table `config` or the base defines. */
   toml?: string;
+  /** The registry's `vcs` for the project root; default `none`. */
+  vcs?: "git" | "none";
+  /** False: no pp-faux hooks in `env` (`PP_TEST_FAUX_DIR`, `PP_TEST_EXTENSIONS`): the children run a real provider. */
+  faux?: boolean;
+  /** Names of process env vars copied into `env` when set (proxy and CA settings for a real provider; never keys). */
+  passEnv?: readonly string[];
   /** Sets `PP_CLOCK=file:<dir>/clock.jsonl` in `env` (04 §8.1). */
   lockstepClock?: boolean;
   clock?: Clock;
@@ -46,20 +61,29 @@ export interface TestProject {
   writeScript(owner: FauxOwner, script: Script): void;
 }
 
+const isTable = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
+
+function merge(base: Record<string, unknown>, over: Record<string, unknown>): Record<string, unknown> {
+  const out = { ...base };
+  for (const [k, v] of Object.entries(over)) {
+    const b = out[k];
+    out[k] = isTable(b) && isTable(v) ? merge(b, v) : v;
+  }
+  return out;
+}
+
 /** Unpriced models need both token caps (D7); pp-faux's model is unpriced. */
-function configToml(model: string, extra: string): string {
-  return [
-    "[models.default]",
-    `coordinator = ${JSON.stringify(model)}`,
-    `readonly = ${JSON.stringify(model)}`,
-    `code = ${JSON.stringify(model)}`,
-    "",
-    "[cost]",
-    "project_token_cap = 10000000",
-    "thread_token_cap = 2000000",
-    "",
-    extra,
-  ].join("\n");
+function configToml(c: TestProjectConfig): string {
+  const model = c.model ?? FAUX_MODEL;
+  const roles = ["coordinator", "readonly", "code"] as const;
+  const base: Record<string, unknown> = {
+    models: {
+      default: Object.fromEntries(roles.map((r) => [r, c.models?.[r] ?? model])),
+      ...(c.thinking === undefined ? {} : { thinking: c.thinking }),
+    },
+    cost: { project_token_cap: 10_000_000, thread_token_cap: 2_000_000 },
+  };
+  return `${toToml(c.config === undefined ? base : merge(base, c.config))}\n${c.toml ?? ""}`;
 }
 
 export function createTestProject(dir: string, config: TestProjectConfig = {}): TestProject {
@@ -79,10 +103,9 @@ export function createTestProject(dir: string, config: TestProjectConfig = {}): 
     HOME: home,
     XDG_DATA_HOME: join(dir, "data"),
     XDG_CONFIG_HOME: join(dir, "config"),
-    PP_TEST_FAUX_DIR: fauxDir,
-    PP_TEST_EXTENSIONS: "pp-faux",
+    ...(config.faux === false ? {} : { PP_TEST_FAUX_DIR: fauxDir, PP_TEST_EXTENSIONS: "pp-faux" }),
   };
-  for (const k of ["PATH", "TMPDIR", "LANG"]) {
+  for (const k of ["PATH", "TMPDIR", "LANG", ...(config.passEnv ?? [])]) {
     const v = process.env[k];
     if (v !== undefined) env[k] = v;
   }
@@ -96,12 +119,12 @@ export function createTestProject(dir: string, config: TestProjectConfig = {}): 
   const paths = statePaths(dataRoot(env), projectId);
   ensureStateDirs(paths);
   chmodSync(paths.dataRoot, 0o700);
-  writeFileSync(paths.configToml, configToml(config.model ?? FAUX_MODEL, config.toml ?? ""), { mode: 0o600 });
+  writeFileSync(paths.configToml, configToml(config), { mode: 0o600 });
   const index = openIndexDb(paths.indexDb, clock);
   try {
     index
-      .prepare("INSERT INTO projects (id, root, state_dir, vcs, created_at) VALUES (?, ?, ?, 'none', ?)")
-      .run(projectId, repo, paths.stateDir, clock.wallMs());
+      .prepare("INSERT INTO projects (id, root, state_dir, vcs, created_at) VALUES (?, ?, ?, ?, ?)")
+      .run(projectId, repo, paths.stateDir, config.vcs ?? "none", clock.wallMs());
   } finally {
     index.close();
   }

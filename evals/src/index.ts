@@ -5,3 +5,5 @@ export * from "./harness.ts";
 export * from "./scenario.ts";
 export * from "./stats.ts";
 export * from "./trial.ts";
+export * from "./models.ts";
+export * from "./results.ts";
