@@ -294,8 +294,10 @@ the channel's bound `(role, thread_type)` [code], so a mis-registered tool still
 its column (P31) [code; invariant test S10]. **`web_fetch(url, max_bytes?)` (D58)** is executed by projectd, not in
 the child: `http`/`https` GET only, no cookies or credentials, redirects ≤ 5, 30 s timeout (the package's request
 timeout for `web_fetch` is that plus 10 s, from `welcome.limits`), response capped at
-256 KiB (text extracted from HTML, other types refused), private, loopback and link-local addresses refused. The
-result is returned inside `<fetched-content url=…>` with the untrusted-data label of the repo-context fence and
+256 KiB (text extracted from HTML, other types refused; the download stops at 8 × the cap and either cut sets
+`truncated`, D109), private, loopback and link-local addresses refused at connect time for every resolved address and
+every redirect hop (the full list and the check are D110; the request shape is D111). The
+result is returned inside `<fetched-content url=…>` with its own untrusted-data label, worded like the repo-context fence's (`FENCE_LABELS["fetched-content"]`), and
 `</fetched-content` escaped [code; the fence itself is guidance-level]. Built-in tools never reach projectd; for them the guarantee is the
 `--tools` allowlist plus check §1.6.3.
 
