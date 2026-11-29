@@ -163,7 +163,7 @@ MessageView    { message_id, dir: "in"|"out", author: "operator"|"coordinator"|"
                  seen_at?, event_id? /* inbound: its event */, decision_id?,
                  acks: string[] /* event ids this post acked, via events.ack_op_id = its op */,
                  in_reply_to_message_ids: string[] /* the operator messages of those events */ }
-DecisionView   { decision_id, thread_id?, origin, question, options, recommended, reason, status, answer?,
+DecisionView   { decision_id, thread_id?, origin, question, options /* ≤ 5: a T18 card adds cancel, D119 */, recommended, reason, status, answer?,
                  resolved_by?, ticket_ids: string[], created_at }
 StatusView     { project_id, mode: { coord_mode, capped, safe, fault_class? }, coordinator: CoordState, threads: { [state]: number },
                  open_cards, unseen, cost_24h_usd, reserve_24h_usd, push_failing, uncertain_ops, unkillable_runs }
@@ -246,7 +246,7 @@ authoritative; a remote host would add partition handling, D24).
 | `thread.cancel` / `.close` / `.restart` | `{thread_id, delete_branch?}` | `{state}` (`op.thread_*`) | ancestry |
 | `attach.open` | `{thread_id}` | streams `evt attach.output{text}` (sanitized in projectd, 03 §5); `res` on detach | — |
 | `attach.input` | `{thread_id, text}` | `{event_id}` (`op.attach_input`, D12); terminal thread → `E_STATE` | ancestry |
-| `decisions.list` / `decision.answer` | `{status?}` / `{decision_id, option, text?}` (`text` for a re-brief option, 01 §1.6) | `{decisions: DecisionView[]}` / `{status, note}` ("answered at T" etc., 01 §5.2) | answer: ancestry |
+| `decisions.list` / `decision.answer` | `{status?}` / `{decision_id, option: 0..4, text?}` (`text` for a re-brief or answer-by-text option, 01 §1.6) | `{decisions: DecisionView[]}` / `{status: resolved \| already_resolved \| cancelled, note}` ("already answered at T" etc., D121) | answer: ancestry |
 | `memory.get` / `.set` / `.delete` | `{keys?}` / `{key, value, expected_revision, expires_at?}` / `{key, expected_revision}` | rows / `{revision}` | set/delete: ancestry (any key; reserved prefixes only here, D3) |
 | `instructions.show` / `.confirm` | `{}` / `{hash}` | text + hashes / `{confirmed_at}` (`messages(kind='command')` row referenced by `instruction_versions`) | confirm: ancestry |
 | `config.get` / `.set` / `.reload` | `{key?, defaults?}` / `{key, value, expected_revision}` / `{}` | effective values with source / `{revision, reload}` | set: ancestry |
