@@ -37,6 +37,12 @@ export interface ToolRun {
   terminalAccepted: boolean;
 }
 
+/**
+ * A role-tool handler registered by the module that owns the tool (D105): it runs after authorization, the schema
+ * checks and run fencing, and is synchronous like every coordinator tool call (one transaction).
+ */
+export type CoordinatorToolHandler = (args: Readonly<Record<string, unknown>>, run: ToolRun) => unknown;
+
 export interface CoordinatorToolsDeps {
   db: Db;
   txns: Txns;
@@ -49,6 +55,8 @@ export interface CoordinatorToolsDeps {
   onOutbound: () => void;
   /** The run the coordinator's stream is in, or undefined between runs. */
   run: () => ToolRun | undefined;
+  /** M4 handlers, one entry per tool from its module; a tool without one answers `E_UNAVAILABLE` (D95). */
+  handlers?: ReadonlyMap<ToolName, CoordinatorToolHandler>;
 }
 
 const fail = (code: Parameters<typeof errorBody>[0], message: string, details?: Record<string, unknown>) =>
@@ -107,6 +115,8 @@ export class CoordinatorTools {
       default:
         break;
     }
+    const handler = this.d.handlers?.get(name);
+    if (handler !== undefined) return handler(args, run);
     if (TOOLS[name].acks) {
       const eventIds = (args["event_ids"] as readonly string[] | undefined) ?? [];
       validateAcks(this.d.db, { dispatchId: run.dispatchId, tool: name as AckTool, eventIds });

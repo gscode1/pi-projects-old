@@ -152,6 +152,8 @@ export const FilesListResult = Result({
   files: Type.Array(Type.Object({ path: Type.String(), size: Count, sha256: SHA256, mtime: EpochMs }), {
     maxItems: 500,
   }),
+  /** More than 500 files matched; narrow with `prefix` (D103). */
+  truncated: Type.Optional(Type.Boolean()),
 });
 
 export const FilesReadArgs = Args({
@@ -165,6 +167,8 @@ export const FilesReadResult = Result({
   encoding: Enum(["utf8", "base64"] as const),
   eof: Type.Boolean(),
   size: Count,
+  /** Where the next read starts when not `eof`: the bytes returned may be fewer than `max_bytes` (D103). */
+  next_offset: Type.Optional(Count),
 });
 
 export const FilesPutArgs = Args({

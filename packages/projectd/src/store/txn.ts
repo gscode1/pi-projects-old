@@ -21,6 +21,8 @@ export const TXN_OPS = [
   "branch_push",
   "decision",
   "turn_end",
+  /** The 02 §7.1 "DB tool call" row (D105): a role tool whose whole effect is one transaction. */
+  "tool_call",
 ] as const;
 export type TxnOp = (typeof TXN_OPS)[number];
 

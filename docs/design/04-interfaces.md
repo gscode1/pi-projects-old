@@ -81,8 +81,8 @@ C = coordinator, R = thread `readonly`, K = thread `code`. Identity fields are 0
 | `memory_set` | C | no | `key`, `expected_revision` | DB tool call | `E_RESERVED`, `E_SECRET`, `E_CAP`, `E_STALE_REVISION`, `E_INVALID_SOURCE` |
 | `memory_delete` | C | no | `key`, `expected_revision` | DB tool call | `E_RESERVED`, `E_STALE_REVISION`, `E_NOT_FOUND` |
 | `files_list` | C R K | no | — (read) | — | `E_PATH` |
-| `files_read` | C R K | no | — (read) | — | `E_PATH`, `E_NOT_FOUND`, `E_TOO_LARGE` |
-| `files_put` | R K | no | `path` + content sha256 | `files_put` | `E_PATH`, `E_TOO_LARGE`, `E_CAP` (`files.quota_bytes` per thread dir) |
+| `files_read` | C R K | no | — (read) | — | `E_PATH`, `E_NOT_FOUND`, `E_TOO_LARGE` (`offset` past the end, D103) |
+| `files_put` | R K | no | `path` + content sha256 | `files_put` | `E_PATH`, `E_TOO_LARGE` (> 512 KiB decoded, D104), `E_CAP` (`files.quota_bytes` per thread dir) |
 | `wake_me` | C R K | no | `target` or `"none"` (an open timer with that target is re-armed, D76) | DB tool call | `E_SCHEMA` (> 24 h) |
 | `checklist_set` | C R K | no | all args | DB tool call | `E_CAP` |
 | `report` | R K | yes | none (one per scope) | T-report (outcome at T-run-end) | `E_NO_OBLIGATION`, `E_TOO_LARGE` |
@@ -130,9 +130,10 @@ memory_delete    { key: KeyPat, expected_revision: Int(≥1), source_id: string 
 // ---- shared ----
 memory_get       { keys?: KeyPat[≤50], prefix?: Str(64) }  → { rows: { key, value, provenance, revision, expires_at? }[] }
 files_list       { thread_id?: Tid /* default own; coordinator: any */, prefix?: Str(200) }
-                   → { files: { path, size, sha256, mtime }[] }                       // ≤ 500 entries
+                   → { files: { path, size, sha256, mtime }[], truncated? }           // ≤ 500 entries, D103
 files_read       { path: RelPath, offset?: Int(≥0), max_bytes?: Int(1..262144) /* 65536 */ }
-                   → { path, content, encoding: "utf8"|"base64", eof: boolean, size }
+                   → { path, content /* inside <file-content>, D103 */, encoding: "utf8"|"base64", eof: boolean, size,
+                       next_offset? /* when not eof */ }
 files_put        { path: RelPath, content: Str(524288), encoding?: Union("utf8","base64") }  → { path, size, sha256 }
 wake_me          { in_minutes: Int(1..1440), target?: Str(120), reason: Str(200) }
                    → { timer_id, fire_at, floored: boolean /* raised to the per-thread backoff floor, 01 P46 */,
@@ -171,7 +172,9 @@ StatusView     { project_id, mode: { coord_mode, capped, safe, fault_class? }, c
 `KeyPat = ^[a-z0-9][a-z0-9_./-]{0,63}$`. `RelPath` is relative, NFC, no `..`, no leading `/`, ≤ 200 chars; it resolves
 under `files/<thread-id>/` (writes: own dir only; reads: own dir, coordinator any) after `realpath` (`E_PATH`
 otherwise). The `RelPath` schema pattern rejects absolute paths and empty, `.` and `..` segments without look-around (so
-every provider's JSON-Schema dialect accepts it); NFC and `realpath` are handler checks. Summary: 1 KiB is the code limit, "five lines" is guidance (P66). `thread_start.model` must be in
+every provider's JSON-Schema dialect accepts it); NFC and `realpath` are handler checks. A thread's path is relative to
+its own dir; the coordinator, which has none, names a file `t<n>/<path>` (D103). `files_read` content is fenced with
+provenance (`<file-content thread=… path=…>`, untrusted-data label, PRD F6); `files_put` details are D104. Summary: 1 KiB is the code limit, "five lines" is guidance (P66). `thread_start.model` must be in
 `models.allowed.<type>`; the type default is applied when absent, an override is audited (P66). Coordinator built-ins
 `read/grep/find` are rooted at the project root (cwd; 03 §1.2), no `ls` (03 is final).
 
@@ -622,7 +625,7 @@ carries the stable ids of §7.2; `pp eval` writes `eval_run_id`, `scenario_id`, 
 - **Fault points (D78; the only definition: 02 §10 and 06 §2.2 cite this).** `PP_FAULT=<op>:<boundary>[@<n>][:<action>]`,
   comma-separated. `<op>` = an 02 §7.1 row kind (`dispatch`, `reply`, `thread_start`, `worktree_create`, `admit`,
   `shell_start`, `report`, `run_end`, `reap`, `files_put`, `push_send`, `snapshot`, `branch_push`, `decision`,
-  `turn_end`); `<boundary>` ∈ `before_txn1 | after_txn1 | after_effect | after_txn2`; `@n` = the
+  `turn_end`, `tool_call` = the "DB tool call" row, D105); `<boundary>` ∈ `before_txn1 | after_txn1 | after_effect | after_txn2`; `@n` = the
   n-th occurrence (default 1). `<action>`: `kill` (default: `process.kill(process.pid, "SIGKILL")`, models kill -9;
   FS-3/4/7), `sqlite_full` (the next store write throws `SQLITE_FULL`, FS-16 and the M5 safe-mode test), `enospc` /
   `eio` (the effect at that boundary throws `ENOSPC` / `EIO`: `admit:after_txn1` covers agent- and session-dir creation,
