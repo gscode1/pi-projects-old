@@ -1,0 +1,726 @@
+// The thread actor (01 §1.3, §3.4): one serialized mailbox that owns one thread child from admission (T2) until its
+// reap. Every input (RPC signals, agent-stream frames, the prompt result, ticks) runs in arrival order; nothing else
+// writes to the child's stdin or kills its group. Times come only from the injected clock: the start window fires on
+// ticks, never on timers.
+//
+// M4-1 scope: T2 → spawn (02 §3 txn 2), T3 (launch handshake, then the first dispatch), T4 (launch rejected or spawn
+// failed: config fault, `ready`, no budget), T5 (auth preflight failure: auth fault, `ready`), T6 and the two crash
+// paths a child can take without a watchdog (R0 start window, R1 exit or agent-stream EOF) as one counted resume
+// through `stalled` (T10/T6 → T13 `ready`, or T12 `failed` when the budget is spent), T7, and T9 through the run-end
+// seam (`RunEndPolicy`, M4-4). The watchdog rungs R2-R8, in-place resumes, `stop_run` steps 2-3 and startup
+// recovery are M5 (D97).
+
+import { existsSync, readFileSync } from "node:fs";
+import { parseDuration, type Payload, ROLE_TOOLS } from "@pp/protocol";
+import { AgentChannel } from "../agent/channel.ts";
+import type { HandshakeExpect, HandshakeResult, WelcomeBody } from "../agent/handshake.ts";
+import { type LaunchContract, launchContract, launchHandshake } from "../agent/launch-check.ts";
+import { recordLabel } from "../agent/labels.ts";
+import type { ShellRegistry } from "../agent/shells.ts";
+import { welcomeLimits } from "../agent/welcome.ts";
+import { writeAudit } from "../audit/audit.ts";
+import type { BackendEvent, ChildBackend, CommandResult } from "../backend/types.ts";
+import type { Clock } from "../clock/index.ts";
+import type { EffectiveConfig } from "../config/load.ts";
+import { loadMemory } from "../coord/context.ts";
+import { loadPromptEvents } from "../coord/prompt.ts";
+import type { ToolRun } from "../coord/tools.ts";
+import type { EnvInput } from "../host/launch.ts";
+import { prepareSpawn, type TestSpawnHooks } from "../host/spawn-spec.ts";
+import type { ChildHost, ChildIdentity, ExitInfo, SpawnResult } from "../host/types.ts";
+import type { IdGen } from "../ids.ts";
+import { addHint, type DigestLimits } from "../inbox/digest.ts";
+import { commitDispatch, type CommittedDispatch, type DispatchMode, selectThreadEvents } from "../inbox/dispatch.ts";
+import { enqueueEvent, type InboxContext } from "../inbox/events.ts";
+import { postOperator } from "../inbox/posts.ts";
+import { type SettleCause, settleDispatch } from "../inbox/settle.ts";
+import { type Logger, safe } from "../log/logger.ts";
+import { promptStamp, readRepoContext, welcomeSections } from "../prompts/index.ts";
+import type { Db } from "../store/db.ts";
+import type { StatePaths } from "../store/layout.ts";
+import type { Txns } from "../store/txn.ts";
+import { auditRung, auditStateChange } from "../trace/schema.ts";
+import { writeRunStamp } from "../trace/stamp.ts";
+import { recordTurnUsage } from "../trace/usage.ts";
+import type { Admitted } from "./admission.ts";
+import { renderThreadPrompt } from "./prompt.ts";
+import type { RunEndPolicy } from "./run-end.ts";
+import { getThread, setRunState, transitionThread } from "./state.ts";
+import { threadRequestHandler } from "./stream.ts";
+import type { ThreadTools } from "./tools.ts";
+
+export interface ThreadActorDeps {
+  db: Db;
+  txns: Txns;
+  clock: Clock;
+  ids: IdGen;
+  config: EffectiveConfig;
+  host: ChildHost;
+  paths: StatePaths;
+  bootId: number;
+  spawn: {
+    piAgentDir: string;
+    ppPackage: string;
+    processEnv: Readonly<Record<string, string | undefined>>;
+    auth: EnvInput;
+    /** Test builds only (`readTestHooks`). */
+    test?: TestSpawnHooks;
+  };
+  makeBackend: (res: SpawnResult, runId: string) => ChildBackend;
+  expect: HandshakeExpect;
+  shells: ShellRegistry;
+  tools: ThreadTools;
+  runEnd: RunEndPolicy;
+  onOutbound: () => void;
+  /** `int.reaped`: the slot is free (the scheduler admits the next thread). */
+  onReaped: () => void;
+  log: Logger;
+  /** Waits for a child's exit during a clean stop; bounded by `stop.stdin_close`. */
+  sleep?: (ms: number) => Promise<void>;
+  /** The 03 §1.6 launch guard; T1 tests stand in for the child's side of it. */
+  handshake?: typeof launchHandshake;
+}
+
+interface Child {
+  identity: ChildIdentity;
+  backend: ChildBackend;
+  channel: AgentChannel;
+  exited: Promise<ExitInfo>;
+  spawnedMono: number;
+  handshake: AbortController;
+  /** Set once projectd owns the child's end: its events are consumed, not acted on. */
+  owned: boolean;
+}
+
+interface Run extends ToolRun {
+  dispatchedMono: number;
+  started: boolean;
+  toolEnds: number;
+  lastStop: { stopReason: string | null; errorMessage: string | null } | null;
+}
+
+/** What the reap commits for the thread (§3.5 step 5); the decision that stopped the child may have committed it. */
+type Successor = { kind: "none" } | { kind: "resume"; rung: string; counted: boolean };
+
+const realSleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
+/** pi 1.7.0's only preflight class it reports by text (spike S5, 01 T5). */
+const AUTH_FAILURE = /No API key found/i;
+
+export type ActorPhase = "launching" | "live" | "ending" | "ended";
+
+export class ThreadActor {
+  readonly threadId: string;
+  readonly runId: string;
+  private readonly d: ThreadActorDeps;
+  private readonly a: Admitted;
+  private chain: Promise<void> = Promise.resolve();
+  private child: Child | undefined;
+  private run: Run | undefined;
+  private phase: ActorPhase = "launching";
+
+  constructor(d: ThreadActorDeps, admitted: Admitted) {
+    this.d = d;
+    this.a = admitted;
+    this.threadId = admitted.threadId;
+    this.runId = admitted.runId;
+  }
+
+  get ended(): boolean {
+    return this.phase === "ended";
+  }
+
+  /** Spawns the admitted child (02 §3 steps 2-3) and runs the launch handshake. */
+  start(): Promise<void> {
+    return this.enqueue("spawn", () => this.launch());
+  }
+
+  /** The 01 §3.1 tick: the start window (R0) while launching or dispatching. */
+  tick(): void {
+    void this.enqueue("tick", () => this.onTick());
+  }
+
+  /** projectd shutdown: the child stops; the thread goes back to `ready`, not counted (01 §3.6). */
+  stop(): Promise<void> {
+    return this.enqueue("stop", () => this.failure("projectd_stop", { counted: false }));
+  }
+
+  drain(): Promise<void> {
+    return this.chain;
+  }
+
+  /** The dispatch in progress (tool scope and fence), or undefined between runs and once projectd owns the child. */
+  currentRun(): ToolRun | undefined {
+    return this.child === undefined || this.child.owned ? undefined : this.run;
+  }
+
+  // ---- mailbox ----
+
+  private enqueue(what: string, fn: () => void | Promise<void>): Promise<void> {
+    const next = this.chain.then(fn).catch((err: unknown) => {
+      this.d.log.error("thread.input_failed", { thread: safe(this.threadId), input: safe(what) }, err);
+    });
+    this.chain = next;
+    return next;
+  }
+
+  // ---- T2 spawn, T3/T4 handshake ----
+
+  private async launch(): Promise<void> {
+    const { db, txns, clock, config, paths } = this.d;
+    const a = this.a;
+    const model = a.model ?? config.string(`models.default.${a.type}`);
+    const sessionFile = lastSessionFile(db, a.threadId, a.runId);
+    let res: SpawnResult;
+    let contract: LaunchContract;
+    try {
+      const spec = await prepareSpawn(
+        {
+          runId: a.runId,
+          role: "thread",
+          threadId: a.threadId,
+          threadSeq: a.seq,
+          threadType: a.type,
+          cwd: a.cwd,
+          paths,
+          piAgentDir: this.d.spawn.piAgentDir,
+          ppPackage: this.d.spawn.ppPackage,
+          model,
+          processEnv: this.d.spawn.processEnv,
+          auth: this.d.spawn.auth,
+          ...(sessionFile === undefined ? {} : { sessionFile }),
+        },
+        this.d.spawn.test,
+      );
+      contract = launchContract(spec, model);
+      res = await this.d.host.spawn(spec);
+    } catch (err) {
+      // 02 §3 step 4 and 01 T4: the run never started (slot released); a launch that cannot start is a config fault.
+      const detail = err instanceof Error ? err.message : String(err);
+      txns.tx("admit", (db) => {
+        db.prepare(
+          `UPDATE thread_runs SET run_state = 'ended', proc_status = 'never_started', end_cause = 'spawn_failed',
+             ended_at = ? WHERE id = ?`,
+        ).run(clock.wallMs(), a.runId);
+        setRunState(db, clock, a.runId, null, "ended", "spawn_failed");
+        writeAudit(db, clock, {
+          actor: "projectd",
+          action: "launch_rejected",
+          subject: a.runId,
+          detail: { reason: "spawn", detail },
+        });
+        this.faultSet(db, "config", `spawn: ${detail}`);
+        transitionThread(db, clock, {
+          threadId: a.threadId,
+          row: "T4",
+          to: "ready",
+          cause: "config",
+          readyAt: this.probeAt(),
+        });
+      });
+      this.phase = "ended";
+      this.d.onReaped();
+      return;
+    }
+
+    const limits = welcomeLimits(config);
+    const stamp = promptStamp(a.type);
+    const runGen = txns.tx("admit", (db) => {
+      const id = res.identity;
+      db.prepare(
+        `UPDATE thread_runs SET pid = ?, pgid = ?, pid_start = ?, os_boot_id = ?, containment = ?, proc_status = 'alive'
+         WHERE id = ?`,
+      ).run(id.leaderPid, id.pgid, id.leaderStart, id.osBootId, id.containment, a.runId);
+      const g = getThread(db, a.threadId)?.run_gen ?? 0;
+      writeRunStamp(db, clock, {
+        runId: a.runId,
+        model,
+        limits: { welcome: limits, thread: this.limitsSnapshot() },
+        configRevision: (db.prepare("SELECT coalesce(max(revision), 0) AS r FROM settings").get() as { r: number }).r,
+        thinking: config.string(`models.thinking.${a.type}`),
+        rolePromptHash: stamp.rolePromptHash,
+        promptHashes: stamp.promptHashes,
+        runGen: g,
+      });
+      return g;
+    });
+
+    const backend = this.d.makeBackend(res, a.runId);
+    const child: Child = {
+      identity: res.identity,
+      backend,
+      channel: new AgentChannel(res.agent),
+      exited: res.exited,
+      spawnedMono: clock.monotonicMs(),
+      handshake: new AbortController(),
+      owned: false,
+    };
+    this.child = child;
+    backend.onEvent((e) => void this.enqueue(`rpc.${e.type}`, () => this.onBackendEvent(child, e)));
+    child.channel.onEvent((m, p) => void this.enqueue(`agent.${m}`, () => this.onAgentEvent(child, m, p)));
+    child.channel.setRequestHandler(
+      threadRequestHandler(
+        { threadId: a.threadId, type: a.type, runId: a.runId, run: () => (child.owned ? undefined : this.run) },
+        this.d.tools,
+        this.d.shells,
+      ),
+    );
+    void child.channel.closed.then(() => this.enqueue("agent.closed", () => this.onChannelClosed(child)));
+
+    const welcome: WelcomeBody = {
+      role: "thread",
+      thread_type: a.type,
+      run_id: a.runId,
+      run_gen: runGen,
+      limits,
+      sections: welcomeSections(a.type, {
+        instructions: existsSync(paths.instructions) ? readFileSync(paths.instructions, "utf8") : "",
+        memory: loadMemory(db),
+        repoContext: readRepoContext(a.cwd, a.cwd, config.sizeBytes("threads.repo_context_max")),
+        nowMs: clock.wallMs(),
+      }),
+      tool_names: [...ROLE_TOOLS[a.type]],
+    };
+    const handshake = this.d.handshake ?? launchHandshake;
+    void handshake(child.channel, backend, this.d.expect, welcome, contract, { signal: child.handshake.signal }).then(
+      (r) => this.enqueue("handshake", () => this.onHandshake(child, r)),
+    );
+  }
+
+  private async onHandshake(child: Child, r: HandshakeResult): Promise<void> {
+    if (child !== this.child || child.owned) return;
+    if (!r.ok) {
+      // A start window that ran out is R0 (counted resume); every other rejection is 03 §1.6 → T4, a config fault.
+      if (r.reason === "no_hello" || r.reason === "no_ready") return this.failure("R0", { counted: true });
+      return this.launchRejected(child, r.reason, r.detail);
+    }
+    // The session file is where a later admission of this thread resumes (`--session`, 01 §3.5).
+    const state = await child.backend.getState().catch(() => undefined);
+    if (child !== this.child || child.owned) return;
+    if (state?.sessionFile != null) {
+      this.d.db.prepare("UPDATE thread_runs SET session_file = ? WHERE id = ?").run(state.sessionFile, this.runId);
+    }
+    this.phase = "live";
+    // T3: the first dispatch.
+    this.dispatch(child, "initial");
+  }
+
+  private launchRejected(child: Child, reason: string, detail: string): Promise<void> {
+    const { clock } = this.d;
+    this.d.txns.tx("admit", (db) => {
+      writeAudit(db, clock, {
+        actor: "projectd",
+        action: "launch_rejected",
+        subject: this.runId,
+        detail: { reason, detail },
+      });
+      this.faultSet(db, "config", `launch: ${reason}: ${detail}`);
+      transitionThread(db, clock, {
+        threadId: this.threadId,
+        row: "T4",
+        to: "ready",
+        cause: "config",
+        readyAt: this.probeAt(),
+      });
+      this.markOwned(db, child, "launch_rejected");
+    });
+    return this.endChild(child, "launch_rejected", { clean: false }, { kind: "none" });
+  }
+
+  // ---- dispatch (T3, and O4 / O7 re-prompts chosen by the run-end policy) ----
+
+  private dispatch(
+    child: Child,
+    mode: DispatchMode,
+    opts: { eventIds?: readonly string[]; continues?: string; db?: Db } = {},
+  ): void {
+    let text = "";
+    const commit = (db: Db): CommittedDispatch => {
+      const ctx = this.ctx(db);
+      let ids = opts.eventIds ?? selectThreadEvents(db, this.threadId, this.d.clock.wallMs());
+      if (ids.length === 0) {
+        // Nothing queued (a resume after a stop): "continue from your checkpoint" (01 O4).
+        ids = [enqueueEvent(ctx, { kind: "continue", target: this.target(), payload: { text: "continue" } })];
+        if (mode === "initial") mode = "continue";
+      }
+      const before = (
+        db.prepare("SELECT run_state FROM thread_runs WHERE id = ?").get(this.runId) as { run_state: string }
+      ).run_state;
+      const c = commitDispatch(ctx, {
+        owner: this.threadId,
+        threadRunId: this.runId,
+        mode,
+        eventIds: ids,
+        ...(opts.continues === undefined ? {} : { continues: opts.continues }),
+      });
+      auditStateChange(db, this.d.clock, {
+        machine: "run",
+        subject: this.runId,
+        from: before,
+        to: "dispatching",
+        cause: "dispatch",
+        runGen: c.runGen,
+      });
+      text = renderThreadPrompt({ runGen: c.runGen, mode, events: loadPromptEvents(db, c.dispatchId) });
+      return c;
+    };
+    const c = opts.db !== undefined ? commit(opts.db) : this.d.txns.tx("dispatch", commit);
+    const run: Run = {
+      dispatchId: c.dispatchId,
+      runGen: c.runGen,
+      scope: c.scopeEventId,
+      terminalAccepted: false,
+      dispatchedMono: this.d.clock.monotonicMs(),
+      started: false,
+      toolEnds: 0,
+      lastStop: null,
+    };
+    this.run = run;
+    // The prompt result is an input like any other: the mailbox never waits on the child.
+    child.backend.prompt(text).then(
+      (res) => void this.enqueue("rpc.prompt", () => this.onPromptResult(child, run, res)),
+      () => undefined,
+    );
+  }
+
+  private onPromptResult(child: Child, run: Run, res: CommandResult): Promise<void> | void {
+    if (child !== this.child || run !== this.run || child.owned || res.ok) return;
+    if (AUTH_FAILURE.test(res.error)) {
+      // T5: a preflight failure of class `auth` is a project fault; the thread waits for the next probe, unharmed.
+      const { clock } = this.d;
+      this.d.txns.tx("run_end", (db) => {
+        this.settle(db, run.dispatchId, "prompt_rejected");
+        this.faultSet(db, "auth", res.error);
+        transitionThread(db, clock, {
+          threadId: this.threadId,
+          row: "T5",
+          to: "ready",
+          cause: "auth",
+          readyAt: this.probeAt(),
+        });
+        this.markOwned(db, child, "prompt_rejected");
+      });
+      this.run = undefined;
+      return this.endChild(child, "prompt_rejected", { clean: false }, { kind: "none" });
+    }
+    // T6: busy or unknown → the R0 path, counted.
+    return this.failure("R0", { counted: true, row: "T6" });
+  }
+
+  // ---- inputs from the child ----
+
+  private onBackendEvent(child: Child, e: BackendEvent): Promise<void> | void {
+    if (child !== this.child || child.owned) return;
+    const run = this.run;
+    switch (e.type) {
+      case "agent_start":
+        if (run === undefined) return;
+        run.started = true;
+        // T7: watchdog baselines are M5; the run state is the signal rungs branch on (01 §3.1).
+        this.d.txns.tx("dispatch", (db) => setRunState(db, this.d.clock, this.runId, "dispatching", "streaming", "T7"));
+        return;
+      case "tool_end":
+        if (run !== undefined) run.toolEnds++;
+        return;
+      case "message_end":
+        if (run !== undefined) run.lastStop = { stopReason: e.stopReason, errorMessage: e.errorMessage };
+        return;
+      case "turn_end":
+        if (run === undefined) return;
+        this.d.txns.tx("turn_end", (db) =>
+          recordTurnUsage(db, this.d.clock, { dispatchId: run.dispatchId, usage: e.usage }),
+        );
+        return;
+      case "agent_settled":
+        return this.onSettled(child, e.aborted);
+      case "exit":
+        // During the handshake the closed channel rejects the launch instead.
+        if (this.phase === "launching") return;
+        return this.failure("R1", { counted: true });
+      default:
+        return;
+    }
+  }
+
+  private onAgentEvent(child: Child, m: string, p: Payload): Promise<void> | void {
+    if (m === "shell_exit") return this.d.shells.shellExit(this.runId, p);
+    if (child !== this.child || child.owned) return;
+    if (m === "run_label" || m === "compaction_blocked") {
+      recordLabel(
+        {
+          db: this.d.db,
+          clock: this.d.clock,
+          post: (text) => postOperator(this.postCtx(this.d.db), { kind: "notice", text }),
+        },
+        { runId: this.runId, runGen: this.run?.runGen ?? 0, thread: { id: this.threadId, seq: this.a.seq } },
+        m,
+        p,
+      );
+    }
+  }
+
+  private onChannelClosed(child: Child): Promise<void> | void {
+    if (child !== this.child || child.owned || this.phase === "launching") return;
+    // The agent stream is the child's identity (03 §3.1): its EOF is a crash (R1).
+    return this.failure("R1", { counted: true });
+  }
+
+  // ---- run end: T9 through the policy ----
+
+  private onSettled(child: Child, aborted: boolean): Promise<void> | void {
+    const run = this.run;
+    if (run === undefined) return;
+    // Nothing of ours aborts a thread run in M4-1 (steers and stops are M5): an abort is a failure of the run.
+    if (aborted) return this.failure("R1", { counted: true });
+    const { clock } = this.d;
+    const next = this.d.txns.tx("run_end", (db) => {
+      setRunState(db, clock, this.runId, ["dispatching", "streaming"], "settled", "T9");
+      const decision = this.d.runEnd({
+        db,
+        clock,
+        ids: this.d.ids,
+        threadId: this.threadId,
+        runId: this.runId,
+        dispatchId: run.dispatchId,
+        runGen: run.runGen,
+        toolEnds: run.toolEnds,
+        lastStop: run.lastStop,
+        deadAfterAttempts: this.d.config.number("events.dead_after_attempts"),
+        digest: this.digestLimits(),
+        seq: this.a.seq,
+      });
+      this.run = undefined;
+      if (decision.next === "dispatch") {
+        this.dispatch(child, decision.mode, {
+          db,
+          ...(decision.eventIds === undefined ? {} : { eventIds: decision.eventIds }),
+          ...(decision.continues === undefined ? {} : { continues: decision.continues }),
+        });
+        return "dispatched" as const;
+      }
+      if (decision.to === "running") throw new RangeError("a stop decision cannot keep the thread running");
+      transitionThread(db, clock, {
+        threadId: this.threadId,
+        row: decision.row,
+        to: decision.to,
+        cause: decision.cause,
+        coordinatorExpiryMs: this.d.config.durationMs("waits.coordinator_expiry"),
+        ...(decision.readyAt === undefined ? {} : { readyAt: decision.readyAt }),
+      });
+      this.markOwned(db, child, `T9:${decision.to}`);
+      return "stop" as const;
+    });
+    // O1-O3, O5, O6 and O7 miss 2 are clean ends (03 §4.2): stdin closed first.
+    if (next === "stop") return this.endChild(child, "run_end", { clean: true }, { kind: "none" });
+  }
+
+  // ---- failures: one counted resume through `stalled` (T6/T10 → T13 or T12) ----
+
+  /**
+   * The child failed under the thread (R0, R1, T6) or projectd stops it. The thread goes `stalled` while projectd owns
+   * the child; after the reap it goes back to `ready` to be admitted again (a respawn with `--session`), or `failed`
+   * when a counted resume has no budget left (T12).
+   */
+  private failure(rung: string, o: { counted: boolean; row?: "T6" | "T10" }): Promise<void> | void {
+    const child = this.child;
+    if (child === undefined || child.owned) return;
+    const run = this.run;
+    const { clock } = this.d;
+    this.d.txns.tx("run_end", (db) => {
+      if (o.counted) {
+        auditRung(db, clock, { rung, subject: this.threadId, runGen: run?.runGen ?? 0, successor: "resume" });
+      }
+      if (run !== undefined) this.settle(db, run.dispatchId, o.counted ? "thread_failure" : "restart");
+      const t = getThread(db, this.threadId);
+      if (t?.state === "running") {
+        transitionThread(db, clock, { threadId: this.threadId, row: o.row ?? "T10", to: "stalled", cause: rung });
+      }
+      this.markOwned(db, child, `resume:${rung}`);
+    });
+    this.run = undefined;
+    return this.endChild(child, rung, { clean: !o.counted }, { kind: "resume", rung, counted: o.counted });
+  }
+
+  private onTick(): Promise<void> | void {
+    const child = this.child;
+    if (child === undefined || child.owned) return;
+    const now = this.d.clock.monotonicMs();
+    const window = this.d.config.durationMs(`limits.${this.a.type}.start_window`);
+    // R0 while launching: aborting the handshake resolves it as `no_hello`/`no_ready`.
+    if (this.phase === "launching" && now - child.spawnedMono > window) child.handshake.abort();
+    const run = this.run;
+    if (run !== undefined && !run.started && now - run.dispatchedMono > window) {
+      return this.failure("R0", { counted: true });
+    }
+  }
+
+  // ---- process end (01 §3.5 steps 4-5, 03 §4.2) ----
+
+  /** Takes the child out of the actor's hands in the transaction that decides its end. */
+  private markOwned(db: Db, child: Child, action: string): void {
+    child.owned = true;
+    child.handshake.abort();
+    this.phase = "ending";
+    db.prepare("UPDATE thread_runs SET pending_action = ? WHERE id = ?").run(action, this.runId);
+    setRunState(db, this.d.clock, this.runId, null, "ending", action);
+  }
+
+  /**
+   * Ends the child, then commits T-reap: the run `ended` (the slot is free) and the successor. A reap that cannot be
+   * confirmed keeps the run `ending`, so the slot stays held (02 §3), and tells the operator.
+   */
+  private async endChild(child: Child, cause: string, o: { clean: boolean }, successor: Successor): Promise<void> {
+    const { config, host, txns, clock } = this.d;
+    if (o.clean) {
+      child.backend.closeStdin();
+      await Promise.race([child.exited, (this.d.sleep ?? realSleep)(config.durationMs("stop.stdin_close"))]);
+    }
+    child.channel.close();
+    const shells = this.d.shells.groups(this.runId);
+    await host.killTree(child.identity, shells, { graceMs: config.durationMs("stop.term_grace") });
+    const reap = await host.reap(child.identity, shells, { timeoutMs: config.durationMs("stop.reap_confirm") });
+    const exit = await Promise.race([child.exited, Promise.resolve(undefined)]);
+    txns.tx("reap", (db) => {
+      db.prepare(
+        `UPDATE thread_runs SET proc_status = ?, pending_action = NULL, end_cause = ?, ended_at = ?, exit_code = ?,
+           exit_signal = ? WHERE id = ?`,
+      ).run(
+        reap.confirmed ? "reaped" : "unkillable",
+        cause,
+        clock.wallMs(),
+        exit?.code ?? null,
+        exit?.signal ?? null,
+        this.runId,
+      );
+      if (reap.confirmed) {
+        setRunState(db, clock, this.runId, "ending", "ended", "int.reaped");
+      } else {
+        postOperator(this.postCtx(db), {
+          kind: "notice",
+          text: `t${this.a.seq}'s process (pgid ${child.identity.pgid}) survived SIGKILL; its slot stays held. See \`pp doctor\`.`,
+        });
+      }
+      if (successor.kind === "resume") this.resume(db, successor);
+    });
+    if (child === this.child) this.child = undefined;
+    this.phase = "ended";
+    if (reap.confirmed) this.d.onReaped();
+  }
+
+  /** T13 `wait:ready` (respawn on the next admission) or T12 when a counted resume has no budget left (01 §3.6). */
+  private resume(db: Db, s: { rung: string; counted: boolean }): void {
+    const { clock, config } = this.d;
+    const t = getThread(db, this.threadId);
+    if (t === undefined || t.state !== "stalled") return; // a cancel or another decision got there first (D71)
+    const budget = config.number(`limits.${this.a.type}.restart_budget`);
+    if (s.counted && t.restarts_used >= budget) {
+      transitionThread(db, clock, {
+        threadId: this.threadId,
+        row: "T12",
+        to: "failed",
+        cause: `restart_budget:${s.rung}`,
+      });
+      postOperator(this.postCtx(db), {
+        kind: "notice",
+        text:
+          `t${this.a.seq} failed: its process kept failing (${s.rung}; ${t.restarts_used} restarts used). ` +
+          `Restart it with \`pp thread restart t${this.a.seq}\` or ask the coordinator.`,
+      });
+      addHint(
+        this.ctx(db),
+        {
+          origin: "projectd",
+          threadId: this.threadId,
+          text: `t${this.a.seq} failed: restart budget used (${s.rung}).`,
+          flush: "failed",
+        },
+        this.digestLimits(),
+      );
+      return;
+    }
+    if (s.counted) db.prepare("UPDATE threads SET restarts_used = restarts_used + 1 WHERE id = ?").run(this.threadId);
+    transitionThread(db, clock, {
+      threadId: this.threadId,
+      row: "T13",
+      to: "ready",
+      cause: s.counted ? `resume:${s.rung}` : s.rung,
+    });
+  }
+
+  // ---- project faults (01 §2.3) ----
+
+  /** `int.fault_set`: one operator post on set; the coordinator's probes clear it (D64). */
+  private faultSet(db: Db, cls: string, detail: string): void {
+    const cur = (db.prepare("SELECT fault_class FROM project WHERE id = 1").get() as { fault_class: string | null })
+      .fault_class;
+    if (cur !== null) return;
+    db.prepare("UPDATE project SET fault_class = ? WHERE id = 1").run(cls);
+    writeAudit(db, this.d.clock, {
+      actor: "projectd",
+      action: "fault_set",
+      subject: "project",
+      detail: { class: cls, detail, thread: this.threadId },
+    });
+    postOperator(this.postCtx(db), {
+      kind: "notice",
+      text: `Pi cannot start: ${cls}: ${detail.slice(0, 300)}; fix it (see \`pp status\`); projectd retries on its own.`,
+    });
+  }
+
+  /** D64: a thread stopped by a fault is `ready` again at the next probe time (the first backoff step). */
+  private probeAt(): number {
+    const steps = (this.d.config.get("faults.probe_backoff") as string[]).map(parseDuration);
+    return this.d.clock.wallMs() + (steps[0] ?? 60_000);
+  }
+
+  // ---- helpers ----
+
+  private target(): `t${number}` {
+    return `t${this.a.seq}`;
+  }
+
+  private ctx(db: Db): InboxContext {
+    return { db, clock: this.d.clock, ids: this.d.ids, onOutbound: this.d.onOutbound };
+  }
+
+  private postCtx(db: Db): InboxContext {
+    return { ...this.ctx(db), push: this.d.config.boolean("channels.ntfy.enabled") };
+  }
+
+  private settle(db: Db, dispatchId: string, cause: SettleCause) {
+    return settleDispatch(this.postCtx(db), {
+      dispatchId,
+      cause,
+      deadAfterAttempts: this.d.config.number("events.dead_after_attempts"),
+    });
+  }
+
+  private digestLimits(): DigestLimits {
+    return {
+      windowMs: this.d.config.durationMs("digest.window"),
+      maxHints: this.d.config.number("digest.max_hints"),
+    };
+  }
+
+  private limitsSnapshot(): Record<string, string | number> {
+    const { config } = this.d;
+    const t = this.a.type;
+    const out: Record<string, string | number> = {};
+    for (const k of ["start_window", "idle_base", "per_tool", "span", "deadline", "checkpoint_lead"]) {
+      out[k] = config.string(`limits.${t}.${k}`);
+    }
+    out["restart_budget"] = config.number(`limits.${t}.restart_budget`);
+    out["free_resumes"] = config.number(`limits.${t}.free_resumes`);
+    return out;
+  }
+}
+
+/** The newest session file of the thread's earlier child runs: a respawn continues that pi session (01 §3.5). */
+function lastSessionFile(db: Db, threadId: string, exceptRunId: string): string | undefined {
+  const r = db
+    .prepare(
+      `SELECT session_file FROM thread_runs WHERE thread_id = ? AND id <> ? AND session_file IS NOT NULL
+       ORDER BY started_at DESC, id DESC LIMIT 1`,
+    )
+    .get(threadId, exceptRunId) as { session_file: string } | undefined;
+  return r?.session_file;
+}

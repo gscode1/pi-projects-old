@@ -31,7 +31,9 @@ export type SettleCause =
   /** `rpc.prompt_failed` while a project fault is set or that sets one (02 §7.1: outcome `rejected`). */
   | "prompt_rejected"
   /** Startup recovery: a dispatch the previous projectd left open. */
-  | "restart";
+  | "restart"
+  /** Thread: the child failed under the run (`rpc.exit`, a start window, `rpc.prompt_failed` busy); never counted. */
+  | "thread_failure";
 
 type DispatchOutcome = "passed" | "missed" | "aborted" | "rejected" | "interrupted";
 
@@ -48,6 +50,7 @@ const OUTCOME: Record<SettleCause, DispatchOutcome> = {
   rotate: "aborted",
   prompt_rejected: "rejected",
   restart: "interrupted",
+  thread_failure: "aborted",
 };
 
 export interface SettleRequest {
@@ -85,7 +88,11 @@ export function settleDispatch(ctx: InboxContext, req: SettleRequest): SettleRes
     { owner: string } | undefined;
   if (owner === undefined) throw new RangeError(`unknown dispatch ${req.dispatchId}`);
   const isCoordinator = owner.owner === "coordinator";
-  if (isCoordinator ? req.cause === "report_miss" : req.cause === "run_end_miss" || req.cause === "coord_failure") {
+  if (
+    isCoordinator
+      ? req.cause === "report_miss" || req.cause === "thread_failure"
+      : req.cause === "run_end_miss" || req.cause === "coord_failure"
+  ) {
     throw new RangeError(`cause ${req.cause} does not apply to ${owner.owner}`);
   }
   const unacked = db
