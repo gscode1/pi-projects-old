@@ -130,13 +130,14 @@ Identity fields (provisional; `04-interfaces.md` owns the final schemas):
   There is no separate slot column; the count is an indexed query inside the admission transaction.
 - **Launch handshake (01 T-admit, T-spawn):**
   1. **Txn 1 (admit):** the thread transition, `thread_runs(run_state='launching', proc_status='spawning')` (which takes
-     the slot) and operation `spawn` `pending`, all guarded by the cost check (D7, §7) in one transaction.
+     the slot), all guarded by the cost check (D7, §7) in one transaction. No `spawn` operation row: the run row's
+     `proc_status` (`spawning` → `alive` or `never_started`) is the intent and the outcome (D98).
   2. Create `agents/<id>/` (§6.3) and call `ChildHost.spawn` (local: `node <pi>/dist/bundle/cli.js …` with
      `detached: true`, own pgid; 03 §1.1).
   3. **Txn 2**, in the same event-loop turn as `spawn()` returns: record `pid`, `pgid = pid`, `pid_start` (Linux:
      `/proc/<pid>/stat` field 22 plus btime; macOS: `ps -o lstart= -p`), `os_boot_id` (Linux:
-     `/proc/sys/kernel/random/boot_id`; macOS: `sysctl kern.bootsessionuuid`); `alive`; operation `done`.
-  4. If `spawn()` throws: one transaction sets `proc_status='never_started'`, `run_state='ended'`, op `failed`, which
+     `/proc/sys/kernel/random/boot_id`; macOS: `sysctl kern.bootsessionuuid`); `alive`.
+  4. If `spawn()` throws: one transaction sets `proc_status='never_started'`, `run_state='ended'`, which
      releases the slot.
 - **Crash between 2 and 3:** the child loses its agent stream and exits by the package's fd-3 EOF rule (03 §2.1
   step 4, spike S22). At startup each `spawning` row is also looked up by the best-effort orphan check of 03 §1.1
@@ -567,7 +568,7 @@ AND run_state = ?`). A 0-row update is a fenced no-op and writes an audit row `f
 | `reply` | op + `messages(out)` + `outbox` (push) + acks + `done` | — | — |
 | `thread_start` (DB, D68) | (reads before: base sha, `git status`) op + `threads` (`t<seq>`, `queued`; guard: starts in the rolling 24 h < `threads.starts_per_24h`) + brief event + `workspaces` (`worktree`: `creating` + op `sys:worktree_create:<tid>` `pending`; `none`: `active`; `shared` takes its row at admission) + acks + `done` | — | — |
 | Worktree create (projectd, D68) | (op `pending` from `thread_start`) | `WorkspaceProvider.prepare` (`git worktree add`) | op `done` + workspace `active` (`int.workspace_ready`); failure: op `failed` + thread `failed` + post + hint (T30) |
-| Admit + spawn (T-admit, T-spawn) | §3 step 1 (thread state, child run = slot, cost guard, op) | `spawn()` | pid, pgid, start, boot; op `done` (before any dispatch) |
+| Admit + spawn (T-admit, T-spawn) | §3 step 1 (thread state, child run = slot, cost guard) | `spawn()` | pid, pgid, start, boot, `alive` (before any dispatch) |
 | Shell register (`shell_start`) | `child_pgids(kind='shell', 'alive')` | then the ack; the package opens the gate | — |
 | T-report | op + `reports` + `dispatches.report_id` (checkpoint) + `done` | — | — |
 | T-run-end (`agent_settled`) | `run_state`, dispatch + delivery outcomes, thread: acks for an accepted report (D61), unacked → `queued` (`attempts + 1` per D61: attributable, delivered alone), digest close, obligations, digest hint, thread transition, terminal state: undelivered events `superseded` (D71) and the `worktree_snapshot` op `pending` (D67), audit | — | — |
