@@ -75,6 +75,7 @@ describe("DB operations: replay, conflict, rollback (02 §2, D28)", () => {
     expect(first).toMatchObject({ replayed: false, result: { n: 1 } });
     expect(again).toEqual({ opId: first.opId, result: { n: 1 }, replayed: true });
     expect(runs).toBe(1);
+    expect(s.db.prepare(`SELECT op_id FROM audit WHERE action = 'op_replay'`).all()).toEqual([{ op_id: first.opId }]);
   });
 
   it("same identity with other args → E_CONFLICT with the previous call, no effect", () => {

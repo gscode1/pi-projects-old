@@ -226,7 +226,17 @@ export class Operations {
     }
     switch (row.status) {
       case "done":
-        if (row.args_digest === argsDigest) return { kind: "replay", opId: row.id, result: parse(row.result) };
+        if (row.args_digest === argsDigest) {
+          // `op_replay` is the trace lane's audit name for an identical repeat (D84).
+          writeAudit(db, this.clock, {
+            actor: call.actor,
+            action: "op_replay",
+            opId: row.id,
+            ...(call.runGen === undefined ? {} : { runGen: call.runGen }),
+            detail: { scope: call.scope, tool: call.tool },
+          });
+          return { kind: "replay", opId: row.id, result: parse(row.result) };
+        }
         throw new PpError("E_CONFLICT", `${call.tool} with this identity already ran with other arguments`, {
           op_id: row.id,
           previous_args_summary: summarize(parse(row.args)),
