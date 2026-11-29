@@ -130,6 +130,7 @@ export const CONFIG_KEYS: Readonly<Record<string, ConfigKey>> = {
   "faults.provider_down_consecutive": key(Count(1), 2, "live"),
   "safe.crash_starts": key(Count(1), 3, "restart"),
   "safe.crash_window": key(Duration, "30m", "restart"),
+  "safe.retry": key(Duration, "30s", "restart"),
   "stop.clear_queue": key(Duration, "5s", "live"),
   "stop.abort": key(Duration, "30s", "live"),
   "stop.term_grace": key(Duration, "10s", "live"),

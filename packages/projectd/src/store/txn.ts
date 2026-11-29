@@ -60,13 +60,29 @@ export function classifyStoreError(err: unknown): StoreErrorClass {
   return "other";
 }
 
+/**
+ * `safe` mode's seat in the write path (02 §4 "Store failure", D154). While `blocked()` holds every transaction fails
+ * with a `StoreWriteError` before it touches the store, so no delivery, rung or external effect can start; a write
+ * that fails for a store reason is reported through `failed` (idempotent: the first call enters `safe` mode).
+ */
+export interface StoreGuard {
+  blocked(): boolean;
+  failed(err: StoreWriteError): void;
+}
+
 export class Txns {
   private readonly db: Db;
   private readonly hook: BoundaryHook | undefined;
+  private guard: StoreGuard | undefined;
 
   constructor(db: Db, hook?: BoundaryHook) {
     this.db = db;
     this.hook = hook;
+  }
+
+  /** Wired once at startup, after the store opened (`recover/safe.ts`). */
+  setGuard(guard: StoreGuard | undefined): void {
+    this.guard = guard;
   }
 
   /** One `BEGIN IMMEDIATE` transaction for a DB-only row of 02 §7.1 (fault points before_txn1 / after_txn1). */
@@ -106,6 +122,9 @@ export class Txns {
   }
 
   private run<T>(fn: (db: Db) => T): T {
+    if (this.guard?.blocked() === true) {
+      throw new StoreWriteError("SAFE_MODE", new Error("projectd is in safe mode: store writes are paused"));
+    }
     try {
       return this.db
         .transaction(() => {
@@ -115,7 +134,9 @@ export class Txns {
         .immediate();
     } catch (err) {
       if (classifyStoreError(err) === "write_failed") {
-        throw new StoreWriteError(String((err as { code: unknown }).code), err);
+        const failure = new StoreWriteError(String((err as { code: unknown }).code), err);
+        this.guard?.failed(failure);
+        throw failure;
       }
       throw err;
     }

@@ -8,7 +8,7 @@ import type { MethodDeps } from "./methods.ts";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
-export function readStatus(deps: Pick<MethodDeps, "db" | "clock" | "projectId">): StatusView {
+export function readStatus(deps: Pick<MethodDeps, "db" | "clock" | "projectId" | "safeActive">): StatusView {
   const { db, clock, projectId } = deps;
   return db.transaction((): StatusView => {
     const count = (sql: string, ...args: unknown[]): number => (db.prepare(sql).get(...args) as { n: number }).n;
@@ -41,7 +41,7 @@ export function readStatus(deps: Pick<MethodDeps, "db" | "clock" | "projectId">)
     const mode: StatusView["mode"] = {
       coord_mode: project?.coord_mode ?? "normal",
       capped: project?.capped === 1,
-      safe: project?.safe === 1,
+      safe: project?.safe === 1 || deps.safeActive?.() === true,
     };
     if (project?.fault_class != null) mode.fault_class = project.fault_class;
     return {

@@ -1,26 +1,19 @@
 // Startup for the coordinator (02 §4 steps 4, 5 and 9, coordinator part): children are never re-adopted (D29), so a
 // coordinator run the previous projectd left open is killed by identity and ended, its open dispatches are settled
 // as `restart` (unacked events queued again, nothing counted, D61), and the coordinator starts `down`: the next
-// deliverable event rotates it (K1). Thread runs are M5's (startup reconciliation).
+// deliverable event rotates it (K1). Thread runs are `recover/threads.ts`; both reap through `recover/reap.ts`.
 
 import { writeAudit } from "../audit/audit.ts";
 import type { Clock } from "../clock/index.ts";
-import type { ChildHost, ChildIdentity, Containment } from "../host/types.ts";
+import type { ChildHost, OrphanChild } from "../host/types.ts";
 import type { IdGen } from "../ids.ts";
+import { postOperator } from "../inbox/posts.ts";
 import { settleDispatch } from "../inbox/settle.ts";
+import { loadGroups, reapRun, type RunRecord } from "../recover/reap.ts";
 import type { Db } from "../store/db.ts";
 import { openIndexDb } from "../store/db.ts";
 import type { Txns } from "../store/txn.ts";
 import { auditStateChange } from "../trace/schema.ts";
-
-interface OpenRun {
-  id: string;
-  pid: number | null;
-  pgid: number | null;
-  pid_start: number | null;
-  os_boot_id: string | null;
-  containment: Containment | null;
-}
 
 export interface RecoverDeps {
   db: Db;
@@ -31,6 +24,12 @@ export interface RecoverDeps {
   deadAfterAttempts: number;
   graceMs: number;
   reapMs: number;
+  /** `stop.unkillable_after`: threads wait this long for a confirmed reap before a run is `unkillable` (D40). */
+  confirmMs?: number;
+  /** `<state dir>/agents`, for the orphan scan of a `spawning` row (Linux). */
+  agentsDir?: string;
+  push?: () => boolean;
+  onOutbound?: () => void;
 }
 
 export async function recoverCoordinator(d: RecoverDeps): Promise<void> {
@@ -39,27 +38,31 @@ export async function recoverCoordinator(d: RecoverDeps): Promise<void> {
       `SELECT id, pid, pgid, pid_start, os_boot_id, containment FROM thread_runs
        WHERE role = 'coordinator' AND run_state <> 'ended'`,
     )
-    .all() as OpenRun[];
+    .all() as RunRecord[];
+  const orphans =
+    d.agentsDir !== undefined && open.some((r) => r.pid === null)
+      ? new Map((await d.host.scanOrphans(d.agentsDir)).map((o) => [o.runId, o]))
+      : new Map<string, OrphanChild>();
   for (const r of open) {
-    let confirmed = true;
-    if (r.pid !== null && r.pgid !== null && r.pid_start !== null && r.os_boot_id !== null) {
-      // The identity check of 03 §4.1 runs inside the host: a reused pid or another boot is never signalled.
-      const id: ChildIdentity = {
-        pgid: r.pgid,
-        leaderPid: r.pid,
-        leaderStart: r.pid_start,
-        osBootId: r.os_boot_id,
-        containment: r.containment ?? "pgid_only",
-      };
-      await d.host.killTree(id, [], { graceMs: d.graceMs });
-      confirmed = (await d.host.reap(id, [], { timeoutMs: d.reapMs })).confirmed;
-    }
+    // The identity check of 03 §4.1 runs inside the host: a reused pid or another boot is never signalled.
+    const { shells, scope } = loadGroups(d.db, r.id);
+    const reap = await reapRun(d.host, r, shells, scope, {
+      graceMs: d.graceMs,
+      confirmMs: d.reapMs,
+      orphan: orphans.get(r.id),
+    });
     d.txns.tx("reap", (db) => {
       db.prepare(
-        `UPDATE thread_runs SET run_state = 'ended', pending_action = NULL, end_cause = 'projectd_restart', ended_at = ?,
-           proc_status = CASE WHEN pid IS NULL THEN 'never_started' WHEN ? THEN 'reaped' ELSE 'stale' END
-         WHERE id = ?`,
-      ).run(d.clock.wallMs(), confirmed ? 1 : 0, r.id);
+        `UPDATE thread_runs SET run_state = 'ended', pending_action = NULL, action_since = NULL, end_cause = 'projectd_restart', ended_at = ?,
+           proc_status = ? WHERE id = ?`,
+      ).run(d.clock.wallMs(), reap.verdict, r.id);
+      for (const [rowId, v] of reap.shells) {
+        db.prepare("UPDATE child_pgids SET status = ?, ended_at = ? WHERE id = ? AND status = 'alive'").run(
+          v,
+          d.clock.wallMs(),
+          rowId,
+        );
+      }
       auditStateChange(db, d.clock, {
         machine: "run",
         subject: r.id,
@@ -67,6 +70,23 @@ export async function recoverCoordinator(d: RecoverDeps): Promise<void> {
         to: "ended",
         cause: "projectd_restart",
       });
+      if (reap.verdict === "unkillable") {
+        // The coordinator holds no slot and a new run needs this one ended (as in `CoordinatorActor`), but it is
+        // still said once (D40).
+        postOperator(
+          {
+            db,
+            clock: d.clock,
+            ids: d.ids,
+            ...(d.push === undefined ? {} : { push: d.push() }),
+            ...(d.onOutbound === undefined ? {} : { onOutbound: d.onOutbound }),
+          },
+          {
+            kind: "notice",
+            text: `The coordinator's process (pgid ${r.pgid ?? "?"}) survived SIGKILL after the restart. See \`pp doctor\`.`,
+          },
+        );
+      }
     });
   }
   d.txns.tx("run_end", (db) => {

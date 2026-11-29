@@ -13,6 +13,8 @@ import { ActiveTime } from "../watchdog/active.ts";
 import { ThreadActor, type ThreadActorDeps } from "./actor.ts";
 import { threadToolHandlers } from "./handlers.ts";
 import { ThreadTools } from "./tools.ts";
+import { releaseStrandedLaunch } from "../recover/threads.ts";
+import { StoreWriteError } from "../store/txn.ts";
 
 export type ThreadSchedulerDeps = Omit<ThreadActorDeps, "onReaped" | "tools"> & {
   log: Logger;
@@ -112,9 +114,22 @@ export class ThreadScheduler {
     const limits = admissionLimits(config);
     while (!this.stopped) {
       const runId = ids();
-      const r = txns.tx("admit", (db) =>
-        admitNext(db, clock, { limits, runId, agentDir: (id) => join(paths.agents, id), bootId }),
-      );
+      let r: ReturnType<typeof admitNext>;
+      try {
+        r = txns.tx("admit", (db) =>
+          admitNext(db, clock, { limits, runId, agentDir: (id) => join(paths.agents, id), bootId }),
+        );
+      } catch (err) {
+        // The admission may have committed before the failure (a full disk, FS-16): such a run has no actor, so it
+        // would hold its slot until the next restart. A store failure is `safe` mode's, not ours.
+        if (err instanceof StoreWriteError) throw err;
+        releaseStrandedLaunch(
+          { ...this.d, push: () => this.d.config.boolean("channels.ntfy.enabled") },
+          runId,
+          err instanceof Error ? err.message : String(err),
+        );
+        throw err;
+      }
       if (!("admitted" in r)) return;
       const actor = new ThreadActor({ ...this.d, tools: this.tools, onReaped: () => this.kick() }, r.admitted);
       this.actors.set(r.admitted.threadId, actor);

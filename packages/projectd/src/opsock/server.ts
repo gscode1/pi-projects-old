@@ -22,7 +22,7 @@ import { Value } from "typebox/value";
 import type { Logger } from "../log/logger.ts";
 import { safe } from "../log/logger.ts";
 import type { ProcessTable } from "../os/proc.ts";
-import { StoreWriteError } from "../store/txn.ts";
+import { classifyStoreError, StoreWriteError } from "../store/txn.ts";
 import { type AncestryResult, checkAncestry, type LiveChildren } from "./ancestry.ts";
 import { listenOperatorSocket } from "./listen.ts";
 import type { MethodContext, MethodDeps, MethodTable } from "./methods.ts";
@@ -45,7 +45,9 @@ const major = (proto: string): number => Number.parseInt(proto.split(".")[0] ?? 
 
 function toErrorBody(err: unknown): ErrorBody {
   if (err instanceof PpError) return err.toBody();
-  if (err instanceof StoreWriteError) return errorBody("E_STORE", err.message);
+  if (err instanceof StoreWriteError || classifyStoreError(err) === "write_failed") {
+    return errorBody("E_STORE", err instanceof Error ? err.message : String(err));
+  }
   return errorBody("E_INTERNAL", err instanceof Error ? err.message : String(err));
 }
 

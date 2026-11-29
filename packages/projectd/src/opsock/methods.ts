@@ -15,6 +15,8 @@ export interface MethodDeps {
   /** Message and event ids. Generated inside the write transaction, so id order is commit order (cursor pull, D26). */
   ids: IdGen;
   projectId: string;
+  /** `safe` mode after a store write failure (02 §4): the flag may not have reached the store (D154). */
+  safeActive?: () => boolean;
 }
 
 export interface MethodContext {

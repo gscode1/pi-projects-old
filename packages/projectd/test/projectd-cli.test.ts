@@ -120,7 +120,7 @@ describe("projectd CLI (04 §5)", () => {
     // Step 11's `opsock.listening` may or may not precede the kill -9 of the first daemon; steps 1-3 are checked here.
     const msgs = log
       .map((l) => (JSON.parse(l) as { msg: string }).msg)
-      .filter((m) => !m.startsWith("opsock.") && !m.startsWith("coordinator."));
+      .filter((m) => !m.startsWith("opsock.") && !m.startsWith("coordinator.") && m !== "recovered");
     expect(msgs).toEqual(["started", "started", "stopping"]);
   });
 });
