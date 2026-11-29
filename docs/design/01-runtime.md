@@ -228,7 +228,7 @@ itself stays up after an on-demand start; only the coordinator child is stopped 
 - **Exit:** one coordinator run that passes the run-end check (clears the counter; failures also age out after 10 min).
   On exit: operator post "Coordinator back". The backlog is
   delivered in priority order (operator events coalesced per K3, others one per run); operator events carry "auto-answered at T with: …" so the real
-  answer is not a duplicate. Thread hints accumulated while degraded go into one digest.
+  answer is not a duplicate. After exit, thread hints accumulated while degraded go into one digest (while degraded, one-event mode keeps each digest to one member, D87).
 
 ### 2.3 Admission while not normal
 
@@ -385,7 +385,7 @@ lists it is rejected in-run with `E_NEEDS_REPLY` and acks nothing. Acks for ids 
 (`E_NOT_DELIVERED`). Pass ⇔ D ⊆ A. Else K4b (first consecutive miss) or K6 (second), for the unacked subset only;
 a miss adds 1 to `attempts` only for an event delivered alone (D61). A provider/transport error stop is K8, not a miss.
 
-**Failed dispatches and `dead` (D43 as defined by D61).** `events.attempts` counts **attributable failed dispatches**. Thread events: +1 for each O7 miss of the dispatch that delivered them. Coordinator events: +1 when a dispatch that delivered the event **alone** ends without acking it, either by a run-end miss (K4b, or the second miss in K6) or by a K6 failure of that run (`rpc.exit`, `wd.R0/R2/R4/R6/R8`, turn cap). Never counted: a dispatch that delivered more than one event; a provider/transport error stop (K8); a cap stop (K9); a stop or launch failure while a project fault is set or that sets one; a projectd restart; `int.gap`; a stop caused by an operator command. Backoff retries and fault probes add nothing. At
+**Failed dispatches and `dead` (D43 as defined by D61).** `events.attempts` counts **attributable failed dispatches**. Thread events: +1 for each O7 miss of the dispatch that delivered them. Coordinator events: +1 when a dispatch that delivered the event **alone** ends without acking it, either by a run-end miss (K4b, or the second miss in K6) or by a K6 failure of that run (`rpc.exit`, `wd.R0/R2/R4/R6/R8`, turn cap). Never counted: a dispatch that delivered more than one event; a provider/transport error stop (K8); a cap stop (K9); a stop or launch failure while a project fault is set or that sets one; a projectd restart; `int.gap`; a stop caused by an operator command. Backoff retries and fault probes add nothing. **Digests.** A digest counts as its members: the `digest` row itself never gains `attempts`. While K3 delivers one event per run (after any K6 failure and in `backoff`, D62), a digest carries exactly one member, the oldest queued hint; a queued digest with more members is first `superseded` and its members go back to `queued` (02 §1.2). A dispatch whose only event is a one-member digest delivered that hint alone: a run-end miss or K6 failure adds 1 to the hint's `attempts`, and at `events.dead_after_attempts` the hint becomes `dead` with the operator notice. A digest with several members is a dispatch of more than one event and is never counted (D87). At
 `events.dead_after_attempts` (5) the event becomes `dead` with an operator notice in the same transaction; for an
 `origin=operator` event that notice is a template reply ("I could not get the coordinator to answer your message
 (T): <first 80 chars>; resend it or see `pp status`") that names the message, so G4's visible response holds.
@@ -450,7 +450,7 @@ Documented gaps (P43): total channel failure, and projectd itself down (dead-man
 ### 5.3 Digest and flush (P41, P42)
 
 Hints are `events` rows (`kind='hint'`) that are never delivered alone: they reach the coordinator only as digest
-members (§5.4). The digest flushes at once on: `ask_coordinator`, any `waiting_coordinator` entry, `done`, `failed`,
+members (§5.4). A digest has one member while K3 is in one-event mode (§4, D87). The digest flushes at once on: `ask_coordinator`, any `waiting_coordinator` entry, `done`, `failed`,
 card creation by projectd, a card answer (D65), deadline extension; otherwise after a 5 min window or 10 hints (no
 presence in v1, D2; P44). A `waiting_coordinator` expiry clock starts when the digest that carries it is delivered:
 that dispatch sets `threads.wait_expires_at` (D76). In `degraded` there is no such wait: the projectd card is created at once (§2.2, D22). In `capped` and fault modes digests are not dispatched, so `wait_expires_at` is set at entry (entry + 30 min) and T18 creates the card as usual (§2.3, D72).

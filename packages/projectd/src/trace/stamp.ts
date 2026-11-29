@@ -2,8 +2,8 @@
 // run was made of, so an eval or an incident compares like with like. The limits snapshot is stored once per hash in
 // `meta` (`limits:<hash>`). No DDL: `usage` rows reach the model through `dispatches → thread_runs → run_stamp`.
 
-import { createHash } from "node:crypto";
 import { writeAudit } from "../audit/audit.ts";
+import { canonicalJson, sha256Hex } from "../canonical.ts";
 import type { Clock } from "../clock/index.ts";
 import type { Db } from "../store/db.ts";
 import { BUILD, PI_PIN, PKG_VERSION } from "../version.ts";
@@ -44,19 +44,6 @@ export interface RunStampInput {
   promptHashes?: Record<string, string>;
   pkgSha?: string | null;
   runGen?: number;
-}
-
-/** JSON with object keys sorted at every depth: the same limits always hash the same. */
-export function canonicalJson(v: LimitValue): string {
-  if (v === null || typeof v !== "object") return JSON.stringify(v);
-  if (Array.isArray(v)) return `[${(v as readonly LimitValue[]).map(canonicalJson).join(",")}]`;
-  const o = v as Limits;
-  const keys = Object.keys(o).sort();
-  return `{${keys.map((k) => `${JSON.stringify(k)}:${canonicalJson(o[k] as LimitValue)}`).join(",")}}`;
-}
-
-export function sha256Hex(s: string): string {
-  return createHash("sha256").update(s).digest("hex");
 }
 
 /** Writes `meta.limits:<hash>` (once) and the audit row; call it inside the T-spawn transaction. */
