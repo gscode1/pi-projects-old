@@ -34,6 +34,11 @@ export function registerRoleTools(ctx: PackageContext): void {
   const allowed: readonly string[] = ROLE_TOOLS[role];
   const names: ToolName[] = [];
   for (const name of ctx.welcome.tool_names) {
+    // `bash` is the package's override (src/bash), registered there; only a `code` thread may be told to have it.
+    if (name === "bash") {
+      if (role !== "code") throw new Error(`pi-projects: bash is not a ${role} tool (03 §2.3)`);
+      continue;
+    }
     if (!isToolName(name)) throw new Error(`pi-projects: welcome names unknown tool ${name}`);
     if (!allowed.includes(name)) throw new Error(`pi-projects: ${name} is not a ${role} tool (03 §2.3)`);
     if (!names.includes(name)) names.push(name);
