@@ -80,6 +80,11 @@ export class LocalChildHost implements ChildHost {
     this.sleep = o.sleep ?? realSleep;
   }
 
+  /** Children whose record this host still holds: spawned and not yet confirmed reaped. */
+  get ownedCount(): number {
+    return this.owned.size;
+  }
+
   async spawn(spec: SpawnSpec): Promise<SpawnResult> {
     const args = [this.entry, ...spec.argv];
     const unit = this.scope === undefined ? undefined : scopeUnit(this.scope.projectId, spec.runId);
@@ -270,6 +275,10 @@ export class LocalChildHost implements ChildHost {
         for (const g of [{ pgid: id.pgid, leaderStart: id.leaderStart }, ...shells]) {
           this.trusted.delete(groupKey(g.pgid, g.leaderStart));
         }
+        // Nothing of the child is left to signal, so its record goes too: a daemon spawns a child per thread run
+        // for weeks, and the map must not grow with every spawn (#80). A later lookup falls back to the process
+        // table, which finds no leader at the recorded start.
+        this.owned.delete(key(id));
         return { confirmed: true, survivors: [] };
       }
       if (this.clock.monotonicMs() >= deadline) {
