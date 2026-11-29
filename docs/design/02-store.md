@@ -271,7 +271,7 @@ The child only ever sees `cwd`; it reaches the store, files and memory only thro
 ### 6.1 Layout
 
 ```
-$XDG_DATA_HOME/pi-projects/                 0700   (macOS: ~/Library/Application Support/pi-projects)
+$XDG_DATA_HOME/pi-projects/                 0700   (unset: ~/.local/share/pi-projects; macOS ~/Library/Application Support/pi-projects)
   index.db                                  registry: project roots and worktree paths → project id
   worktrees/<project-id>/<tid>-<slug>/      §5
   <project-id>/                             state dir, 0700, protected by the thread hook

@@ -377,7 +377,7 @@ worktrees; "→ #" means it starts after that issue merges. Paths are under `pac
 | M1-6 | Config: TOML schema, defaults, precedence, validation | invalid → exit 78 with key; `projectd --print-defaults` equals 04 §6; unpriced model without token caps rejected (price cross-check in `projectd/src/config` against a stub price table) | → M1-2, M1-4 |
 | M1-7 | Logger, crash ring, audit writer, ULID ids | content-rule test; crash file on uncaught exception | → M1-4 |
 | M1-8 | ChildBackend, FakeBackend, T1 runner, `__PP_TEST__` define | T1 < 2 min; release bundle has 0 sentinels | F → M1-1 |
-| M2-1 | LocalChildHost spawn: argv (`--offline`, `--no-mcp` for all), env allowlist, agent dir, links | env test 0 `PP_*`/keys; agent dir layout per 02 §6.3 (`auth.json`, `models.json`, `bin`), no `mcp.json`; `<pi_root>` via `import.meta.resolve` (03 §1.1) | A |
+| M2-1 | LocalChildHost spawn: argv (`--offline`, `--no-mcp` for all), env allowlist, agent dir, links | env test 0 `PP_*`/keys; agent dir layout per 02 §6.3 (`auth.json`, `models.json`, `bin`), no `mcp.json`; `<pi_root>` via `import.meta.resolve` (03 §1.1); the config price check reads pi's model catalog (until then projectd treats every model as unpriced, fail closed) | A |
 | M2-2 | ChildHost identity, signal, killTree, reap, orphan scan + FakeChildHost | first test S17 (`PP_BOOT_ID` reboot); contract suite passes on both hosts; D38 order from trace | → M2-1 |
 | M2-3 | Linux cgroup scope containment | first test S8b; `thread_runs.containment` recorded | → M2-1 (∥ M2-2, file `host/linux-scope.ts`) |
 | M2-4 | RpcBackend: JSONL, correlation, stderr ring, RPC log, signals | first tests S4, S14; T2 prompt→settled trace; usage parsed; pi event → signal mapping of 01 §3.1 | → M2-1, M2-6 |
@@ -447,7 +447,7 @@ Docs and code that disagree are fixed in the same PR.
 
 ```
 pi-projects/
-  package.json  pnpm-workspace.yaml  tsconfig.base.json  eslint.config.js  vitest.workspace.ts
+  package.json  pnpm-workspace.yaml  tsconfig.base.json  eslint.config.js  vitest.config.ts (T1 project)
   packages/
     protocol/      @pp/protocol (private): codec, frame types, TypeBox tool + socket + config schemas,
                    error codes, trace schema. Imported by every other package; no Node-only deps.
@@ -468,7 +468,7 @@ pi-projects/
 
 | Tool | Choice | Why |
 |---|---|---|
-| Workspace | **pnpm 9 workspaces** | Strict `node_modules` catches undeclared deps, which matters because the release bundle must contain exactly what is declared (04 §8.6); `workspace:*` keeps `pp-faux`/`pp-chaos` private; `pnpm -r --filter` runs per-package checks in parallel worktrees. npm workspaces hoist and hide phantom deps; one published package remains (`npm i -g pi-projects`, G1) |
+| Workspace | **pnpm workspaces**, version pinned by `packageManager` (12.21.0) | Strict `node_modules` catches undeclared deps, which matters because the release bundle must contain exactly what is declared (04 §8.6); `workspace:*` keeps `pp-faux`/`pp-chaos` private; `pnpm -r --filter` runs per-package checks in parallel worktrees. npm workspaces hoist and hide phantom deps; one published package remains (`npm i -g pi-projects`, G1) |
 | Runtime | Node ≥ 22 (`engines`, D52), CI on 22 LTS and current | `uv_disable_stdio_inheritance` CLOEXEC behaviour (Astra A2), stable `net.Socket({fd})` |
 | Language | TypeScript strict, `noUncheckedIndexedAccess`, no `any` (AGENT.md) | |
 | Bundler | esbuild with `--define:__PP_TEST__=false` for release | D53 dead-code elimination |
