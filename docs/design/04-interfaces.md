@@ -321,8 +321,10 @@ operation rows. `ChildBackend` is the RPC-level interface over a `SpawnResult` (
 Grammar: `pp [global flags] <command> [args]`. Global flags: `--project <id|path>` (default: longest-prefix lookup of
 `realpath(cwd)`, 02 §6.1), `--socket <path>` (env `PP_SOCKET`; for a forwarded socket, D23), `--json`, `--no-start`
 (do not start projectd on demand), `--quiet`, `--color auto|always|never` (`NO_COLOR` honoured), `-h/--help`,
-`--version`. Every command that needs projectd starts it on demand (02 §6.1) unless `--no-start`; read-only commands
-marked (ro) fall back to opening `project.db` read-only when the socket is unreachable.
+`--version`. Every command that needs projectd starts it on demand (02 §6.1) unless `--no-start`, by spawning the
+`projectd` that ships beside `pp` (D115); read-only commands marked (ro) never start it and fall back to opening
+`project.db` read-only when the socket is unreachable. M3 serves `init` (minimal, D115), `send`, `inbox`, `status` and
+`daemon`; the other commands exit 2 until their milestone.
 
 | Command | Args / flags | Notes |
 |---|---|---|
