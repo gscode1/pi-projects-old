@@ -194,7 +194,10 @@ export class CoordinatorActor {
 
   /** The 01 §3.1 tick: rungs, then K1/K3 if an event is deliverable. */
   tick(): void {
-    void this.enqueue("tick", () => this.onTick());
+    // The tick's own time: the mailbox may run it after the clock has moved on (a loaded host, a harness that writes
+    // lines faster than the actor handles them), and a rung must see the time the tick stood for.
+    const at = this.d.clock.monotonicMs();
+    void this.enqueue("tick", () => this.onTick(at));
   }
 
   /**
@@ -202,11 +205,12 @@ export class CoordinatorActor {
    * time, so a suspend never fires R8 (D73). `excessMs` is `gapExcessMs` of the gap's monotonic delta.
    */
   gap(excessMs: number): void {
+    const at = this.d.clock.monotonicMs();
     void this.enqueue("gap", () => {
       const child = this.child;
       if (child === undefined) return;
       const run = this.run;
-      child.grace.open(this.d.clock.monotonicMs(), watchdogLimits(this.d.config, "coordinator").idleMs, run?.signals);
+      child.grace.open(at, watchdogLimits(this.d.config, "coordinator").idleMs, run?.signals);
       if (run !== undefined) run.gapExcludedMs += excessMs;
     });
   }
@@ -745,10 +749,9 @@ export class CoordinatorActor {
 
   // ---- ticks: rungs (01 §3.3, coordinator column) ----
 
-  private onTick(): Promise<void> | void {
+  private onTick(now: number): Promise<void> | void {
     const child = this.child;
     const run = this.run;
-    const now = this.d.clock.monotonicMs();
     const s = this.state();
     if (child !== undefined && !child.owned) {
       const runState = s === "launching" || s === "dispatching" || s === "streaming" ? s : ("idle" as const);

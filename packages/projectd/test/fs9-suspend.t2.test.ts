@@ -72,6 +72,9 @@ async function hangingRun(p: TestProject) {
   throw new Error("the coordinator run never reached streaming");
 }
 
+/** `settled` is the tick loop's ack; the actor's mailbox may still hold the tick, so let it drain before a negative check. */
+const drained = () => new Promise<void>((r) => setTimeout(r, 400));
+
 const failures = (p: TestProject) =>
   query<{ cause: string }>(p, "SELECT cause FROM coord_failures ORDER BY id").map((r) => r.cause);
 const gaps = (p: TestProject) =>
@@ -87,10 +90,12 @@ describe("FS-9: suspend, one grace window", () => {
       clock.advance(150_000);
       clock.jump(30_000, HOUR);
       await clock.settled();
+      await drained();
       expect(gaps(p)).toBe(1);
       // Without the gap the silence would be 6 min by now; the window is 3 min from the gap.
       clock.advance(2.5 * MIN);
       await clock.settled();
+      await drained();
       expect(failures(p)).toEqual([]);
       clock.advance(1 * MIN);
       await clock.settled();
@@ -109,6 +114,7 @@ describe("FS-9: suspend, one grace window", () => {
       expect(gaps(p)).toBe(1);
       clock.advance(2 * MIN);
       await clock.settled();
+      await drained();
       expect(failures(p)).toEqual([]);
       expect(await d.stop()).toBe(0);
     });
