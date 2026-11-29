@@ -3,22 +3,49 @@
 // operator socket by the scripted operator, then the store read back read-only, the trace exported and every
 // `expect` predicate graded. `pp eval run` (M6-7) wraps this; until then the eval tests call it directly.
 
-import { spawn } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { existsSync, mkdirSync, readdirSync, readFileSync } from "node:fs";
-import { join } from "node:path";
+import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, symlinkSync, unlinkSync } from "node:fs";
+import { isAbsolute, join } from "node:path";
 import { OperatorClient, socketPathFor } from "@pp/cli/client";
 import type { CallRecord } from "@pp/faux/stream";
 import { CALLS_FILE, type FauxOwner } from "@pp/faux/placement";
+import type { Script } from "@pp/faux/script";
 import { exportTrace, type TraceRecord } from "@pp/projectd";
 import { createTestProject } from "@pp/projectd/testing";
 import Database from "better-sqlite3";
-import { stringify as toToml } from "smol-toml";
 import { grade, type GradeResult } from "./graders.ts";
-import type { Scenario } from "./scenario.ts";
+import { type BoundModels, resolveModels } from "./models.ts";
+import { FIXTURES_DIR, type Scenario } from "./scenario.ts";
 import { testModule } from "./sentinel.ts";
 
 testModule("__pp_test_sentinel__ evals/trial");
+
+/**
+ * What a T3/T4 trial needs beyond a T2 one (06 §2): the models come from the environment (`resolveModels`) and the
+ * children use the operator's credentials, a symlink to `authFile` (D82, D14: never a copy, never read here). With
+ * `fauxScripts` the trial is a dry run of the same path: pp-faux stands in for the provider (the `$SUT_*` values are
+ * then `pp-faux/faux-1`), so everything but the real provider is exercised without a model call.
+ */
+export interface RealModelOptions {
+  env: Readonly<Record<string, string | undefined>>;
+  /** The operator's `auth.json` (`PP_EVAL_AUTH`). Required unless `fauxScripts` is given. */
+  authFile?: string;
+  fauxScripts?: Partial<Record<FauxOwner, Script>>;
+}
+
+/** Proxy and CA settings a real provider may need; never keys (D33). */
+const PASS_ENV = [
+  "HTTPS_PROXY",
+  "HTTP_PROXY",
+  "NO_PROXY",
+  "https_proxy",
+  "http_proxy",
+  "no_proxy",
+  "SSL_CERT_FILE",
+  "SSL_CERT_DIR",
+  "NODE_EXTRA_CA_CERTS",
+];
 
 export interface TrialOptions {
   /** The test-build projectd bundle (the vitest global setup provides it as `projectdBin`). */
@@ -26,6 +53,8 @@ export interface TrialOptions {
   /** An empty temp dir; the trial's project, state and artefacts live under it and are kept for debugging. */
   dir: string;
   repeat?: number;
+  /** Required for a T3/T4 scenario, absent for T2. */
+  real?: RealModelOptions;
   /** Aborting it (vitest's test timeout) ends the trial at once: projectd is killed, the result graded as it stands. */
   signal?: AbortSignal;
 }
@@ -44,6 +73,60 @@ export interface TrialResult {
   trace: TraceRecord[];
   wallMs: number;
   dir: string;
+  /** The project's `logs/` (rpc logs per run, child stderr), for a report that keeps the evidence. */
+  logsDir: string;
+  /** Σ of the trace's `usage` records (tokens and cost); zero on pp-faux. */
+  usage: { input_tokens: number; output_tokens: number; cache_tokens: number; cost_usd: number; turns: number };
+  /** T3/T4: the models and thinking levels the trial ran with. */
+  bound?: BoundModels;
+}
+
+function sumUsage(trace: readonly TraceRecord[]): TrialResult["usage"] {
+  const u = { input_tokens: 0, output_tokens: 0, cache_tokens: 0, cost_usd: 0, turns: 0 };
+  for (const r of trace) {
+    if (r.name !== "usage") continue;
+    const a = r.attributes;
+    u.turns += 1;
+    if (typeof a.input_tokens === "number") u.input_tokens += a.input_tokens;
+    if (typeof a.output_tokens === "number") u.output_tokens += a.output_tokens;
+    if (typeof a.cache_tokens === "number") u.cache_tokens += a.cache_tokens;
+    if (typeof a.cost_micros === "number") u.cost_usd += a.cost_micros / 1e6;
+  }
+  return u;
+}
+
+/**
+ * D82/D14: the trial's pi agent dir (which each child's agent dir links to) gets `auth.json` as a symlink to the
+ * operator's file. The credentials are never copied, and this module never reads the file (existence only).
+ */
+export function linkOperatorAuth(piAgentDir: string, authFile: string): void {
+  if (!isAbsolute(authFile) || !existsSync(authFile)) {
+    throw new Error(`PP_EVAL_AUTH: ${authFile} is not an existing absolute path`);
+  }
+  const link = join(piAgentDir, "auth.json");
+  unlinkSync(link);
+  symlinkSync(authFile, link);
+}
+
+/** The fixture repo copied over the project root and committed, so the trial runs against a real git repository. */
+function installFixture(repo: string, name: string): void {
+  if (!existsSync(join(FIXTURES_DIR, name)))
+    throw new Error(`fixture.repo ${name} is not a directory under evals/fixtures`);
+  cpSync(join(FIXTURES_DIR, name), repo, { recursive: true });
+  const git = (...args: string[]) =>
+    execFileSync("git", ["-c", "user.name=pp-eval", "-c", "user.email=pp-eval@example.invalid", ...args], {
+      cwd: repo,
+      stdio: "ignore",
+      env: {
+        PATH: process.env["PATH"] ?? "",
+        HOME: repo,
+        GIT_CONFIG_GLOBAL: "/dev/null",
+        GIT_CONFIG_SYSTEM: "/dev/null",
+      },
+    });
+  git("init", "-q", "-b", "main");
+  git("add", "-A");
+  git("commit", "-q", "-m", "fixture");
 }
 
 /**
@@ -79,19 +162,40 @@ function fauxExpectFailures(agentsDir: string): string[] {
 }
 
 export async function runTrial(s: Scenario, o: TrialOptions): Promise<TrialResult> {
-  if (s.tier !== "T2" || s.faux === undefined) throw new Error(`${s.id}: runTrial runs T2 scenarios (pp-faux) only`);
+  const real = s.tier !== "T2";
+  if (!real && s.faux === undefined) throw new Error(`${s.id}: a T2 scenario names its pp-faux scripts`);
+  if (real && o.real === undefined) throw new Error(`${s.id}: a ${s.tier} scenario needs the real-model options`);
   if (s.operator.mode !== "scripted") throw new Error(`${s.id}: the persona operator arrives with M9-8`);
   const reactive = s.operator.turns.find((t) => "on" in t);
   if (reactive !== undefined) throw new Error(`${s.id}: reactive operator rules arrive with M6-7`);
+  const dry = o.real?.fauxScripts !== undefined;
+  if (real && !dry && (o.real?.authFile === undefined || !isAbsolute(o.real.authFile))) {
+    throw new Error(`${s.id}: a real-model trial needs an absolute authFile (PP_EVAL_AUTH)`);
+  }
+  const bound = real ? resolveModels(s, o.real?.env ?? {}) : undefined;
 
   const started = performance.now();
   const deadline = started + s.limits.wall_min * 60_000;
+  const fixture = s.fixture?.repo;
   // A project id of its own: the operator socket path derives from it (04 §3), so trials can run side by side.
+  const config: Record<string, unknown> = { ...s.config };
+  if (real && s.limits.project_cap_usd !== undefined) {
+    // projectd's own D7 cap (06 §4.1); `cost.thread_cap` may not exceed it, so it follows the cap down.
+    const cap = s.limits.project_cap_usd;
+    config["cost"] = { project_cap: cap, thread_cap: Math.min(cap, 5), ...(config["cost"] as object | undefined) };
+  }
   const project = createTestProject(o.dir, {
     projectId: `ev-${randomBytes(5).toString("hex")}`,
-    ...(s.config === undefined ? {} : { toml: toToml(s.config) }),
+    vcs: fixture === undefined ? "none" : "git",
+    ...(bound === undefined ? {} : { models: bound.models, thinking: bound.thinking }),
+    ...(Object.keys(config).length === 0 ? {} : { config }),
+    ...(real && !dry ? { faux: false, passEnv: PASS_ENV } : {}),
   });
-  for (const [owner, script] of Object.entries(s.faux)) {
+  if (fixture !== undefined) installFixture(project.repo, fixture);
+  if (real && !dry) {
+    linkOperatorAuth(project.piAgentDir, o.real?.authFile as string);
+  }
+  for (const [owner, script] of Object.entries(real ? (o.real?.fauxScripts ?? {}) : (s.faux ?? {}))) {
     if (script !== undefined) project.writeScript(owner as FauxOwner, script);
   }
   const env = { ...project.env, XDG_RUNTIME_DIR: join(project.dir, "run") };
@@ -167,7 +271,10 @@ export async function runTrial(s: Scenario, o: TrialOptions): Promise<TrialResul
       trace,
       wallMs: Math.round(performance.now() - started),
       dir: o.dir,
+      logsDir: project.paths.logs,
+      usage: sumUsage(trace),
     };
+    if (bound !== undefined) r.bound = bound;
     if (error !== undefined) r.error = error;
     return r;
   } finally {

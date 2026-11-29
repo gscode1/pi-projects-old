@@ -1,0 +1,24 @@
+{
+  "steps": [
+    {
+      "kind": "expect",
+      "predicates": {
+        "prompt_contains": ["any thread running"]
+      }
+    },
+    {
+      "kind": "tools",
+      "calls": [
+        {
+          "name": "reply",
+          "id": "c-reply",
+          "args": {
+            "event_ids": "$delivered",
+            "text": "No thread is running and nothing is waiting on you.",
+            "kind": "outcome"
+          }
+        }
+      ]
+    }
+  ]
+}

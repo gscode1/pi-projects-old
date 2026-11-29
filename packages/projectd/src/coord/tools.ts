@@ -118,6 +118,11 @@ export class CoordinatorTools {
     return r instanceof Promise ? r.then(accepted, toolFailure) : accepted(r);
   }
 
+  /** Every coordinator tool this build answers beyond `E_UNAVAILABLE`: `reply`, `no_reply_needed` and each handler (D77). */
+  registered(): ToolName[] {
+    return ["reply", "no_reply_needed", ...(this.d.handlers?.keys() ?? [])];
+  }
+
   private call(name: ToolName, args: Readonly<Record<string, unknown>>, run: ToolRun): unknown {
     switch (name) {
       case "reply":

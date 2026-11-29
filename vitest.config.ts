@@ -20,7 +20,7 @@ export default defineConfig({
             "evals/test/**/*.test.ts",
             "test/**/*.test.ts",
           ],
-          exclude: ["**/node_modules/**", "**/*.t2.test.ts"],
+          exclude: ["**/node_modules/**", "**/*.t2.test.ts", "**/*.t3.test.ts"],
           testTimeout: 10_000,
           hookTimeout: 60_000,
           globalSetup: ["test/setup/test-build.ts"],
@@ -34,6 +34,19 @@ export default defineConfig({
           include: ["packages/**/test/**/*.t2.test.ts", "evals/test/**/*.t2.test.ts"],
           exclude: ["**/node_modules/**"],
           testTimeout: 60_000,
+          hookTimeout: 60_000,
+          globalSetup: ["test/setup/test-build.ts"],
+        },
+      },
+      {
+        extends: true,
+        test: {
+          // T3 (06 §2): real models, by hand or nightly, never in `pnpm check` (`pnpm eval:t3`, which needs
+          // PP_EVAL_AUTH). Each trial sets its own timeout from the scenario's `limits.wall_min`.
+          name: "t3",
+          include: ["evals/test/**/*.t3.test.ts"],
+          exclude: ["**/node_modules/**"],
+          testTimeout: 30 * 60_000,
           hookTimeout: 60_000,
           globalSetup: ["test/setup/test-build.ts"],
         },

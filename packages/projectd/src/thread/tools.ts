@@ -60,6 +60,11 @@ export class ThreadTools {
     this.handlers = handlers;
   }
 
+  /** The thread tools this build answers beyond `E_UNAVAILABLE` (D77), each still limited to its roles at call time. */
+  registered(): ToolName[] {
+    return [...this.handlers.keys()];
+  }
+
   /** The `AgentChannel` request handler of one thread child, bound to its id and type at spawn. */
   async handle(binding: ThreadToolBinding, req: ChildRequest): Promise<RequestOutcome> {
     if (!isToolName(req.m)) return fail("E_UNKNOWN_METHOD", `unknown method ${req.m}`);

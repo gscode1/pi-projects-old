@@ -45,8 +45,10 @@ export interface Scenario {
   tier: Tier;
   split: "dev" | "holdout";
   fixture?: { repo?: string; instructions?: string; memory?: string };
-  /** Role → model; `$NAME` placeholders are bound per experiment (T3/T4). */
+  /** Role → model; `$NAME` placeholders are bound per experiment (T3/T4), see `resolveModels`. */
   models?: Record<string, string>;
+  /** Role → thinking level (`models.thinking.<role>`); `$NAME` placeholders as for `models`. */
+  thinking?: Record<string, string>;
   limits: { project_cap_usd?: number; wall_min: number };
   /** Project config overrides (R-E13), written into the trial's `config.toml`. */
   config?: Record<string, unknown>;
@@ -77,6 +79,7 @@ const KEYS = [
   "split",
   "fixture",
   "models",
+  "thinking",
   "limits",
   "config",
   "faux",
@@ -115,6 +118,9 @@ function scenarioFile(dir: string, v: unknown, at: string): string {
   if (!existsSync(path)) throw new Error(`${at}: ${v} does not exist`);
   return path;
 }
+
+/** `evals/fixtures`: the repos a scenario's `fixture.repo` names. */
+export const FIXTURES_DIR = join(import.meta.dirname, "..", "fixtures");
 
 /** Parses and validates `scenario.yaml` text; `dir` resolves the files it names. */
 export function parseScenario(text: string, dir: string): Scenario {
@@ -183,12 +189,23 @@ export function parseScenario(text: string, dir: string): Scenario {
     }
     s.models = raw.models as Record<string, string>;
   }
+  if (raw.thinking !== undefined) {
+    if (tier === "T2") throw new Error(`${at}.thinking: a T2 scenario runs on pp-faux's model`);
+    if (!isObj(raw.thinking) || !Object.values(raw.thinking).every(isStr)) {
+      throw new Error(`${at}.thinking: expected {role: level}`);
+    }
+    s.thinking = raw.thinking as Record<string, string>;
+  }
   if (raw.fixture !== undefined) {
     if (!isObj(raw.fixture)) throw new Error(`${at}.fixture: expected {repo?, instructions?, memory?}`);
     const fixture: NonNullable<Scenario["fixture"]> = {};
     for (const [k, v] of Object.entries(raw.fixture)) {
       if (k !== "repo" && k !== "instructions" && k !== "memory") throw new Error(`${at}.fixture: unknown ${k}`);
       if (!isStr(v)) throw new Error(`${at}.fixture.${k}: expected a path`);
+      // `repo` names a directory under `evals/fixtures/`, copied into the trial's project root.
+      if (k === "repo" && (isAbsolute(v) || normalize(v).startsWith(".."))) {
+        throw new Error(`${at}.fixture.repo: expected a relative path under evals/fixtures`);
+      }
       fixture[k] = v;
     }
     s.fixture = fixture;

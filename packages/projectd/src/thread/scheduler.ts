@@ -2,6 +2,7 @@
 // tick, so a thread whose `ready_at` passed or whose worktree became `active` is admitted within one tick. Admission is
 // serialized in this mailbox; each admitted child gets its own `ThreadActor`.
 
+import type { ToolName } from "@pp/protocol";
 import type { Logger } from "../log/logger.ts";
 import { safe } from "../log/logger.ts";
 import { join } from "node:path";
@@ -51,6 +52,11 @@ export class ThreadScheduler {
           { txns: d.txns, clock: d.clock, ids: d.ids, ops: d.ops, config: d.config, onOutbound: d.onOutbound },
         ),
       );
+  }
+
+  /** The thread tools the production handler table answers (D77). */
+  registeredTools(): ToolName[] {
+    return this.tools.registered();
   }
 
   /** `int.slot_free`, or anything else that may make a thread admissible: admit now instead of at the next tick. */

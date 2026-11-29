@@ -198,7 +198,8 @@ expect:                                               # code-graded, all must ho
 judge: [M-RQ]
 ```
 
-A **T2** scenario (`tier: T2`, category `loop` for the machine's own flows) names a pp-faux script per owner instead of
+A **T3** scenario binds `models` per role (`$SUT_*` or a literal `provider/model`), may set `thinking`, and names a
+`fixture.repo` under `evals/fixtures/` that is copied into the trial's project and committed (D131, D133). A **T2** scenario (`tier: T2`, category `loop` for the machine's own flows) names a pp-faux script per owner instead of
 `models` (`faux: { coordinator: faux/coordinator.json, t1: faux/t1.json }`) and may set `config:` overrides (R-E13)
 and `skip: <reason naming an issue>`; the T2 runner and its idle rule are D126. The first ones are
 `loop-00-direct-reply` and `loop-01-delegation` (the delegation loop, 20/20 in T2).
@@ -345,6 +346,19 @@ alternating order), so its planner and report code can be borrowed as patterns.
 | Nightly | T3 full dev + the core T4 set (5, D56) on the default model; stores the baseline | Alert on Must miss or > 2σ drift |
 | pi pin change | S9 resume of sessions written by the previous pin (Fable FB28) | Required check |
 | Pre-release | Full dev + holdout, two model families, k per §5.2 | Release blocker |
+
+**Running T3 by hand (D131).** One command runs T3 scenarios on real models and records the results; it refuses to run
+unless `PP_EVAL_AUTH` names the operator's `auth.json` (each child links to it, nothing is copied, D82):
+
+```sh
+PP_EVAL_AUTH=$HOME/.pi/agent/auth.json SUT_COORD=openai-codex/gpt-6.1-terra \
+  pnpm eval:t3 --scenarios e2e-01,dd-01-status-question,g4-01-thanks-gets-reply,tr-01-readonly-research-done --k 1 --out <dir>
+```
+
+`SUT_FAST` and `SUT_STRONG` default to `SUT_COORD`; `--scenarios` defaults to that gate set (D133). `<dir>` gets one
+directory per trial (`result.json` with pass/fail per predicate, tokens, cost and duration; `trace.jsonl`; the rpc
+logs) and `results.json` with pass@1 and pass^k per scenario, ready to paste into the milestone issue. `pnpm check`
+never runs it, and `evals/test/t3-dry-run.t2.test.ts` runs the same path on pp-faux.
 
 Secrets for real-model runs live only in the CI runner's `auth.json` (D33); fork PRs get T1-T2 only.
 
