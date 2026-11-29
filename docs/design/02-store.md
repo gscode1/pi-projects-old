@@ -220,9 +220,15 @@ section). Signatures are owned by 04; semantics here:
 
 | Method | When (01) | Local effect | Operation kind |
 |---|---|---|---|
-| `prepare(thread, base)` → `{kind, cwd, branch, base_sha, base_dirty, dirty_count}` | `worktree`: started by `thread_start` (T1) as projectd's own operation `sys:worktree_create:<tid>`; `base_sha` and `base_dirty` are read before the tool's transaction, so they return to the caller at once while the add runs (D68); `shared`: lease taken at admission (T2); `none`: no-op (row only) | worktree add / lease row | `worktree_create` |
-| `collect(thread, {push})` → `{head_sha, snapshot_sha?, pushed_sha?}` | every terminal state (O1, O2, T24), **after** `int.reaped`; its `worktree_snapshot` op is inserted `pending` in the terminal transaction (D67); `push` only on `pp deliver` or `deliver.push=true` (D39) | snapshot commit; then `git push <remote> <branch>` by projectd (D34, D39) | `worktree_snapshot`, `branch_push` |
-| `cleanup(thread, {delete_branch})` | `close` (T27: operator, coordinator, or `tm.retention` auto-close), superseded parent | worktree remove + prune | `worktree_remove` |
+| `inspect(thread, base)` → `{kind, cwd, branch, base_sha, base_dirty, dirty_count}` | before `thread_start`'s transaction (D68): reads only, so `base_sha` and `base_dirty` return to the caller at once while the add runs later | `git rev-parse`, `git status` | — |
+| `prepare(intent)` | `worktree`: projectd's own operation `sys:worktree_create:<tid>`, inserted `pending` by `thread_start` (T1) and run after it returns; `shared`: lease row taken in the T2 admission transaction (D101, not a provider call); `none`: no-op (row only) | worktree add (repairs a partial add) | `worktree_create` |
+| `snapshot(intent)` → `{head_sha, snapshot_sha?, skipped?}` | every terminal state (O1, O2, T24), **after** `int.reaped`; its op is inserted `pending` in the terminal transaction (D67) | snapshot commit | `worktree_snapshot` |
+| `push(intent)` → `{pushed_sha}` | only on `pp deliver` or `deliver.push=true` on `done` (D39); intent `{remote, branch, sha}` takes the sha the snapshot recorded | `git push <remote> <sha>:refs/heads/<branch>` by projectd (D34) | `branch_push` |
+| `cleanup(intent)` | `close` (T27: operator, coordinator, or `tm.retention` auto-close), superseded parent | worktree remove (never forced) + prune | `worktree_remove` |
+| `probe(op)` | startup step 6 (§4) | the probes of §4 step 6 | — |
+
+"`collect`" in 01 and below names the terminal pair: `snapshot`, then `push` when D39 allows it (D100). Every method
+takes the intent its operation row recorded in Txn 1, so a re-run repeats exactly the recorded effect.
 
 The child only ever sees `cwd`; it reaches the store, files and memory only through the agent stream (D24).
 
@@ -263,7 +269,7 @@ The child only ever sees `cwd`; it reaches the store, files and memory only thro
   `files/<thread-id>/` is kept for the life of the project.
 - **Push (D34).** Threads get no `SSH_AUTH_SOCK` by default (03 §2.1), so projectd pushes the deliverable branch
   itself, from its own environment, only when the operator runs `pp deliver <thread>` or the project sets `deliver.push=true` (D39, default false; never on plain `done`): external operation `branch_push` with intent `{remote, branch,
-  sha}`, a plain (non-force) `git -c core.hooksPath=/dev/null push <remote> <branch>:<branch>`; `pp deliver` first
+  sha}`, a plain (non-force) `git -c core.hooksPath=/dev/null push <remote> <sha>:refs/heads/<branch>` of exactly the intent's sha; `pp deliver` first
   prints the diff stat against the base, warns when the snapshot was skipped by the cap ("N uncommitted files not
   included"), and asks before pushing (04 §5); it works on `done` and on `closed` threads whose branch exists
   (04 §5). Reconciled by
@@ -273,7 +279,8 @@ The child only ever sees `cwd`; it reaches the store, files and memory only thro
 - **Linked follow-up (D11).** A new thread has `parent_thread_id` set. It gets a new branch from the parent's tip and a
   new worktree. The parent's worktree becomes `superseded` and is removed, because its branch holds everything.
 - **Cleanup.** The worktree is removed (`git worktree remove`, which is clean after the snapshot, then
-  `git worktree prune`) when the thread is `closed`: by the operator or coordinator, or automatically
+  `git worktree prune`; never forced: a worktree left dirty by a capped snapshot fails the op, is kept, and the
+  operator gets a notice, D102) when the thread is `closed`: by the operator or coordinator, or automatically
   `workspace.retention_days` (7) after a terminal state (01 T27, `tm.retention`). Only `pp thread close --delete-branch` deletes the branch. Unknown dirs: §4 step 7.
 
 ## 6. Topology (D8)

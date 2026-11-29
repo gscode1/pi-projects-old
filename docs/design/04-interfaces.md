@@ -293,25 +293,36 @@ interface ChildHost {
   describeGroup(pid: number): Promise<ShellGroup | null>; // leader start + boot id, used at shell_start
   scanOrphans(agentsDir: string): Promise<{ runId: string; identity: ChildIdentity }[]>;  // best effort, 03 §1.1
 }
-interface Workspace { kind: "worktree" | "shared" | "none"; cwd: string; branch?: string; baseSha?: string;
+type WorkspaceKind = "worktree" | "shared" | "none";
+interface WorkspacePlan { kind: WorkspaceKind; cwd: string; branch?: string; baseRef?: string; baseSha?: string;
   baseDirty: boolean; dirtyCount: number }                                   // D27: warn, never refuse
-interface CollectResult { headSha?: string; snapshotSha?: string; pushedSha?: string; pushError?: string }
+// Intents are what the operation row records in Txn 1 (02 §1.4); every effect takes its intent (D100).
+interface CreateIntent { threadId: string; path: string; branch: string; baseSha: string }        // worktree_create
+interface SnapshotIntent { threadId: string; path: string; branch: string; maxFiles: number; maxBytes: number }
+interface RemoveIntent { threadId: string; path: string; branch: string; deleteBranch: boolean }  // worktree_remove
+interface PushIntent { threadId: string; remote: string; branch: string; sha: string }            // branch_push
+interface SnapshotResult { headSha: string; snapshotSha?: string; skipped?: { files: number; bytes: number } }
+type ProbeOp = { kind: "worktree_create"; opId: string; intent: CreateIntent }
+  | { kind: "worktree_snapshot"; opId: string; intent: SnapshotIntent }
+  | { kind: "worktree_remove"; opId: string; intent: RemoveIntent }
+  | { kind: "branch_push"; opId: string; intent: PushIntent };
 interface WorkspaceProvider {
-  prepare(t: { threadId: string; type: ThreadType; slug: string }, base: { ref?: string; followsBranch?: string },
-    opId: string): Promise<Workspace>;                                              // never refuses a dirty base
-  lease(threadId: string): Promise<"granted" | "busy">;                             // `shared` at admission (T2)
-  collect(threadId: string, opts: { push: boolean; remote?: string }, opIds: { snapshot: string; push?: string })
-    : Promise<CollectResult>;
-  cleanup(threadId: string, opts: { deleteBranch: boolean }, opId: string): Promise<void>;
-  probe(op: { kind: "worktree_create" | "worktree_snapshot" | "worktree_remove" | "branch_push"; intent: unknown })
-    : Promise<"done" | "not_done" | "unknown">;           // reconcilers, 02 §4 step 6; "unknown" → uncertain
+  inspect(t: { threadId: string; type: ThreadType; title: string }, base: { ref?: string; followsBranch?: string })
+    : Promise<WorkspacePlan>;                              // reads only, before thread_start's Txn 1 (D68)
+  prepare(intent: CreateIntent, opId: string): Promise<void>;   // worktree add; repairs a partial add (D68)
+  snapshot(intent: SnapshotIntent, opId: string): Promise<SnapshotResult>;  // after int.reaped (D67); `PP-Op:` trailer
+  push(intent: PushIntent, opId: string): Promise<{ pushedSha: string }>;   // plain push of `sha` (D34, D39)
+  cleanup(intent: RemoveIntent, opId: string): Promise<void>;  // remove (never forced) + prune; branch kept unless asked
+  probe(op: ProbeOp): Promise<"done" | "not_done" | "unknown">;  // reconcilers, 02 §4 step 6; "unknown" → uncertain
 }
+// The `shared` lease is not a provider method: it is the `workspaces` row taken inside the T2 admission transaction
+// (`leaseShared`, D101). projectd's workspace operations (`WorkspaceService`) own the rows and the brackets.
 ```
 
 Local semantics (binding, by reference): `LocalChildHost` = 03 §1.1-§1.4, §3.1, §4.0-§4.4 (identity check before
 every signal; historical leaderless groups never signalled; EOF on `agent` raises `rpc.exit` after `isAlive`).
-`LocalWorkspaceProvider` = 02 §5: every git call with `core.hooksPath=/dev/null`; deterministic names (path, branch,
-`PP-Op:` trailer) make each method idempotent per `opId`; never force-push; `push` is requested only when D39 allows
+`LocalWorkspaceProvider` = 02 §5: every git call with `core.hooksPath=/dev/null` and no inherited `GIT_*` variable;
+deterministic names (path, branch, `PP-Op:` trailer) make each method idempotent per `opId`; never force-push; `push` is requested only when D39 allows
 it (`deliver.push=true` on `done`, or `pp deliver`). Both are called outside transactions, bracketed by 02 §1.4
 operation rows. `ChildBackend` is the RPC-level interface over a `SpawnResult` (`prompt`, `abort`, `clear_queue`,
 `get_state`, `get_session_stats`, event stream); `RpcBackend` implements it for pi, `FakeBackend` for T1 (P66 naming).
