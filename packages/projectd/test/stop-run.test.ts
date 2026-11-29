@@ -208,6 +208,19 @@ describe("wait successors (T13)", () => {
     expect(r.s.db.prepare("SELECT count(*) AS n FROM decisions").get()).toEqual({ n: 0 });
   });
 
+  it("wait:waiting_coordinator and wait:waiting_timer commit like the others (one behaviour for all four states)", async () => {
+    for (const state of ["waiting_coordinator", "waiting_timer"] as const) {
+      const r = rig();
+      const { b, actor } = await live(r);
+      await actor.stopRun({ kind: "wait", state, cause: "x" });
+      await r.settle();
+      b.emit({ type: "agent_settled", aborted: true });
+      await r.settle();
+      expect(row(r)).toMatchObject({ state, state_cause: "x", restarts_used: 0 });
+      expect(r.runs("t1")[0]).toMatchObject({ run_state: "ended" });
+    }
+  });
+
   it("a wait whose abort never settles still lands: the process ends at the abort deadline", async () => {
     const r = rig();
     const { actor } = await live(r);

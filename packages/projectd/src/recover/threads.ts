@@ -9,7 +9,10 @@ import { writeAudit } from "../audit/audit.ts";
 import type { Clock } from "../clock/index.ts";
 import type { ChildHost, OrphanChild } from "../host/types.ts";
 import type { IdGen } from "../ids.ts";
+import { parseSuccessor, type StopSuccessor } from "../actor/action.ts";
 import { settleDispatch } from "../inbox/settle.ts";
+import { applyResume, applyStopDecision, applyWait, type SuccessorEnv } from "../restart/successor.ts";
+import type { RunEndPolicy } from "../thread/run-end.ts";
 import { postOperator } from "../inbox/posts.ts";
 import type { Db } from "../store/db.ts";
 import type { Txns } from "../store/txn.ts";
@@ -31,6 +34,11 @@ export interface RecoverThreadsDeps {
   agentsDir: string;
   push?: () => boolean;
   onOutbound?: () => void;
+  /**
+   * What a finished `stop_run` commits (`restart/successor.ts`): without it a stalled thread whose stop never finished
+   * only goes back to `ready`, uncounted. `runEnd` applies a `finalize` (the run had an accepted report, T14).
+   */
+  successor?: { env: SuccessorEnv; runEnd?: RunEndPolicy; digest: { windowMs: number; maxHints: number } };
   /** Called with each run id once its recovery transaction has committed (tests, the log). */
   onRun?: (runId: string, outcome: RunOutcome) => void;
 }
@@ -160,9 +168,13 @@ function closeRun(
   }
 
   // 02 §4 step 5: open dispatches and deliveries `interrupted`, their events `queued` without `attempts + 1` (D61).
-  const dispatches = db
-    .prepare("SELECT id FROM dispatches WHERE thread_run_id = ? AND settled_at IS NULL ORDER BY started_at, id")
-    .all(r.id) as { id: string }[];
+  const action = stopSuccessor(r.pending_action);
+  const reported = action?.kind === "finalize" ? acceptedDispatch(db, r.id) : undefined;
+  const dispatches = (
+    db
+      .prepare("SELECT id FROM dispatches WHERE thread_run_id = ? AND settled_at IS NULL ORDER BY started_at, id")
+      .all(r.id) as { id: string }[]
+  ).filter((x) => x.id !== reported?.id);
   for (const x of dispatches)
     settleDispatch(ctx, { dispatchId: x.id, cause: "restart", deadAfterAttempts: d.deadAfterAttempts });
   db.prepare(
@@ -175,15 +187,67 @@ function closeRun(
 
   let resumed = false;
   if (thread !== undefined && (thread.state === "running" || thread.state === "stalled")) {
-    // Step 9: an interrupted run resumes ahead of new starts (`ready` is admitted before `queued`, T2). A `stop_run`
-    // that was waiting for its successor is applied as a plain resume (D152): the stop already settled its dispatch.
+    // Step 9: an interrupted run resumes ahead of new starts (`ready` is admitted before `queued`, T2).
     if (thread.state === "running") {
       transitionThread(db, clock, { threadId: thread.id, row: "T10", to: "stalled", cause: "projectd_restart" });
     }
-    transitionThread(db, clock, { threadId: thread.id, row: "T13", to: "ready", cause: "projectd_restart" });
-    resumed = true;
+    const th = { id: thread.id, seq: thread.seq, type: thread.type };
+    const s = d.successor;
+    // A `stop_run` that had not committed its successor is finished here with the real handling (D148, D149): a
+    // counted resume spends its restart (P10), a wait goes where the rung said, a finalize applies its report.
+    if (s !== undefined && action?.kind === "resume") {
+      applyResume(s.env, db, th, action);
+    } else if (s !== undefined && action?.kind === "wait") {
+      applyWait(s.env, db, th, action);
+    } else if (s !== undefined && action?.kind === "finalize" && reported !== undefined && s.runEnd !== undefined) {
+      const decision = s.runEnd({
+        db,
+        clock,
+        ids: d.ids,
+        threadId: th.id,
+        runId: r.id,
+        dispatchId: reported.id,
+        runGen: reported.run_gen,
+        toolEnds: 0,
+        builtinToolEnds: 0,
+        progress: false,
+        lastStop: null,
+        deadAfterAttempts: d.deadAfterAttempts,
+        digest: s.digest,
+        seq: th.seq,
+      });
+      // The process is gone, so a continuation (O4) waits for the next admission; anything else applies as it would.
+      if (decision.next === "dispatch") {
+        transitionThread(db, clock, { threadId: th.id, row: "T14", to: "ready", cause: "finalize" });
+      } else {
+        applyStopDecision(s.env, db, th, "T14", decision);
+      }
+    } else {
+      transitionThread(db, clock, { threadId: thread.id, row: "T13", to: "ready", cause: "projectd_restart" });
+    }
+    resumed = getThread(db, thread.id)?.state === "ready";
   }
   return { threadId: r.thread_id, verdict, resumed };
+}
+
+/** `stop_run:<successor>` as the previous projectd claimed it; null for any other action (or none). */
+function stopSuccessor(pending: string | null): StopSuccessor | null {
+  if (pending === null || !pending.startsWith("stop_run:")) return null;
+  try {
+    return parseSuccessor(pending.slice("stop_run:".length));
+  } catch {
+    return null;
+  }
+}
+
+/** The dispatch of the run whose report was accepted (T-report, D122), if any. */
+function acceptedDispatch(db: Db, runId: string): { id: string; run_gen: number } | undefined {
+  return db
+    .prepare(
+      `SELECT d.id, d.run_gen FROM dispatches d JOIN reports rp ON rp.id = d.report_id
+       WHERE d.thread_run_id = ? AND rp.accepted = 1 ORDER BY d.run_gen DESC LIMIT 1`,
+    )
+    .get(runId) as { id: string; run_gen: number } | undefined;
 }
 
 /** After a failed admission the thread waits this long before the next try. */

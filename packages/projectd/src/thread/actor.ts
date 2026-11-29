@@ -45,11 +45,12 @@ import { prepareSpawn, type TestSpawnHooks } from "../host/spawn-spec.ts";
 import type { ChildHost, ChildIdentity, ExitInfo, SpawnResult } from "../host/types.ts";
 import { clearFaultOnProgress, classifyProviderStop, faultClass } from "../restart/provider.ts";
 import { callsSinceCheckpoint, renderResumeCalls, threadRunIds } from "../restart/calls.ts";
+import { applyResume, applyStopDecision, applyWait, type SuccessorEnv } from "../restart/successor.ts";
 import { reapable, settleShellRows } from "../restart/shell-rows.ts";
 import { FREE_RESUME_RUNGS, madeProgress, resumeIsFree, resumeWaitMs } from "../restart/waits.ts";
 import type { Operations } from "../ops/operations.ts";
 import type { IdGen } from "../ids.ts";
-import { addHint, type DigestLimits } from "../inbox/digest.ts";
+import type { DigestLimits } from "../inbox/digest.ts";
 import { commitDispatch, type CommittedDispatch, type DispatchMode, selectThreadEvents } from "../inbox/dispatch.ts";
 import { enqueueEvent, type InboxContext } from "../inbox/events.ts";
 import { postOperator } from "../inbox/posts.ts";
@@ -1156,15 +1157,7 @@ export class ThreadActor {
 
   /** The thread's transition for a run-end decision to stop the child, with its card (T9, T14). */
   private applyStop(db: Db, row: "T9" | "T14", decision: Extract<RunEndDecision, { next: "stop" }>): void {
-    transitionThread(db, this.d.clock, {
-      threadId: this.threadId,
-      row,
-      to: decision.to,
-      cause: decision.cause,
-      coordinatorExpiryMs: this.d.config.durationMs("waits.coordinator_expiry"),
-      ...(decision.readyAt === undefined ? {} : { readyAt: decision.readyAt }),
-    });
-    if (decision.card !== undefined) this.waitCard(db, decision.card);
+    applyStopDecision(this.successorEnv(), db, this.me, row, decision);
   }
 
   /** Step 4 for a stop: the process ends, then the successor commits at the reap (`int.action_done`). */
@@ -1287,70 +1280,21 @@ export class ThreadActor {
     }
   }
 
-  /** T13 `wait:ready` (respawn on the next admission) or T12 when a counted resume has no budget left (01 §3.6). */
-  private resume(db: Db, s: { rung: string; counted: boolean }): void {
-    const { clock, config } = this.d;
-    const t = getThread(db, this.threadId);
-    if (t === undefined || t.state !== "stalled") return; // a cancel or another decision got there first (D71)
-    const budget = config.number(`limits.${this.a.type}.restart_budget`);
-    if (s.counted && t.restarts_used >= budget) {
-      transitionThread(db, clock, {
-        threadId: this.threadId,
-        row: "T12",
-        to: "failed",
-        cause: `restart_budget:${s.rung}`,
-      });
-      postOperator(this.postCtx(db), {
-        kind: "notice",
-        text:
-          `t${this.a.seq} failed: its process kept failing (${s.rung}; ${t.restarts_used} restarts used). ` +
-          `Restart it with \`pp thread restart t${this.a.seq}\` or ask the coordinator.`,
-      });
-      addHint(
-        this.ctx(db),
-        {
-          origin: "projectd",
-          threadId: this.threadId,
-          text: `t${this.a.seq} failed: restart budget used (${s.rung}).`,
-          flush: "failed",
-        },
-        this.digestLimits(),
-      );
-      return;
-    }
-    if (s.counted) db.prepare("UPDATE threads SET restarts_used = restarts_used + 1 WHERE id = ?").run(this.threadId);
-    // A free resume waits 30 s, 2 min, 5 min by `free_resumes` (§3.6); the wait frees the slot.
-    const free = !s.counted && FREE_RESUME_RUNGS.includes(s.rung);
-    const used = (db.prepare("SELECT free_resumes AS n FROM threads WHERE id = ?").get(this.threadId) as { n: number })
-      .n;
-    transitionThread(db, clock, {
-      threadId: this.threadId,
-      row: "T13",
-      to: "ready",
-      cause: s.counted ? `resume:${s.rung}` : s.rung,
-      ...(free ? { readyAt: clock.wallMs() + resumeWaitMs(used) } : {}),
-    });
+  private successorEnv(): SuccessorEnv {
+    const { db, txns, clock, ids, config, ops, onOutbound } = this.d;
+    return { db, txns, clock, ids, config, ops, onOutbound };
   }
 
-  /** `wait:<state,cause>` at the reap (T13): the thread goes where the rung said, with a card for the operator. */
+  private get me() {
+    return { id: this.threadId, seq: this.a.seq, type: this.a.type };
+  }
+
+  private resume(db: Db, s: { rung: string; counted: boolean }): void {
+    applyResume(this.successorEnv(), db, this.me, s);
+  }
+
   private waitState(db: Db, s: { state: WaitState; cause: string; readyAt?: number }): void {
-    const { clock, config } = this.d;
-    if (getThread(db, this.threadId)?.state !== "stalled") return; // a cancel got there first (D71)
-    transitionThread(db, clock, {
-      threadId: this.threadId,
-      row: "T13",
-      to: s.state,
-      cause: s.cause,
-      coordinatorExpiryMs: config.durationMs("waits.coordinator_expiry"),
-      ...(s.readyAt === undefined ? {} : { readyAt: s.readyAt }),
-    });
-    if (s.state === "waiting_operator") this.waitCard(db, s.cause);
-    writeAudit(db, clock, {
-      actor: "projectd",
-      action: "action_done",
-      subject: this.threadId,
-      detail: { kind: "stop_run", successor: encodeSuccessor({ kind: "wait", state: s.state, cause: s.cause }) },
-    });
+    applyWait(this.successorEnv(), db, this.me, s);
   }
 
   /**

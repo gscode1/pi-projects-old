@@ -388,6 +388,12 @@ export async function main(argv: readonly string[], env: Env): Promise<number> {
     agentsDir: paths.agents,
     push,
     onOutbound: () => opsock.notifyOutbound(),
+    successor: {
+      env: { db, txns, clock, ids, config, ops, onOutbound: () => opsock.notifyOutbound() },
+      // No workspace service yet (it is built after recovery): a finalized terminal report skips its D67 snapshot step.
+      runEnd: reportRunEnd({ config, onOutbound: () => opsock.notifyOutbound() }),
+      digest: { windowMs: config.durationMs("digest.window"), maxHints: config.number("digest.max_hints") },
+    },
   });
   db.prepare("UPDATE project SET safe = ? WHERE id = 1").run(boot.enterSafe ? 1 : 0);
   logger.info("recovered", { ...recovery });
