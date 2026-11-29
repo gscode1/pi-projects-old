@@ -8,7 +8,7 @@ import { parseDuration, PpError, type ToolArgs, type ToolName } from "@pp/protoc
 import type { Clock } from "../clock/index.ts";
 import type { EffectiveConfig } from "../config/load.ts";
 import type { IdGen } from "../ids.ts";
-import { enqueueEvent } from "../inbox/events.ts";
+import { addHint, type DigestLimits } from "../inbox/digest.ts";
 import type { Operations } from "../ops/operations.ts";
 import type { Db } from "../store/db.ts";
 import type { Txns } from "../store/txn.ts";
@@ -47,6 +47,13 @@ export function proposalTtlMs(config: EffectiveConfig | undefined): number {
 }
 
 type Args = Readonly<Record<string, unknown>>;
+
+/** `digest.window` / `digest.max_hints` (live), with the 04 §6 defaults when no config is given. */
+function digestLimits(config: EffectiveConfig | undefined): DigestLimits {
+  return config === undefined
+    ? { windowMs: parseDuration("5m"), maxHints: 10 }
+    : { windowMs: config.durationMs("digest.window"), maxHints: config.number("digest.max_hints") };
+}
 
 const opCall = (c: MemoryCaller, tool: ToolName, args: Args) => ({
   scope: c.scope,
@@ -149,24 +156,19 @@ export function proposeFact(env: MemoryEnv, c: MemoryCaller, args: ToolArgs<"pro
         `INSERT INTO proposals (id, thread_id, key, value, reason, status, op_id, created_at)
          VALUES (?, ?, ?, ?, ?, 'open', ?, ?)`,
       ).run(id, c.actor, args.key, args.value, args.evidence, opId, now);
-      enqueueEvent(
+      // A proposal is no flush trigger: it waits for the window or the hint count (01 §5.3).
+      addHint(
         { db, clock: env.clock, ids: env.ids },
         {
-          kind: "hint",
-          target: "coordinator",
           origin: "thread",
           threadId: c.actor,
-          payload: {
-            text:
-              `${c.actor} proposes memory ${args.key} = ${JSON.stringify(args.value)} (proposal ${id}; evidence: ` +
-              `${JSON.stringify(args.evidence)}). Commit it with memory_set(source_id="${id}") only if you can ` +
-              "verify it; otherwise ignore it.",
-            proposal_id: id,
-            key: args.key,
-            value: args.value,
-            evidence: args.evidence,
-          },
+          text:
+            `${c.actor} proposes memory ${args.key} = ${JSON.stringify(args.value)} (proposal ${id}; evidence: ` +
+            `${JSON.stringify(args.evidence)}). Commit it with memory_set(source_id="${id}") only if you can ` +
+            "verify it; otherwise ignore it.",
+          data: { proposal_id: id, key: args.key, value: args.value, evidence: args.evidence },
         },
+        digestLimits(env.config),
       );
       return { proposal_id: id };
     });
