@@ -52,7 +52,10 @@ function setup() {
   const call = (m: string, args: unknown) => {
     const p: ChildRequest["p"] = { tool_call_id: `c${++n}`, args, raw_args: args };
     run.terminalAccepted = false;
-    return tools.handle({ id: n, m, p });
+    const out = tools.handle({ id: n, m, p });
+    // Card handlers are synchronous; only thread_start (M4-3) may return a promise.
+    if (out instanceof Promise) throw new Error(`${m} returned a promise`);
+    return out;
   };
 
   const setState = (
