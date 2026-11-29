@@ -1,11 +1,14 @@
 import { isAbsolute } from "node:path";
 import { fileURLToPath } from "node:url";
+import { FaultSpecError, parseFaultSpec, type FaultRule } from "../fault/spec.ts";
 import { testModule } from "./sentinel.ts";
 
 testModule("__pp_test_sentinel__ hooks");
 
-/** Test-build env hooks read at startup (04 §8.2). The PP_FAULT driver arrives with M5. */
+/** Test-build env hooks read at startup (04 §8.2).  */
 export interface TestHooks {
+  /** `PP_FAULT`: the parsed fault rules (04 §8.2); empty when unset. `main.ts` installs the driver. */
+  faultRules: FaultRule[];
   /** `PP_BOOT_ID`: overrides the boot-id helper so T2 can simulate a reboot (FS-7, S17). */
   bootId: string | undefined;
   /** `PP_CLOCK=file:<path>`: the lockstep clock file (04 §8.1). */
@@ -54,5 +57,12 @@ export function readTestHooks(env: Readonly<Record<string, string | undefined>>)
     });
   const fauxDir = nonEmpty(env["PP_TEST_FAUX_DIR"]);
   if (fauxDir !== undefined && !isAbsolute(fauxDir)) throw new TestHookError("PP_TEST_FAUX_DIR must be absolute");
-  return { bootId: nonEmpty(env["PP_BOOT_ID"]), clockFile, testExtensions, fauxDir };
+  let faultRules: FaultRule[];
+  try {
+    faultRules = parseFaultSpec(env["PP_FAULT"] ?? "");
+  } catch (e) {
+    if (e instanceof FaultSpecError) throw new TestHookError(e.message);
+    throw e;
+  }
+  return { bootId: nonEmpty(env["PP_BOOT_ID"]), clockFile, testExtensions, fauxDir, faultRules };
 }

@@ -2,6 +2,7 @@
 // Txn 1 (intent) → effect outside any transaction → Txn 2 (outcome). The four boundaries are the fault points of
 // 04 §8.2 (`PP_FAULT=<op>:<boundary>`), so every bracket names its 02 §7.1 row kind.
 
+import { fault } from "../fault/index.ts";
 import type { Db } from "./db.ts";
 
 /** The 02 §7.1 row kinds usable in `PP_FAULT` (04 §8.2). */
@@ -31,7 +32,7 @@ export type TxnOp = (typeof TXN_OPS)[number];
 export const BOUNDARIES = ["before_txn1", "after_txn1", "after_effect", "after_txn2"] as const;
 export type Boundary = (typeof BOUNDARIES)[number];
 
-/** Called at every boundary; the test build's fault driver (M5) acts on it, the release build passes none. */
+/** Observes every boundary (T1 tests); the `PP_FAULT` driver is `fault.at`, wired in `boundary()` below. */
 export type BoundaryHook = (op: TxnOp, boundary: Boundary) => void;
 
 /**
@@ -70,9 +71,21 @@ export class Txns {
 
   /** One `BEGIN IMMEDIATE` transaction for a DB-only row of 02 §7.1 (fault points before_txn1 / after_txn1). */
   tx<T>(op: TxnOp, fn: (db: Db) => T): T {
-    this.hook?.(op, "before_txn1");
+    this.boundary(op, "before_txn1");
     const out = this.run(fn);
-    this.hook?.(op, "after_txn1");
+    this.boundary(op, "after_txn1");
+    return out;
+  }
+
+  /** The effect finished; fires `after_effect` for an external effect that runs outside `external` (04 §8.2). */
+  afterEffect(op: TxnOp): void {
+    this.boundary(op, "after_effect");
+  }
+
+  /** Txn 2 of an operation whose Txn 1 was a separate `tx` call: fires only `after_txn2`. */
+  txn2<T>(op: TxnOp, fn: (db: Db) => T): T {
+    const out = this.run(fn);
+    this.boundary(op, "after_txn2");
     return out;
   }
 
@@ -83,15 +96,23 @@ export class Txns {
   ): Promise<R> {
     const intent = this.tx(op, steps.txn1);
     const effect = await steps.effect(intent);
-    this.hook?.(op, "after_effect");
-    const out = this.run((db) => steps.txn2(db, effect, intent));
-    this.hook?.(op, "after_txn2");
-    return out;
+    this.boundary(op, "after_effect");
+    return this.txn2(op, (db) => steps.txn2(db, effect, intent));
+  }
+
+  private boundary(op: TxnOp, b: Boundary): void {
+    this.hook?.(op, b);
+    if (__PP_TEST__) fault.at(`${op}:${b}`);
   }
 
   private run<T>(fn: (db: Db) => T): T {
     try {
-      return this.db.transaction(() => fn(this.db)).immediate();
+      return this.db
+        .transaction(() => {
+          if (__PP_TEST__) fault.beforeStoreWrite();
+          return fn(this.db);
+        })
+        .immediate();
     } catch (err) {
       if (classifyStoreError(err) === "write_failed") {
         throw new StoreWriteError(String((err as { code: unknown }).code), err);

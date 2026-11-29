@@ -120,6 +120,11 @@ export async function main(argv: readonly string[], env: Env): Promise<number> {
     try {
       const hooks = readTestHooks(env);
       bootIdOverride = hooks.bootId;
+      if (hooks.faultRules.length > 0) {
+        const { installFaultDriver } = await import("./fault/index.ts");
+        const { FaultDriver } = await import("./fault/driver.ts");
+        installFaultDriver(new FaultDriver(hooks.faultRules));
+      }
       testSpawn = { testExtensions: hooks.testExtensions, fauxDir: hooks.fauxDir };
       if (hooks.clockFile !== undefined) {
         const { FileClock } = await import("./testing/clock-file.ts");

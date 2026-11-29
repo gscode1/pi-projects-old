@@ -12,6 +12,7 @@
 
 import { existsSync, readFileSync } from "node:fs";
 import { parseDuration, type Payload, TOOLS } from "@pp/protocol";
+import { fault } from "../fault/index.ts";
 import { AgentChannel } from "../agent/channel.ts";
 import type { HandshakeExpect, HandshakeResult, WelcomeBody } from "../agent/handshake.ts";
 import { type LaunchContract, launchContract, launchHandshake } from "../agent/launch-check.ts";
@@ -412,6 +413,8 @@ export class ThreadActor {
       (res) => void this.enqueue("rpc.prompt", () => this.onPromptResult(child, run, res)),
       () => undefined,
     );
+    // The stdin write is issued: the 02 §7.1 "Dispatch" effect boundary (04 §8.2).
+    if (__PP_TEST__) fault.at("dispatch:after_effect");
   }
 
   private onPromptResult(child: Child, run: Run, res: CommandResult): Promise<void> | void {

@@ -11,6 +11,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { parseDuration, type Payload, ROLE_TOOLS, type ToolName } from "@pp/protocol";
+import { fault } from "../fault/index.ts";
 import { AgentChannel } from "../agent/channel.ts";
 import { isOverflowStop, rotationFor } from "../agent/compaction.ts";
 import type { HandshakeExpect, HandshakeResult, WelcomeBody } from "../agent/handshake.ts";
@@ -463,6 +464,8 @@ export class CoordinatorActor {
       // A closed channel: the child is dying (03 §3.1); its exit or EOF is handled as such.
       () => undefined,
     );
+    // The stdin write is issued: the 02 §7.1 "Dispatch" effect boundary (04 §8.2).
+    if (__PP_TEST__) fault.at("dispatch:after_effect");
   }
 
   private onPromptResult(child: Child, run: Run, res: CommandResult): Promise<void> | void {

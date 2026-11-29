@@ -55,6 +55,7 @@ describe("PP_CLOCK lines (04 §8.1)", () => {
     expect(h.fauxDir).toBe("/tmp/faux");
     expect(readTestHooks({})).toEqual({
       bootId: undefined,
+      faultRules: [],
       clockFile: undefined,
       testExtensions: [],
       fauxDir: undefined,
