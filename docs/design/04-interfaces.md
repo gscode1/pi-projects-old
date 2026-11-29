@@ -464,6 +464,7 @@ cost.project_cap`; `bash.default_timeout ≤ limits.code.per_tool − 1m` (only 
 | `faults.provider_down_children` / `.window` / `.probe_backoff` | `2` / `10m` / `["1m","2m","5m","10m"]` (the last step repeats, D64) | live | D20, 01 §2.3 |
 | `faults.provider_down_consecutive` | `2` (one child, consecutive provider-error stops without progress) | live | D20, 01 §2.3 |
 | `safe.crash_starts` / `safe.crash_window` | `3` / `30m` | restart | 02 §4 |
+| `safe.retry` | `30s` | restart | 02 §4 store-failure write retry (D154) |
 | `stop.clear_queue` / `.abort` / `.term_grace` / `.reap_confirm` / `.unkillable_after` / `.stdin_close` | `5s` / `30s` / `10s` / `5s` / `60s` / `10s` | live | 01 §3.5, D38 |
 | `clock.gap_threshold` / `clock.tick` | `30s` / `30s` | restart | 01 §6 |
 | `workspace.push_remote` | `"origin"` if present, else `"none"`; used only by `pp deliver` or `deliver.push=true` (D39) | live | 02 §5 |
