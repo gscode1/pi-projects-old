@@ -18,7 +18,9 @@ import { enqueueEvent } from "../src/inbox/events.ts";
 import { processStartMs } from "../src/os/proc.ts";
 import { openProjectDb } from "../src/store/db.ts";
 import type { TestProject } from "../src/testing/project.ts";
-import { alive, daemonProject, rows, sleep, startProjectd, until } from "./daemon-t2.ts";
+import { createTestProject } from "../src/testing/project.ts";
+import { tempDir } from "./helpers.ts";
+import { alive, rows, sleep, startProjectd, until } from "./daemon-t2.ts";
 
 const REPLY = terminal("reply", { event_ids: "$delivered", text: "all done", kind: "info" }, "r0");
 const DONE = terminal("report", { kind: "done", summary: "finished" }, "d1");
@@ -93,7 +95,7 @@ describe("FS-7: stale pgid and stale lock after a simulated reboot (PP_BOOT_ID)"
     "a recorded identity from another boot is never signalled; the runs end stale and the thread resumes",
     { timeout: 90_000 },
     async () => {
-      const project = daemonProject("pp-fs7-", { toml: FAST });
+      const project = createTestProject(tempDir("pp-fs7-"), { toml: FAST });
       project.writeScript("t1", { steps: [DONE] });
       // The old daemon dies without releasing anything (kill -9): its lock file stays behind, its boot row is unclean.
       const old = await startProjectd(project, { PP_BOOT_ID: "boot-old" });
@@ -135,7 +137,7 @@ describe("FS-7: stale pgid and stale lock after a simulated reboot (PP_BOOT_ID)"
 
 describe("FS-15: an operator message during startup recovery", () => {
   it("is stored at once and answered once recovery is done", { timeout: 90_000 }, async () => {
-    const project = daemonProject("pp-fs15-", {
+    const project = createTestProject(tempDir("pp-fs15-"), {
       toml: `${FAST}[stop]\nterm_grace = "3s"\n`,
     });
     project.writeScript("coordinator", { steps: [REPLY] });
@@ -179,7 +181,7 @@ describe("FS-16: disk full outside SQLite (PP_FAULT …:enospc), real daemon", (
     "files_put:after_effect: the thread gets a tool error, and the next start settles the pending op; nothing is lost",
     { timeout: 90_000 },
     async () => {
-      const project = daemonProject("pp-fs16b-", { toml: FAST });
+      const project = createTestProject(tempDir("pp-fs16b-"), { toml: FAST });
       project.writeScript("coordinator", {
         steps: [tool("thread_start", { title: "Write", type: "readonly", brief: "Write." }, "s1"), REPLY],
       });
@@ -227,7 +229,7 @@ describe("safe mode on a store failure (PP_FAULT …:sqlite_full)", () => {
       await new Promise<void>((r) => ntfy.listen(0, "127.0.0.1", r));
       onTestFinished(() => void ntfy.close());
       const port = (ntfy.address() as AddressInfo).port;
-      const project = daemonProject("pp-safe-", {
+      const project = createTestProject(tempDir("pp-safe-"), {
         toml:
           `${FAST}[safe]\nretry = "3s"\n` +
           `[channels.ntfy]\nenabled = true\nurl = "http://127.0.0.1:${port}"\ntopic = "t0pic"\n`,

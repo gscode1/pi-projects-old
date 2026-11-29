@@ -6,7 +6,9 @@ import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { terminal, tool } from "@pp/faux/script";
 import { describe, expect, it } from "vitest";
-import { alive, daemonProject, rows, startProjectd, until } from "./daemon-t2.ts";
+import { createTestProject } from "../src/testing/project.ts";
+import { tempDir } from "./helpers.ts";
+import { alive, rows, startProjectd, until } from "./daemon-t2.ts";
 
 const REPLY = terminal("reply", { event_ids: "$delivered", text: "all done", kind: "info" }, "r0");
 const START = tool("thread_start", { title: "Read the docs", type: "readonly", brief: "Read them." }, "s1");
@@ -20,7 +22,7 @@ const CASES = [
 
 describe("FS-3: kill -9 between effect and commit", () => {
   it.each(CASES)("PP_FAULT=$point", { timeout: 90_000 }, async (c) => {
-    const project = daemonProject("pp-fs3-");
+    const project = createTestProject(tempDir("pp-fs3-"));
     // pp-faux's cursor survives a respawn, so the second process goes on with the next step: each call that may be
     // killed is scripted twice, and the second is the redelivery whose identity must find the first (02 §2).
     project.writeScript("coordinator", { steps: c.thread ? [START, START, REPLY] : [REPLY, REPLY] });

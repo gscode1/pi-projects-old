@@ -2,23 +2,11 @@
 // same state dir (the fault suite FS-3/7/15/16, M5-5): start, wait for the socket, read the store read-only, poll.
 
 import { type ChildProcess, spawn } from "node:child_process";
-import { mkdirSync } from "node:fs";
-import { join } from "node:path";
 import { OperatorClient, socketPathFor } from "@pp/cli/client";
 import Database from "better-sqlite3";
-import { randomUUID } from "node:crypto";
 import { inject, onTestFinished } from "vitest";
 import { realClock } from "../src/clock/index.ts";
-import { createTestProject, type TestProject, type TestProjectConfig } from "../src/testing/project.ts";
-import { tempDir } from "./helpers.ts";
-
-/**
- * A throwaway project with its own id: the operator socket path is keyed by it (macOS: under TMPDIR), so two test
- * files that each run a daemon at the same time would otherwise share `t2` and collide.
- */
-export function daemonProject(prefix: string, config: TestProjectConfig = {}): TestProject {
-  return createTestProject(tempDir(prefix), { ...config, projectId: `d${randomUUID().slice(0, 8)}` });
-}
+import type { TestProject } from "../src/testing/project.ts";
 
 export interface DaemonRun {
   child: ChildProcess;
@@ -30,9 +18,8 @@ export interface DaemonRun {
 }
 
 export function daemonEnv(project: TestProject, extra: Record<string, string> = {}): Record<string, string> {
-  const env = { ...project.env, XDG_RUNTIME_DIR: join(project.dir, "run"), ...extra };
-  mkdirSync(env["XDG_RUNTIME_DIR"] as string, { recursive: true, mode: 0o700 });
-  return env;
+  // The per-project TMPDIR and XDG_RUNTIME_DIR (the socket dir) come from `createTestProject`.
+  return { ...project.env, ...extra };
 }
 
 /** Starts `projectd --project <id>` and resolves once the operator socket listens (step 11), or once it died. */
