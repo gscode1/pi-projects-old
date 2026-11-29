@@ -20,8 +20,8 @@ function docDdl(): { project: string; index: string } {
   return { project: sql.slice(0, cut).trimEnd(), index: sql.slice(cut).trimEnd() };
 }
 
-const v2: Migration = {
-  version: 2,
+const v3: Migration = {
+  version: 3,
   name: "test",
   sql: "CREATE TABLE extra (x INTEGER) STRICT;",
   up: (db) => db.prepare("INSERT INTO meta (k, v) VALUES ('migrated', 'yes')").run(),
@@ -44,7 +44,7 @@ describe("store DDL v1 (02 §7)", () => {
   it("empty → v1, reopen, quick_check, pragmas", () => {
     const s = fresh();
     const first = openProjectDb(s.path, s.backups, s.clock);
-    expect([first.fromVersion, first.toVersion, first.backup]).toEqual([0, 1, undefined]);
+    expect([first.fromVersion, first.toVersion, first.backup]).toEqual([0, 2, undefined]);
     const tables = first.db.prepare("SELECT count(*) AS n FROM sqlite_master WHERE type = 'table'").get() as {
       n: number;
     };
@@ -52,7 +52,7 @@ describe("store DDL v1 (02 §7)", () => {
     first.db.close();
 
     const again = openProjectDb(s.path, s.backups, s.clock);
-    expect([again.fromVersion, again.toVersion]).toEqual([1, 1]);
+    expect([again.fromVersion, again.toVersion]).toEqual([2, 2]);
     const db = again.db;
     expect(db.pragma("quick_check", { simple: true })).toBe("ok");
     expect(db.pragma("journal_mode", { simple: true })).toBe("wal");
@@ -83,30 +83,30 @@ describe("store DDL v1 (02 §7)", () => {
 
   it("backs up by VACUUM INTO before a migration, in one transaction with user_version; keeps the last 3", () => {
     const s = fresh();
-    const v1 = openProjectDb(s.path, s.backups, s.clock).db;
+    const v1 = openProjectDb(s.path, s.backups, s.clock, PROJECT_MIGRATIONS.slice(0, 2)).db;
     v1.prepare("INSERT INTO meta (k, v) VALUES ('before', '1')").run();
     v1.close();
 
-    const r = openProjectDb(s.path, s.backups, s.clock, [...PROJECT_MIGRATIONS, v2]);
-    expect([r.fromVersion, r.toVersion]).toEqual([1, 2]);
-    expect(r.backup).toBe(join(s.backups, `project-v1-${s.clock.wallMs()}.db`));
+    const r = openProjectDb(s.path, s.backups, s.clock, [...PROJECT_MIGRATIONS, v3]);
+    expect([r.fromVersion, r.toVersion]).toEqual([2, 3]);
+    expect(r.backup).toBe(join(s.backups, `project-v2-${s.clock.wallMs()}.db`));
     expect(r.db.prepare("SELECT v FROM meta WHERE k = 'migrated'").get()).toEqual({ v: "yes" });
     r.db.close();
 
     const backup = new Database(r.backup ?? "", { readonly: true });
-    expect(backup.pragma("user_version", { simple: true })).toBe(1);
+    expect(backup.pragma("user_version", { simple: true })).toBe(2);
     expect(backup.prepare("SELECT v FROM meta WHERE k = 'before'").get()).toEqual({ v: "1" });
     backup.close();
 
     // A failing migration rolls back entirely, user_version included.
-    const broken: Migration = { version: 3, name: "broken", sql: "CREATE TABLE ok3 (x INTEGER); SELECT nope();" };
+    const broken: Migration = { version: 4, name: "broken", sql: "CREATE TABLE ok4 (x INTEGER); SELECT nope();" };
     for (let i = 0; i < BACKUPS_KEPT + 1; i++) {
       s.clock.advance(1000);
-      expect(() => openProjectDb(s.path, s.backups, s.clock, [...PROJECT_MIGRATIONS, v2, broken])).toThrow();
+      expect(() => openProjectDb(s.path, s.backups, s.clock, [...PROJECT_MIGRATIONS, v3, broken])).toThrow();
     }
     const after = new Database(s.path, { readonly: true });
-    expect(after.pragma("user_version", { simple: true })).toBe(2);
-    expect(after.prepare("SELECT name FROM sqlite_master WHERE name = 'ok3'").get()).toBeUndefined();
+    expect(after.pragma("user_version", { simple: true })).toBe(3);
+    expect(after.prepare("SELECT name FROM sqlite_master WHERE name = 'ok4'").get()).toBeUndefined();
     after.close();
     expect(readdirSync(s.backups)).toHaveLength(BACKUPS_KEPT);
   });
