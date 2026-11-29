@@ -1,8 +1,7 @@
 // M2-1: the local launch contract (03 §1.1-§1.4, 02 §6.3): argv, the env allowlist, the agent dir, `<pi_root>`, the
-// price check from pi's catalog, and one real pi child spawned through LocalChildHost.
+// price check from pi's catalog (the real pi child is host-launch.t2.test.ts).
 
 import { lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, statSync, writeFileSync } from "node:fs";
-import { once } from "node:events";
 import { join } from "node:path";
 import { describe, expect, it, onTestFinished } from "vitest";
 import { realClock } from "../src/clock/index.ts";
@@ -241,66 +240,4 @@ describe("price check from pi's catalog (D7)", () => {
     ).not.toThrow();
     expect(() => loadConfig({ settings: models("pp-faux/faux-1"), prices: PI_CATALOG_PRICES })).toThrow(/no price/);
   });
-});
-
-describe("a real pi child through LocalChildHost", () => {
-  it(
-    "starts with the release argv, answers get_state over rpc, and is killed and reaped",
-    { timeout: 30_000 },
-    async () => {
-      const root = tempDir();
-      const pi = join(root, "home/.pi/agent");
-      mkdirSync(pi, { recursive: true });
-      writeFileSync(join(pi, "auth.json"), "{}", { mode: 0o600 });
-      const pkg = join(root, "pkg.mjs");
-      writeFileSync(pkg, "export default function () {}\n");
-      const agentDir = join(root, "state/agents/01RUN");
-      const sessionDir = join(root, "state/sessions/coordinator/1");
-      mkdirSync(sessionDir, { recursive: true });
-      prepareAgentDir({
-        agentDir,
-        piAgentDir: pi,
-        settings: childSettings("openai-codex/gpt-6.1-terra", { shortRetries: true }),
-      });
-      const host = new LocalChildHost({ entry: piEntry(resolvePiRoot()), clock: realClock, pollMs: 50 });
-      const env = buildChildEnv(
-        { PATH: process.env["PATH"], HOME: join(root, "home"), TMPDIR: process.env["TMPDIR"] },
-        {
-          authSource: "auth.json",
-        },
-      );
-      const res = await host.spawn({
-        runId: "01RUN",
-        role: "coordinator",
-        argv: buildArgv({ role: "coordinator", ppPackage: pkg, agentDir, sessionDir }),
-        cwd: root,
-        env,
-        agentDir,
-        sessionDir,
-      });
-      onTestFinished(() => void systemProcessTable.kill(-res.identity.pgid, "SIGKILL"));
-      let err = "";
-      res.stderr.on("data", (d: Buffer) => (err += d.toString("utf8")));
-      res.rpc.write(`${JSON.stringify({ id: "1", type: "get_state" })}\n`);
-      let out = "";
-      while (!out.includes("\n")) {
-        const [chunk] = (await Promise.race([
-          once(res.rpc, "data"),
-          res.exited.then((e) => {
-            throw new Error(`pi exited ${JSON.stringify(e)}: ${err}`);
-          }),
-        ])) as [Buffer];
-        out += chunk.toString("utf8");
-      }
-      const reply = JSON.parse(out.slice(0, out.indexOf("\n"))) as {
-        id: string;
-        success: boolean;
-        data?: { isStreaming?: boolean };
-      };
-      expect(reply).toMatchObject({ id: "1", success: true, data: { isStreaming: false } });
-      expect(systemProcessTable.get(res.identity.leaderPid)?.pgid).toBe(res.identity.leaderPid);
-      await host.killTree(res.identity, [], { graceMs: 5000 });
-      expect(await host.reap(res.identity, [], { timeoutMs: 5000 })).toEqual({ confirmed: true, survivors: [] });
-    },
-  );
 });

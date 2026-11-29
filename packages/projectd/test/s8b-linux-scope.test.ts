@@ -113,6 +113,11 @@ describe("S8b: cgroup scope containment (03 §4.3)", () => {
     },
   );
 
+  // CI's Linux job starts a user manager (ci.yml), so there S8b must run, not skip.
+  it.runIf(process.platform === "linux" && process.env["CI"] === "true")("CI Linux has a user manager", () => {
+    expect(probe).toEqual({ available: true });
+  });
+
   it.skipIf(process.platform === "linux")("off Linux the probe reports why there is no scope", async () => {
     expect(probe).toEqual({ available: false, reason: "not Linux" });
   });
