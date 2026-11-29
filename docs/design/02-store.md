@@ -1,7 +1,7 @@
 # 02: Store, crash consistency, workspaces and topology (normative)
 
 Status: design for prd.md rev 3, 2026-11-29. Resolves themes **C** and **K** and the store parts of **L** in
-`reviews/00-consolidated.md`, under the decisions in `design/00-decisions.md`. "MUST" and "MUST NOT" are binding. State
+`reviews/00-consolidated.md`, under the decisions in `design/00-decisions.md` (D1-D59; Fable rulings folded in as rev 3.1). "MUST" and "MUST NOT" are binding. State
 enums and event names belong to `design/01-runtime.md` (final); the CHECKs marked `-- 01` copy them. Tool schemas, wire
 formats, CLI and config belong to `design/04-interfaces.md`. Terms: a **child run** is one `thread_runs` row (one pi
 process, `run_state` per 01 §1.2; the coordinator uses the same table). A **dispatch** is one pi run inside it (one
@@ -59,7 +59,7 @@ the DB are a small, closed set (§1.4). Each one is bracketed by an **operation 
 
 | Class | Examples | Protocol |
 |---|---|---|
-| **DB** | `reply` (CLI), `react`, `no_reply_needed`, `decision_*`, `thread_send`, `thread_retitle`, `memory_*`, `checklist_set`, `wake_me`, `report`, `ask_coordinator`, `propose_fact`, ack, state transitions, budget reservations | One transaction: operation lookup or insert, every row the effect touches, audit, `operations.status='done'` with the result. No I/O inside the transaction. The response is sent after the commit |
+| **DB** | `reply` (CLI), `no_reply_needed`, `decision_*`, `thread_send`, `memory_*`, `checklist_set`, `wake_me`, `report`, `ask_coordinator`, `propose_fact`, ack, state transitions, cost guard reads | One transaction: operation lookup or insert, every row the effect touches, audit, `operations.status='done'` with the result. No I/O inside the transaction. The response is sent after the commit |
 | **External** | worktree create/snapshot/remove, branch push (`WorkspaceProvider`), `files_put`, child spawn, reap/kill (`ChildHost`), push send | **Txn 1:** operation `pending` with an `intent` naming every artefact by a deterministic name (path, branch, run token, temp file). **Effect.** **Txn 2:** `done` (or `failed`) plus the rows that depend on it. Each kind has a reconciler (§4 step 6) that decides the outcome from the artefacts alone |
 
 - A transaction MUST NOT `await`, and no effect runs inside one (better-sqlite3 is synchronous). Downstream idempotency
@@ -101,9 +101,9 @@ Identity fields (provisional; `04-interfaces.md` owns the final schemas):
 
 | Tool | Identity fields | Effect if args differ |
 |---|---|---|
-| `thread_start` (normalised title); `decision_request`, `ask_coordinator` (question); `memory_set`/`_delete` (key, expected_revision); `decision_close` (decision_id); `thread_restart`/`_cancel`/`_retitle` (thread_id); `wake_me` (target or `"none"`) | as listed | conflict (no second thread, card or write) |
+| `thread_start` (normalised title); `decision_request`, `ask_coordinator` (question); `memory_set`/`_delete` (key, expected_revision); `decision_close` (decision_id); `thread_restart`/`_cancel`/`_close` (thread_id); `wake_me` (target or `"none"`) | as listed | conflict (no second thread, card or write) |
 | `report`, `no_reply_needed` | none (one per scope) | conflict |
-| `reply`, `react`, `thread_send`, `files_put`, `propose_fact`, `checklist_set` | all args (`files_put`: path + content sha256) | never (different args are a new operation) |
+| `reply`, `thread_send`, `files_put`, `propose_fact`, `checklist_set` | all args (`files_put`: path + content sha256) | never (different args are a new operation) |
 
 ## 3. Child process records
 
@@ -113,21 +113,21 @@ Identity fields (provisional; `04-interfaces.md` owns the final schemas):
   There is no separate slot column; the count is an indexed query inside the admission transaction.
 - **Launch handshake (01 T-admit, T-spawn):**
   1. **Txn 1 (admit):** the thread transition, `thread_runs(run_state='launching', proc_status='spawning')` (which takes
-     the slot), the `budget_reservations` row (D7, §7) and operation `spawn` `pending`, all guarded in one transaction.
+     the slot) and operation `spawn` `pending`, all guarded by the cost check (D7, §7) in one transaction.
   2. Create `agents/<id>/` (§6.3) and call `ChildHost.spawn` (local: `node <pi>/dist/bundle/cli.js …` with
      `detached: true`, own pgid; 03 §1.1).
   3. **Txn 2**, in the same event-loop turn as `spawn()` returns: record `pid`, `pgid = pid`, `pid_start` (Linux:
      `/proc/<pid>/stat` field 22 plus btime; macOS: `ps -o lstart= -p`), `os_boot_id` (Linux:
      `/proc/sys/kernel/random/boot_id`; macOS: `sysctl kern.bootsessionuuid`); `alive`; operation `done`.
-  4. If `spawn()` throws: one transaction sets `proc_status='never_started'`, `run_state='ended'`, op `failed` and
-     releases the reservation (and with it the slot).
+  4. If `spawn()` throws: one transaction sets `proc_status='never_started'`, `run_state='ended'`, op `failed`, which
+     releases the slot.
 - **Crash between 2 and 3:** at startup each `spawning` row is looked up by a process-table scan (same uid, argv
   contains `agents/<id>`): a match is recorded and reaped; no match → `never_started`.
 - **Bash shells (D6, D35), register before run.** The package's bash override (owned by 03 §2.1) spawns each command
   detached, with the shell's fd 3 replaced by a gate pipe the package holds; the shell blocks on the gate. The package
   sends `shell_start {tool_call_id, pgid}` on the agent stream. projectd reads the leader's start time itself, commits a
   `child_pgids(kind='shell', status='alive')` row and acks. Only then does the package open the gate and the command
-  run. No ack within 2 s (projectd dead or stalled) → the package SIGKILLs the group and fails the tool. So no command
+  run. No ack within `bash.gate_ack_timeout` (10 s; projectd dead or stalled) → the package SIGKILLs the group and fails the tool. So no command
   ever runs unrecorded. `shell_exit` does not end the row: it becomes `exited` only when `kill(-pgid, 0)` returns
   `ESRCH` (`&` children stay in the group). Spike S8c verifies this.
 - **Reap rule (P21; owner 03 §4.1).** A signal goes to a recorded group only when `os_boot_id` equals the current boot
@@ -139,8 +139,8 @@ Identity fields (provisional; `04-interfaces.md` owns the final schemas):
   also kill the child's cgroup scope (`child_pgids` row `kind='cgroup'`).
 - **Confirmed reap** = the direct child's exit was observed (or the identity check proves it gone) **and**
   `kill(-pgid, 0)` returns `ESRCH` for the pi group and for every `alive` shell group. Only then does **one transaction**
-  set `proc_status='reaped'`, the shell groups to `reaped`, `run_state='ended'` (releasing the slot), the reservation
-  to `released` and the `reap` operation to `done` (01 T-reap). A group that survives SIGKILL for 60 s keeps the run
+  set `proc_status='reaped'`, the shell groups to `reaped`, `run_state='ended'` (releasing the slot) and the `reap`
+  operation to `done` (01 T-reap). A group that survives SIGKILL for 60 s keeps the run
   in `ending` (slot held), becomes `unkillable` and raises an operator notice.
 - **No lock file (P22, owner of this issue).** The `thread_runs` row is the session lock: at most one non-ended child
   run per owner (partial unique index). Its owner is `daemon_boot_id`; a row from an earlier boot is stale by
@@ -175,7 +175,7 @@ Identity fields (provisional; `04-interfaces.md` owns the final schemas):
 
 7. **Sweep:** `files/**/.pp-tmp-*` with no pending operation; agent dirs of reaped runs (kept 7 days if failed).
    Worktree dirs with no `workspaces` row are audited `orphaned`, **never deleted**, and listed by `pp doctor`.
-8. **Timers:** due `wake_me` timers fire once, coalesced per owner; due wait/decision expiries and reminders move to
+8. **Timers:** due `wake_me` timers fire once, coalesced per owner; due wait expiries and reminders move to
    `now + 5 min` (01 §6, P49). One transaction.
 9. **Hand over to the runtime:** threads with an interrupted run → `ready` (ahead of new starts). The coordinator is
    `down` and is always rotated (D16, K1); it gets the unacked events again.
@@ -195,9 +195,9 @@ section). Signatures are owned by 04; semantics here:
 
 | Method | When (01) | Local effect | Operation kind |
 |---|---|---|---|
-| `prepare(thread, base)` → `{kind, cwd, branch, base_sha}` | `worktree`: at `thread_start` (T1), so `E_DIRTY_BASE` returns to the caller; `shared`: lease taken at admission (T2); `none`: no-op | worktree add / lease row | `worktree_create` |
+| `prepare(thread, base)` → `{kind, cwd, branch, base_sha, base_dirty, dirty_count}` | `worktree`: at `thread_start` (T1), so `base_dirty` returns to the caller; `shared`: lease taken at admission (T2); `none`: no-op | worktree add / lease row | `worktree_create` |
 | `collect(thread, {push})` → `{head_sha, snapshot_sha?, pushed_sha?}` | every terminal state (O1, O2, T24); `push` only on `pp deliver` or `deliver.push=true` (D39) | snapshot commit; then `git push <remote> <branch>` by projectd (D34, D39) | `worktree_snapshot`, `branch_push` |
-| `cleanup(thread, {delete_branch})` | `close` (T27), retention expiry, superseded parent | worktree remove + prune | `worktree_remove` |
+| `cleanup(thread, {delete_branch})` | `close` (T27: operator, coordinator, or `tm.retention` auto-close), superseded parent | worktree remove + prune | `worktree_remove` |
 
 The child only ever sees `cwd`; it reaches the store, files and memory only through the agent stream (D24).
 
@@ -207,9 +207,12 @@ The child only ever sees `cwd`; it reaches the store, files and memory only thro
   the protected state dir. Branch `pp/<thread-id>-<slug>` (slug from the title, `[a-z0-9-]`, ≤ 30 chars).
 - **Base.** The project root's current `HEAD`, resolved to a sha at `thread_start` (`base_ref`, `base_sha` stored), or
   an optional `base` ref. A linked follow-up (D11) defaults to the parent's branch tip after its snapshot.
-- **Dirty base.** If `git status --porcelain --untracked-files=no` in the project root is not empty, `thread_start`
-  fails with `E_DIRTY_BASE {modified_count}` unless `allow_dirty_base: true`. The worktree never includes uncommitted
-  changes, and the result says so.
+- **Dirty base (D27 as amended, Fable FB19).** If `git status --porcelain --untracked-files=no` in the project root
+  is not empty, `thread_start` still starts and returns `base_dirty: true` with `dirty_count`; the coordinator prompt
+  tells it to mention this to the operator. The worktree never includes uncommitted changes, and the result says so.
+  There is no `allow_dirty_base` argument and no `E_DIRTY_BASE`.
+- **Dependencies.** A fresh worktree has no installed dependencies; installing them is the thread's job within the
+  bash time limit (thread prompt, 03 §7.3).
 - **Creation** is an external operation (§1.4): `git -c core.hooksPath=/dev/null worktree add -b <branch> <path>
   <base_sha>`. Every git call made by projectd sets `core.hooksPath=/dev/null`. Diffs use `--no-ext-diff --no-textconv`.
 - **Ownership.** One thread owns a worktree and is its only writer; projectd writes only snapshot commits.
@@ -218,19 +221,23 @@ The child only ever sees `cwd`; it reaches the store, files and memory only thro
   cause `workspace_busy`. Copy-on-start is v1.1. Without git, no snapshot or rollback exists. `pp init` warns about it.
 - **Deliverables (`collect`).** On `done`, `failed` or `cancelled`, projectd records `head_sha`. If the worktree is
   dirty (untracked files included, ignored files excluded), projectd commits everything (`--no-verify`, author
-  `pi-projects`, trailer `PP-Op: <op-id>`) and stores `snapshot_sha`. Branches are **never deleted automatically**.
+  `pi-projects`, trailer `PP-Op: <op-id>`) and stores `snapshot_sha`. The snapshot is capped (Fable FB25): more than
+  `workspace.snapshot_max_files` (1000) changed files or `workspace.snapshot_max_bytes` (50 MiB) in total → no
+  snapshot commit, the worktree is kept as is, and the operator gets a notice naming the counts.
+  Branches are **never deleted automatically**.
   `files/<thread-id>/` is kept for the life of the project.
 - **Push (D34).** Threads get no `SSH_AUTH_SOCK` by default (03 §2.1), so projectd pushes the deliverable branch
   itself, from its own environment, only when the operator runs `pp deliver <thread>` or the project sets `deliver.push=true` (D39, default false; never on plain `done`): external operation `branch_push` with intent `{remote, branch,
-  sha}`, a plain (non-force) `git -c core.hooksPath=/dev/null push <remote> <branch>:<branch>`, reconciled by
+  sha}`, a plain (non-force) `git -c core.hooksPath=/dev/null push <remote> <branch>:<branch>`; `pp deliver` first
+  prints the diff stat against the base and asks before pushing (04 §5), reconciled by
   `git ls-remote` (§4 step 6). Remote = setting `workspace.push_remote` (default `origin` if the project has it; `none` disables). Without `pp deliver` or `deliver.push=true` nothing is pushed. A failed push leaves the thread `done`, stores `last_error` on the op and posts an operator
-  notice; it is retried at the next projectd start (CLI retry verb: 04). `shared` and `none` workspaces never push.
+  notice; it is retried only by `pp deliver`, never at startup (D39, Fable FB25). `shared` and `none` workspaces never push.
   With the per-project opt-in `threads.ssh_agent=true` a `code` thread may also push itself.
 - **Linked follow-up (D11).** A new thread has `parent_thread_id` set. It gets a new branch from the parent's tip and a
   new worktree. The parent's worktree becomes `superseded` and is removed, because its branch holds everything.
 - **Cleanup.** The worktree is removed (`git worktree remove`, which is clean after the snapshot, then
-  `git worktree prune`) when the thread is `closed` by the operator, or 7 days after a terminal state (setting
-  `workspace.retention_days`). Only `pp thread close --delete-branch` deletes the branch. Unknown dirs: §4 step 7.
+  `git worktree prune`) when the thread is `closed`: by the operator or coordinator, or automatically
+  `workspace.retention_days` (7) after a terminal state (01 T27, `tm.retention`). Only `pp thread close --delete-branch` deletes the branch. Unknown dirs: §4 step 7.
 
 ## 6. Topology (D8)
 
@@ -273,7 +280,7 @@ drops the lock). A test opens the file nowhere else (grep guard) and S16 covers 
 
 `agents/<run-id>/` holds `auth.json` → absolute symlink to `~/.pi/agent/auth.json` (pi's lock and OAuth refresh are
 shared, P27); a per-role `settings.json` (never a global compaction change, D14); `models.json` symlinked if the user
-has one; `mcp.json` only for an opt-in run (P26). Contents are owned by 03 §1.3; it is passed as `--agent-dir`. Before every spawn projectd checks the symlink resolves; if not, one
+has one; never an `mcp.json` (no MCP in v1, D45 withdrawn). Contents are owned by 03 §1.3; it is passed as `--agent-dir`. Before every spawn projectd checks the symlink resolves; if not, one
 project-fault notice (P8) and no spawn.
 
 ### 6.4 Schema versioning and migrations
@@ -298,7 +305,10 @@ CREATE TABLE project (                                            -- exactly one
   capped INTEGER NOT NULL DEFAULT 0, safe INTEGER NOT NULL DEFAULT 0, fault_class TEXT,   -- project fault (01 §2.3)
   coord_run_gen INTEGER NOT NULL DEFAULT 0, coord_session_gen INTEGER NOT NULL DEFAULT 0,
   instructions_hash TEXT, thread_seq INTEGER NOT NULL DEFAULT 0,
-  thread_starts_left INTEGER NOT NULL,                            -- cumulative budget, only the operator raises it
+  starts_refusal_posted_at INTEGER,                               -- D52: one post per rolling 24 h window; starts
+                                                                  -- counted from threads.created_at
+  coord_miss_streak INTEGER NOT NULL DEFAULT 0,                   -- 01 K4b/K6 (D16)
+  coord_idle_session_file TEXT,                                   -- 01 K7: respawn with --session
   revision INTEGER NOT NULL DEFAULT 0) STRICT;
 CREATE TABLE daemon_boots (id INTEGER PRIMARY KEY, pid INTEGER NOT NULL, pid_start INTEGER NOT NULL,
   os_boot_id TEXT NOT NULL, pkg_version TEXT NOT NULL, started_at INTEGER NOT NULL, ended_at INTEGER,
@@ -366,6 +376,8 @@ CREATE TABLE threads (id TEXT PRIMARY KEY, seq INTEGER NOT NULL UNIQUE, title TE
   run_gen INTEGER NOT NULL DEFAULT 0,                             -- +1 per dispatch; every write fences on it
   restarts_used INTEGER NOT NULL DEFAULT 0, free_resumes INTEGER NOT NULL DEFAULT 0,
   extensions INTEGER NOT NULL DEFAULT 0,                          -- D9
+  checkpoint_streak INTEGER NOT NULL DEFAULT 0,                   -- 01 O4 no-progress count (D1)
+  provider_error_streak INTEGER NOT NULL DEFAULT 0,               -- 01 §2.3 single-child provider_down (D20)
   active_ms INTEGER NOT NULL DEFAULT 0, deadline_ms INTEGER NOT NULL, ready_at INTEGER,  -- FIFO for slots
   created_op_id TEXT REFERENCES operations(id), revision INTEGER NOT NULL DEFAULT 0,
   created_at INTEGER NOT NULL, terminal_at INTEGER, closed_at INTEGER) STRICT;
@@ -401,7 +413,7 @@ CREATE INDEX child_pgids_live ON child_pgids(thread_run_id) WHERE status = 'aliv
 
 CREATE TABLE workspaces (thread_id TEXT PRIMARY KEY REFERENCES threads(id),
   kind TEXT NOT NULL CHECK (kind IN ('worktree','shared','none')), path TEXT NOT NULL, branch TEXT,
-  base_ref TEXT, base_sha TEXT, dirty_base_allowed INTEGER NOT NULL DEFAULT 0,
+  base_ref TEXT, base_sha TEXT, base_dirty INTEGER NOT NULL DEFAULT 0,
   status TEXT NOT NULL CHECK (status IN ('creating','active','kept','superseded','removed','orphaned')),
   head_sha TEXT, snapshot_sha TEXT, push_remote TEXT, pushed_sha TEXT,   -- collect (§5, D34)
   op_id TEXT REFERENCES operations(id), removed_at INTEGER) STRICT;
@@ -420,19 +432,19 @@ CREATE TABLE tickets (id TEXT PRIMARY KEY, thread_id TEXT NOT NULL REFERENCES th
   created_at INTEGER NOT NULL, delivered_at INTEGER, expires_at INTEGER) STRICT;  -- expiry from delivery (P42)
 CREATE INDEX tickets_open ON tickets(thread_id) WHERE status IN ('open','satisfied');
 CREATE TABLE timers (id TEXT PRIMARY KEY, owner TEXT NOT NULL, target_key TEXT NOT NULL,  -- owner: coordinator|tid
-  fire_at INTEGER NOT NULL, attempt INTEGER NOT NULL DEFAULT 1,  -- backoff step per (owner, target)
+  fire_at INTEGER NOT NULL, attempt INTEGER NOT NULL DEFAULT 1,  -- backoff step per owner (thread), D1
   status TEXT NOT NULL CHECK (status IN ('open','satisfied','delivered','expired','cancelled')),     -- 01
   fired_event_id TEXT REFERENCES events(id), op_id TEXT REFERENCES operations(id), created_at INTEGER NOT NULL) STRICT;
 CREATE UNIQUE INDEX timers_one_open ON timers(owner, target_key) WHERE status = 'open';
 CREATE INDEX timers_due ON timers(fire_at) WHERE status = 'open';
 CREATE TABLE decisions (id TEXT PRIMARY KEY, thread_id TEXT REFERENCES threads(id), question TEXT NOT NULL,
   options TEXT NOT NULL, recommended INTEGER NOT NULL, reason TEXT NOT NULL,
-  blocking INTEGER NOT NULL DEFAULT 1, origin TEXT NOT NULL CHECK (origin IN ('coordinator','projectd')),  -- D10
-  status TEXT NOT NULL CHECK (status IN ('open','resolved','cancelled')),  -- CAS open → …; expiry = resolved_by 'expiry'
-  resolved_by TEXT CHECK (resolved_by IN ('operator','coordinator','expiry')), answer INTEGER,
+  origin TEXT NOT NULL CHECK (origin IN ('coordinator','projectd')),   -- D10: blocking iff thread_id IS NOT NULL
+  status TEXT NOT NULL CHECK (status IN ('open','resolved','cancelled')),  -- CAS open → …; cards never expire
+  resolved_by TEXT CHECK (resolved_by IN ('operator','coordinator')), answer INTEGER,
                                           -- operator: pp decide or decision_close; coordinator: only T20 (01 §1.5)
   answered_by_message_id TEXT UNIQUE REFERENCES messages(id),     -- a message closes at most one card
-  time_sensitive_until INTEGER, reminder_step INTEGER NOT NULL DEFAULT 0, next_reminder_at INTEGER,
+  reminder_step INTEGER NOT NULL DEFAULT 0, next_reminder_at INTEGER,
   op_id TEXT NOT NULL REFERENCES operations(id), created_at INTEGER NOT NULL, resolved_at INTEGER,
   revision INTEGER NOT NULL DEFAULT 0) STRICT;
 CREATE INDEX decisions_open ON decisions(next_reminder_at) WHERE status = 'open';
@@ -453,16 +465,12 @@ CREATE TABLE checklists (owner TEXT PRIMARY KEY,                  -- 'project' |
 CREATE TABLE usage (id INTEGER PRIMARY KEY, dispatch_id TEXT NOT NULL REFERENCES dispatches(id),
   thread_id TEXT REFERENCES threads(id), turn INTEGER NOT NULL,    -- thread_id NULL = coordinator
   input_tokens INTEGER NOT NULL, output_tokens INTEGER NOT NULL, cache_tokens INTEGER NOT NULL DEFAULT 0,
-  cost_micros INTEGER NOT NULL, at INTEGER NOT NULL, UNIQUE (dispatch_id, turn)) STRICT;  -- source: spike S14
+  cost_micros INTEGER NOT NULL, at INTEGER NOT NULL,
+  pool TEXT NOT NULL DEFAULT 'normal' CHECK (pool IN ('normal','operator_reserve')),  -- 01 §7 reserve while capped
+  UNIQUE (dispatch_id, turn)) STRICT;  -- source: spike S14
 CREATE INDEX usage_window ON usage(at);
 CREATE INDEX usage_thread ON usage(thread_id) WHERE thread_id IS NOT NULL;
-CREATE TABLE budget_reservations (id TEXT PRIMARY KEY,
-  thread_run_id TEXT NOT NULL UNIQUE REFERENCES thread_runs(id), thread_id TEXT REFERENCES threads(id),
-  pool TEXT NOT NULL CHECK (pool IN ('normal','operator_reserve')),
-  cost_micros INTEGER NOT NULL,                                   -- R, raised by each top-up
-  tokens INTEGER NOT NULL, status TEXT NOT NULL CHECK (status IN ('open','released')),
-  created_at INTEGER NOT NULL, released_at INTEGER) STRICT;
-CREATE INDEX budget_open ON budget_reservations(status) WHERE status = 'open';
+-- No budget_reservations table (D7 as amended, Fable FB4): the cost guard reads usage directly.
 
 CREATE TABLE audit (id INTEGER PRIMARY KEY AUTOINCREMENT, at INTEGER NOT NULL, actor TEXT NOT NULL,
   origin TEXT, action TEXT NOT NULL, subject TEXT, run_gen INTEGER, event_id TEXT, op_id TEXT, detail TEXT) STRICT;
@@ -477,12 +485,13 @@ CREATE TABLE paths (path TEXT PRIMARY KEY, project_id TEXT NOT NULL REFERENCES p
   kind TEXT NOT NULL CHECK (kind IN ('root','worktree')), thread_id TEXT) STRICT;
 ```
 
-**Admission and top-up (D7, D18, 01 §7), one transaction each, guard read included:** thread slots in use
-(`thread_runs_slots`, role `thread`) < `max_running`; `used_24h + reserved + R ≤ project_cap`, where `used_24h` =
-`SUM(usage.cost_micros WHERE at > now − 24 h)` and `reserved` = open reservations minus the usage already charged to
-their child runs; for a thread also `SUM(usage WHERE thread_id = ?) + R ≤ thread_cap` ($5 over the thread's life). A
-top-up adds `R` to `cost_micros` under the same guards; a failed top-up fires R7. `capped` admits only `operator_reserve`
-coordinator runs. `usage` inserts commit with the guard read (01 §8.8).
+**Cost guard (D7 as amended, D18, 01 §7), at admission and at every `turn_end`, guard read in the same
+transaction:** thread slots in use (`thread_runs_slots`, role `thread`) < `max_running` (admission only);
+`used_24h < project_cap`, where `used_24h` = `SUM(usage.cost_micros WHERE at > now − 24 h)`; for a thread also
+`SUM(usage WHERE thread_id = ?) < thread_cap` ($5 over the thread's life). Where `cost.project_token_cap` /
+`cost.thread_token_cap` are set, the same sums over `input_tokens + output_tokens` are checked too. A failing guard at
+`turn_end` fires R7. `capped` admits only coordinator runs for `origin=operator` events, charged to the operator
+reserve. `usage` inserts commit with the guard read (01 §8.8).
 
 **Fencing (01 §8.7).** Every write made for an event or action carries `WHERE run_gen = ?` (or `thread_runs.id = ?
 AND run_state = ?`). A 0-row update is a fenced no-op and writes an audit row `fenced`.
@@ -495,20 +504,20 @@ AND run_state = ?`). A 0-row update is a fenced no-op and writes an audit row `f
 | Dispatch (T-dispatch) | `dispatches` (`run_gen + 1`) + `deliveries` + `events.status` + `run_state='dispatching'` | stdin write | `streaming` on `agent_start`; `rpc.prompt_failed`: outcome `rejected`, event `queued` |
 | DB tool call | op + all effects + acks + audit + `done` | — | — |
 | `reply` | op + `messages(out)` + `outbox` (push) + acks + `done` | — | — |
-| `thread_start` | op `pending` + `threads` (`t<seq>`, `thread_starts_left − 1`) + `workspaces('creating')` (`worktree` kind; `shared` takes its row at admission) | `WorkspaceProvider.prepare` (`git worktree add`) | op `done` + workspace `active` + thread `queued`/`ready` |
-| Admit + spawn (T-admit, T-spawn) | §3 step 1 (thread state, child run = slot, reservation, op) | `spawn()` | pid, pgid, start, boot; op `done` (before any dispatch) |
+| `thread_start` | op `pending` + `threads` (`t<seq>`; guard: starts in the rolling 24 h < `threads.starts_per_24h`) + `workspaces('creating')` (`worktree` kind; `shared` takes its row at admission) | `WorkspaceProvider.prepare` (`git worktree add`) | op `done` + workspace `active` + thread `queued`/`ready` |
+| Admit + spawn (T-admit, T-spawn) | §3 step 1 (thread state, child run = slot, cost guard, op) | `spawn()` | pid, pgid, start, boot; op `done` (before any dispatch) |
 | Shell register (`shell_start`) | `child_pgids(kind='shell', 'alive')` | then the ack; the package opens the gate | — |
 | T-report | op + `reports` + `dispatches.report_id` (checkpoint) + `done` | — | — |
 | T-run-end (`agent_settled`) | `run_state`, dispatch + delivery outcomes, unacked → `queued`, digest close, obligations, digest hint, thread transition, audit | — | — |
 | T-satisfy | obligation `open → satisfied` + inbox event (+ `waiting_* → ready`) | — | — |
 | `stop_run` step 1 | CAS `pending_action` (NULL → successor) + thread `stalled` | abort / signals | successor commit (`int.action_done`), `pending_action = NULL` |
-| T-reap | op `reap` `pending` | `ChildHost.killTree` (TERM pi + shells → KILL) → `ChildHost.reap` confirm | `proc_status='reaped'`, pgids `reaped`, `run_state='ended'` (slot), reservation released, op `done` |
+| T-reap | op `reap` `pending` | `ChildHost.killTree` (TERM pi + shells → KILL) → `ChildHost.reap` confirm | `proc_status='reaped'`, pgids `reaped`, `run_state='ended'` (slot), op `done` |
 | `files_put` | (temp file written and fsynced first) op `pending`, intent `{path, sha256, tmp}` | `rename` + dir fsync | op `done` |
 | Push send | `outbox.status='sending'`, attempts + 1 | HTTP POST | `sent`, or `pending` + backoff |
 | Snapshot / remove worktree | op `pending` | git | op `done` + `workspaces` |
 | Branch push (`collect`, `done` only) | op `branch_push` `pending`, intent `{remote, branch, sha}` | `git push` | op `done` + `workspaces.pushed_sha`; failure: op `failed` + operator notice |
-| T-decision (answer / expiry / late coordinator answer) | `UPDATE decisions … WHERE id=? AND status='open'`; `changes()=1` wins + thread transition + operator ack (`messages` + `outbox`); the loser gets "expired at T" / "already answered" | — | — |
-| `turn_end` / top-up | guard read + `usage` row + `dispatches.turns` (+ reservation top-up) | — | — |
+| T-decision (answer / late coordinator answer) | `UPDATE decisions … WHERE id=? AND status='open'`; `changes()=1` wins + thread transition + operator ack (`messages` + `outbox`); the loser gets "already answered" | — | — |
+| `turn_end` | `usage` row + `dispatches.turns` + guard read (R7 if it fails) | — | — |
 | Tick | `threads.active_ms` for running/stalled threads | — | — |
 
 ## 8. PRD table mapping
@@ -518,7 +527,7 @@ Kept: `threads`, `thread_runs` (now also the coordinator's, plus the process ide
 (`role`) + `dispatches`; `events` = inbox (+ `deliveries`, `digest_members`); `acks` dropped (§1.1); `tool_calls` →
 `operations`; `nonces` v1.1 (D3); `jobs` dropped (D2). New: `meta`, `project`, `daemon_boots`, `instruction_versions`,
 `outbox`, `dispatches`, `coord_failures`, `child_pgids`, `workspaces`, `reports`, `tickets`, `proposals`, `checklists`,
-`budget_reservations`, and `index.db` (`projects`, `paths`).
+and `index.db` (`projects`, `paths`). `budget_reservations` was dropped in rev 3.1 (D7).
 
 ## 9. Assumptions about runtime (checked against final 01-runtime.md)
 
@@ -529,8 +538,8 @@ statuses). 01 §8 items 1-8 map to §3 and §7.1 rows of the same name, §7 fenc
    `project.coord_run_gen`) and is unique per owner in `dispatches`.
 2. Event `kind` and `priority` values are TEXT/INTEGER set by 01 (operator > decision answers/cards > digest), no CHECK.
 3. `safe` (store failure) and `fault_class` (project fault) are separate project flags; both pause dispatch.
-4. Decisions are obligations through `blocking=1`; their status set (`open/resolved/cancelled`) is the card's; a
-   `time_sensitive` expiry resolves the card (`resolved_by='expiry'`, 03 §6.1), so there is no `expired` card status.
+4. Decisions are obligations when `thread_id` is set (D10); their status set (`open/resolved/cancelled`) is the
+   card's; cards never expire in v1, so there is no `expired` card status.
 
 ## 10. Resolved issues
 
@@ -550,18 +559,18 @@ statuses). 01 §8 items 1-8 map to §3 and §7.1 rows of the same name, §7 fenc
 | P53 | Store part resolved (identity fields per tool, idempotency class). JSON schemas deferred to 04 | §2 |
 | P55 | Store part: `pp op resolve`, `pp thread close --delete-branch`, unseen count. Full CLI deferred to 04 | §1.5, §5 |
 | P56 | Store part: `settings` holds operator overrides only; config file and defaults table deferred to 04 | §7 |
-| P57 | Store part: `E_CONFLICT`, `E_UNCERTAIN`, `E_DIRTY_BASE`, `E_STORE`, exit codes 2/75/78; full error model and logging deferred to 04 | §2, §4, §5 |
+| P57 | Store part: `E_CONFLICT`, `E_UNCERTAIN`, `E_STORE`, exit codes 2/75/78; full error model and logging deferred to 04 | §2, §4, §5 |
 | P58 | Store part: fault points for suite cases 3, 4 and 7 = every Txn1/effect/Txn2 boundary in §7.1 (`PP_FAULT=<op>:<boundary>`). Test tiers deferred to 04/plan | §7.1 |
 | P59 | Store part resolved: `user_version`, forward-only, backup first, downgrade refused, versions in `meta`. Install and upgrade deferred to 04 | §6.4 |
 | P60 | Deferred to 04 (glossary); §8 maps the PRD's table names | §8 |
-| Also touched | P21 (reap identity, owner 03), P10 (projectd restarts not counted), P47 (usage, reservations, D18), P2 (persisted obligations), P5 (`cause_first_at`), P7 (`pending_action`, `run_gen`), P40 (`coord_failures`) — owners 01/03 | §3, §7 |
+| Also touched | P21 (reap identity, owner 03), P10 (projectd restarts not counted), P47 (usage, cost guard, D18), P2 (persisted obligations), P5 (`cause_first_at`), P7 (`pending_action`, `run_gen`), P40 (`coord_failures`) — owners 01/03 | §3, §7 |
 
 ## 11. Decisions taken here (accepted as D25–D30 in 00-decisions.md)
 
 1. Single instance via an SQLite-held `fcntl` lock on `projectd.lock`, not `flock` (no native addon).
 2. CLI replies are DB-only (cursor pull); the outbox serves push channels only.
-3. Worktrees in `$XDG_DATA_HOME/pi-projects/worktrees/`; dirty base refused without `allow_dirty_base`; snapshot commit
-   at terminal states; branches never deleted automatically.
+3. Worktrees in `$XDG_DATA_HOME/pi-projects/worktrees/`; a dirty base warns, never refuses (D27 as amended); capped
+   snapshot commit at terminal states; branches never deleted automatically.
 4. Identity fields replace the ordinal; an identical repeated call in one scope runs once.
 5. `synchronous=FULL`; register-before-run pipe handshake for bash shells; children never re-adopted after a restart.
 6. `coordinator_runs` folded into `thread_runs` (+ `dispatches`); `acks`, `jobs`, `nonces` dropped from v1.

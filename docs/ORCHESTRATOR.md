@@ -53,6 +53,10 @@ Then implementation is APPROVED: implement all of v1 per docs/plan.md, following
 (issue → worktree → PR → checks → squash merge), and test end to end. Critical or important decisions go to Fable
 (Agent model "fable"), NOT to the operator. Record each Fable ruling in design/00-decisions.md.
 
+## Operator directive (12:57)
+Ignore time and effort estimates: coding agents implement this in about a day. Gates are about quality only. Anything deferred only to save time
+comes back into v1 (D59).
+
 ## Pipeline
 1. 00-consolidated.md (Opus) + 06-pi-subagents.md (Opus): in flight.
 2. Theme resolution docs in `design/` (Opus, parallel): run-state machine + watchdog; crash consistency + store;
@@ -91,6 +95,12 @@ Then implementation is APPROVED: implement all of v1 per docs/plan.md, following
   follows the cela workflow: issue → worktree → PR, so the main checkout gets no commits.
 - Issue #1, worktree ../worktrees/pi-projects-plan (branch 1-plan-rev3): plan.md (Opus) + prd rev 3 (Opus) running in parallel.
   Next: verify both → Fable medium review → docs/reviews/07-fable.md → fold in → PR closes #1.
+
+- plan.md + prd rev 3 committed (19ca24d). Fable review: docs/reviews/07-fable.md (1 B/13 Ma/14 Mi), verdict "architecture right, 14 wk
+  committed". Rulings are binding. The Opus apply agent is folding them in (docs/reviews/07-fable-applied.md). Next: 3 Opus issue hunters.
+
+- Fable fold-in done (27/28; FB16 not adopted because of D59). Counts: 23 role tools, 69 issues, 29 probes (14 stage A + 15 stage B), 32 scenarios,
+  FS-1..18. No time estimates anymore (D59). Next: 3 Opus hunters → docs/reviews/09-hunt-*.md → fixer → PR.
 
 ## Decisions (operator)
 - Delegated to orchestrator ("find best solution"); see design/00-decisions.md.
