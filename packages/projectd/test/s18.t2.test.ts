@@ -1,7 +1,9 @@
-// S18 (plan §2 stage B, the first test of M4-1): three concurrent pi children for 30 min. A warm coordinator answers an
-// operator message every 10 s while two `code` threads, admitted by the thread scheduler (`threads.max_running` = 2),
-// loop faux runs that call `bash`; RSS (`ps -o rss`) of every live child is sampled every 10 s. Then threads stop after
-// each run and are admitted again until 50 spawns are measured (spawn → `agent_start`, real time).
+// S18 (plan §2 stage B, the first test of M4-1; profile D134): three concurrent pi children for 30 min. A warm
+// coordinator answers an operator message every 10 s while `code` threads, admitted by the thread scheduler
+// (`threads.max_running` = 2), each do 5 faux runs that call `bash`, end `done` and free the slot for the next queued
+// thread; RSS (`ps -o rss`) of every live child is sampled every 10 s, and every thread spawn is timed (spawn →
+// `agent_start`, real time) until at least 50 are measured. One endless session per thread is not the profile: pp-faux
+// reports 20 input tokens, so pi never compacts it and the heap tracks a context no real model has (#80, D134).
 // Pass: 0 protocol errors; 0 leaked pgids; total RSS ≤ 750 MB and ≤ 300 MB per child; spawn → `agent_start` p95 < 3 s.
 //
 // The full probe runs nightly (`PP_S18=1`, job `s18`) and gates on the budgets; every T2 run takes a short variant of
@@ -43,11 +45,13 @@ const SOAK_MS = FULL ? Number(process.env["PP_S18_MINUTES"] ?? "30") * 60_000 : 
 const SAMPLE_MS = FULL ? 10_000 : 2_000;
 const MESSAGE_MS = FULL ? 10_000 : 4_000;
 const SPAWNS = FULL ? 50 : 10;
+/** Runs per thread before it ends `done` (D134). */
+const RUNS_PER_THREAD = 5;
 const MB = 1024;
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const USAGE = { usage: { input: 20, output: 5 } };
 
-/** One thread run: a `bash` call, then a final text. Enough pairs for the whole probe. */
+/** One thread run: a `bash` call, then a final text (the nudge's continuation takes a second pair). */
 function threadSteps(owner: string, runs: number): Step[] {
   return Array.from({ length: runs }, (_, i) => [
     tool("bash", { command: "echo s18; sleep 0.3" }, `${owner}-b${i}`, USAGE),
@@ -92,9 +96,11 @@ describe("S18: coordinator + 2 threads", () => {
     { timeout: SOAK_MS + 300_000 },
     async () => {
       const project = createTestProject(tempDir("pp-s18-"), { toml: "[threads]\nmax_running = 2\n" });
-      const runsPerThread = Math.ceil(SOAK_MS / 500) + SPAWNS + 20;
-      project.writeScript("t1", { steps: threadSteps("t1", runsPerThread) });
-      project.writeScript("t2", { steps: threadSteps("t2", runsPerThread) });
+      // More queued threads than the soak can use (about 0.6 end per second), so two always run.
+      const threadCount = Math.ceil(SOAK_MS / 1000) + SPAWNS + 10;
+      for (let seq = 1; seq <= threadCount; seq++) {
+        project.writeScript(`t${seq}`, { steps: threadSteps(`t${seq}`, 2 * RUNS_PER_THREAD + 2) });
+      }
       const messages = Math.ceil(SOAK_MS / MESSAGE_MS) + 5;
       project.writeScript("coordinator", {
         steps: Array.from({ length: messages }, (_, i) =>
@@ -181,19 +187,20 @@ describe("S18: coordinator + 2 threads", () => {
         log,
       });
 
-      // Soak: every run continues in the same child; then each run ends the child (`ready`, admitted again) until
-      // enough spawns are measured; then the threads finish.
-      let phase: "soak" | "spawns" | "done" = "soak";
+      // Each thread does RUNS_PER_THREAD runs in one child and ends `done`; the scheduler admits the next queued one.
+      let done = false;
       let threadRunsDone = 0;
+      const runsOf = new Map<string, number>();
       const runEnd: RunEndPolicy = (i) => {
         threadRunsDone++;
+        const runs = (runsOf.get(i.threadId) ?? 0) + 1;
+        runsOf.set(i.threadId, runs);
         i.db
           .prepare("UPDATE events SET status = 'acked', acked_at = ? WHERE delivered_dispatch_id = ?")
           .run(i.clock.wallMs(), i.dispatchId);
         settleDispatch(i, { dispatchId: i.dispatchId, cause: "passed", deadAfterAttempts: i.deadAfterAttempts });
-        if (phase === "soak") return { next: "dispatch", mode: "continue" };
-        if (phase === "spawns") return { next: "stop", row: "T9", to: "ready", cause: "s18" };
-        return { next: "stop", row: "T9", to: "done", cause: null };
+        if (done || runs >= RUNS_PER_THREAD) return { next: "stop", row: "T9", to: "done", cause: null };
+        return { next: "dispatch", mode: "continue" };
       };
       const threads = new ThreadScheduler({
         db,
@@ -216,13 +223,13 @@ describe("S18: coordinator + 2 threads", () => {
       });
 
       const now = clock.wallMs();
-      for (const seq of [1, 2]) {
+      for (let seq = 1; seq <= threadCount; seq++) {
         const wt = join(project.dir, `wt${seq}`);
         mkdirSync(wt);
         db.prepare(
           `INSERT INTO threads (id, seq, title, type, brief, state, state_since, deadline_ms, created_at)
            VALUES (?, ?, 'loop', 'code', 'loop', 'queued', ?, 3600000, ?)`,
-        ).run(`t${seq}`, seq, now, now - 10 + seq);
+        ).run(`t${seq}`, seq, now, now - threadCount + seq);
         db.prepare("INSERT INTO workspaces (thread_id, kind, path, status) VALUES (?, 'worktree', ?, 'active')").run(
           `t${seq}`,
           wt,
@@ -273,20 +280,19 @@ describe("S18: coordinator + 2 threads", () => {
           }
           await sleep(100);
         }
-        expect(
-          liveChildren().filter((k) => k.role === "thread"),
-          diag(),
-        ).toHaveLength(2);
+        // Threads end and are replaced all the time, so a slot may be empty between two samples; the queue never is.
+        expect(db.prepare("SELECT count(*) AS n FROM threads WHERE state = 'queued'").get(), diag()).not.toEqual({
+          n: 0,
+        });
         expect(Math.max(...samples.map((s) => s.n))).toBe(3);
+        expect(runsOf.size, diag()).toBeGreaterThan(2);
 
-        // Spawn latency: each thread run now ends its child and the thread is admitted again.
-        latencies.length = 0;
-        phase = "spawns";
+        // Spawn latency: every thread spawn of the soak counts; a short soak may still need a few more.
         const deadline = realClock.monotonicMs() + 240_000;
         while (latencies.length < SPAWNS && realClock.monotonicMs() < deadline) {
           await sleep(50);
         }
-        phase = "done";
+        done = true;
         await sleep(3000);
       } finally {
         await threads.stop();
@@ -299,6 +305,7 @@ describe("S18: coordinator + 2 threads", () => {
         total_rss_max_mb: Math.round(Math.max(...samples.map((s) => s.total)) / MB),
         child_rss_max_mb: Math.round(Math.max(...samples.map((s) => s.max)) / MB),
         thread_runs: threadRunsDone,
+        threads_done: runsOf.size,
         spawns: latencies.length,
         spawn_p95_ms: Math.round(p95(latencies)),
         spawn_max_ms: Math.round(Math.max(...latencies)),
