@@ -105,5 +105,8 @@ comes back into v1 (D59).
 - Hunts done: A 29 (2B), B 27 (1B), C 21 (3 HIGH; faux cost=0, faux scripting across respawn, fake-clock gap detection). Opus fixer is applying them
   → 09-hunt-applied.md. Then CRITICAL new decisions go to Fable, then commit, PR, merge, M0.
 
+- Hunt fixes D60-D81 committed; Fable critical rulings (all AMEND) applied: docs/reviews/10-fable-critical.md. 72 issues, 29 probes, FS-1..19.
+  Next: PR for #1, merge, then M0 spike (stage A, 14 probes gate M2; M1 in parallel).
+
 ## Decisions (operator)
 - Delegated to orchestrator ("find best solution"); see design/00-decisions.md.

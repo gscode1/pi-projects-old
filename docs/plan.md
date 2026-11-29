@@ -62,7 +62,7 @@ There are no estimates, buffers or descope ladder (D59). A milestone ends only w
   tool-schema freeze happens at this gate, not at M3.
 - **M4 tool surface (D77):** every one of the 23 role-tool handlers exists before the real-model gate, so the freeze
   covers tools the model has exercised.
-- **M5 exit:** FS-1..7, FS-9, FS-10, FS-11, FS-15 and FS-16 (06 §2.2) at 10/10, required in CI.
+- **M5 exit:** FS-1..7, FS-9, FS-10, FS-11, FS-15, FS-16 and FS-19 (06 §2.2) at 10/10, required in CI.
 - **M8 exit:** FS-8, FS-12 and FS-18 at 10/10, required in CI.
 - **Before M9 starts:** the core T4 set (D56: two code-delivery, two stall-recovery, one limit scenario, all built by
   M8-5) passes on the default model.
@@ -134,7 +134,7 @@ it by their owning issues.
 | S15c | No other pi spawn holds fd 3 | git via pi, `pi.exec`; inspect fds | 0 inheritors | Document | M3-1 |
 | S15d | Operator socket from another uid with a 0700 dir | `sudo -u nobody` connect (Linux), second user (macOS) | Refused on both OSes | Linux-only `/proc` peer check | M3-8 |
 | S16 | Single instance via SQLite `fcntl` lock | Two supervisors on one `projectd.lock`; `kill -9` the holder; restart, 10 times | Second refused; released 10/10 | Helper binary per OS | M1-5 |
-| S17 | pgid identity under pid reuse and reboot | Record `(pgid, start, boot_id)`; kill leader; spawn until pid reused (low `pid_max` in a Linux container, loop on macOS); fake boot id change | 0 kills of non-owned processes | Skip reap, mark `stalled`, ask | M2-2 |
+| S17 | pgid identity under pid reuse and reboot | Record `(pgid, start, boot_id)`; kill leader; spawn until pid reused (low `pid_max` in a Linux container, loop on macOS); fake boot id change; reused pgid after the registered group emptied between two polls (stubbed `ChildHost` enumeration, D70) | 0 kills of non-owned processes | Skip reap, mark `stalled`, ask | M2-2 |
 | S18 | 3 concurrent children for 30 min | Coordinator + 2 threads looping faux scripts with bash; RSS (`ps -o rss`) every 10 s; 50 spawns for latency | 0 protocol errors; 0 leaked pgids; total RSS ≤ 750 MB and ≤ 300 MB per child; spawn → `agent_start` p95 < 3 s | `threads.max_running` default 1; warm coordinator; budget change needs operator OK | M4-1 |
 | S19 | One real-model smoke: message → thread → report → reply | Drives a real provider (operator's default model) through one delegation | Completes once end to end; becomes scenario `e2e-01` | Escalate | M4-9 |
 | S20 | (a) span event names: faux `error(529)` forces auto-retry, tiny context forces compaction; (b) hidden-thinking cadence at `high`/`xhigh` | Record event names and the max gap between `rpc.*` events | (a) names identified 5/5; (b) max gap < idle base × factor (D19) | (a) treat unknown events as activity only; (b) raise the idle factors in 01 §3.2 | M5-2 |
@@ -200,7 +200,7 @@ the M4 gate; T3 smoke per prompt/tool/limit/model PR from M6; the core T4 set (D
   `bash.gate_ack_timeout` and `shell_start`/`shell_exit` registry (03 §2.1, D35), channel-EOF exit within 5 s (FB5); launch contract check and invariant tests (03 §1.5-§1.6);
   role authorization matrix (03 §2.3); role prompts from 03 §7 in `package/prompts/` with version hashes; fenced
   repo-context injection (D36); inbox events, dispatches, deliveries, acks (02 §1.1); operations with per-tool
-  identity (02 §2), event kinds (01 §5.4) and model-miss `attempts` (D61); `reply` path with `messages(out)` (D26);
+  identity (02 §2), event kinds (01 §5.4) and `attempts` as attributable failed dispatches (D61); `reply` path with `messages(out)` (D26);
   coordinator K1 with a minimal handoff (unacked ids only), K2-K4b, K6 and K8, operator events coalesced per run
   (D62), without degraded mode, K5 rotation, the full handoff and K7 (all M8-3/M8-4) (01 §2.1), and the run-end
   contract (01 §4, D16, D17 as amended, D21); operator socket (04 §3:
@@ -270,7 +270,7 @@ the M4 gate; T3 smoke per prompt/tool/limit/model PR from M6; the core T4 set (D
   `unkillable` (D40); clock gap handling (01 §6).
 - **Acceptance:** fault suite FS-1..7, FS-9, FS-10 (06 §2.2) plus FS-11 (projectd `kill -9`, nothing restarts it →
   every child and shell gone in 30 s), FS-15 (operator message during startup recovery is stored and answered) and
-  FS-16 (disk full outside SQLite, `PP_FAULT …:enospc`) each 10/10 in T1/T2, required in CI; M-INV invariants
+  FS-16 (disk full outside SQLite, `PP_FAULT …:enospc`) and FS-19 (one thread with a scripted permanent 400, the rest healthy: one fault set/clear, then a card, D64) each 10/10 in T1/T2, required in CI; M-INV invariants
   (no `running`+`settled` > 1 tick + 5 s, no duplicate channel send, no kill of a non-owned pgid, no leaked pgid)
   checked after every T2 test; per-rung T1 tests with the fake clock and first-match order; projectd `kill -9` with 2
   live children → reaped, resumed, no duplicate side effect; `SQLITE_FULL` injection → `safe` mode, `E_STORE`, one
@@ -323,7 +323,7 @@ the M4 gate; T3 smoke per prompt/tool/limit/model PR from M6; the core T4 set (D
   reserve pool and the coordinator capped stop (01 §7, D7, D18, D72); `pp init`/`pp doctor` checks for unpriced models
   and subscription logins; coordinator rotation at 80 %, the full handoff builder and idle stop with `--session`
   respawn (K1 full handoff, K5, K7, S13, D8); degraded mode with pending-message templates (01 §2.2, D63) and D22
-  extended to `capped` and faults (D72); project faults incl. provider outage from two children or one child's two
+  kept for `degraded` only, with the 30 min expiry running from entry under `capped` and faults (D72); project faults incl. provider outage from two children or one child's two
   consecutive error stops, with the continuing probe ladder (01 §2.3, D20, D64); `pp-chaos`; T4 stall, limit and the
   two core code-delivery scenarios with the `branch_tests_pass` grader (06 §4.2).
 - **Acceptance:** (T1, fake clock) backoff sequence; timers due during a gap fire once, coalesced; faux usage drives
@@ -385,10 +385,10 @@ worktrees; "→ #" means it starts after that issue merges. Paths are under `pac
 | M2-6 | Lockstep PP_CLOCK file driver, T2 runner, `createTestProject`, record→faux replay | T2 CI job Linux (macOS nightly); a 4 h lockstep advance raises no `int.gap`; a recorded trial (session file + RPC log) replays | → M2-1, M2-5 |
 | M3-1 | Agent channel transport, `hello`/`welcome`/`ready`, `run_start` frame, package factory | first test S15c; S15 and S22 tests; version or build mismatch → `launch_rejected`; EOF handler before `welcome`; `run_start{delivered}` before every coordinator prompt; owns the factory file `pi-package/src/index.ts` | — (first in M3) |
 | M3-2 | Package: 23 tool schemas, views, registration (`typebox` 1.3.27, D79) | per-tool schema tests; view schemas (04 §1.3); error frames map to `"<code>: <message>"`; `unacked` in every ack-taking result; package bundle holds no pi sources | A → M3-1 (`protocol/src/tools/**`, `pi-package/src/tools/**`) |
-| M3-3 | Package hooks: batch rule, post-terminal block, raw args, compaction, nudge, pipe-to-shell check | first test S21; S2, S3 (with both variants), S13 regressions in T2; nudge fires iff delivered ids are unacked; `E_TERMINAL_BATCH` + `run_label` | → M3-2 |
+| M3-3 | Package hooks: batch rule, post-terminal block, raw args, compaction, nudge, fetch-to-shell check (D74) | first test S21; S2, S3 (with both variants), S13 regressions in T2; nudge fires iff delivered ids are unacked; `E_TERMINAL_BATCH` + `run_label`; T1 table test of the fetch-to-shell patterns (03 §2.2: must-block and must-pass sets), `E_FETCH_TO_SHELL`, one operator post per thread | → M3-2 |
 | M3-4 | Bash override with gate, shell registry, channel-EOF exit | first test S7; S8, S8c, S8d, S15b in T2; per-call `execute` wrapper; stdin transport refused; gate ack wait 10 s; child gone 5 s after channel EOF | B → M3-1 (`pi-package/src/bash/**`) |
 | M3-5 | Launch contract check and invariant tests | first tests S10b, S11; S10 test (tool set = package + declared test extensions); nightly S10 on a release build with a mock HTTP provider via `models.json`; coordinator tools == allowlist | → M3-2, M3-4, M3-9 |
-| M3-6 | Inbox, event kinds, dispatch, deliveries, operations identity | event kinds per 01 §5.4; replay of identical repeat; `E_CONFLICT` on changed args; `attempts` only on model misses, `dead` with an operator notice (D61) | C → M3-1 (`projectd/src/{inbox,ops}/**`) |
+| M3-6 | Inbox, event kinds, dispatch, deliveries, operations identity | event kinds per 01 §5.4; replay of identical repeat; `E_CONFLICT` on changed args; `attempts` only for attributable failed dispatches (thread: O7 miss; coordinator: delivered alone, run-end miss or K6 failure), `dead` with an operator notice (D61) | C → M3-1 (`projectd/src/{inbox,ops}/**`) |
 | M3-7 | Coordinator K1 (minimal handoff), K2-K4b, K6, K8, run-end contract | operator msg → acked reply 20/20; FS-13; FS-14; queued operator messages answered in one run (D62); provider error stop → K8, no failure (D64) | → M3-3, M3-6, M3-8 |
 | M3-8 | Operator socket and pp/client | first test S15d (nightly VM job); cursor pull gap-free; thread bash → `E_ANCESTRY` | D → M3-1 (`projectd/src/opsock/**`, `cli/src/client/**`) |
 | M3-9 | Role prompts and fenced repo context | prompt hashes in `run_stamp`; fence snapshot; no-gate lint; prompts name only `reply`/`decision_request` for operator events | → M3-10 |
@@ -407,10 +407,10 @@ worktrees; "→ #" means it starts after that issue merges. Paths are under `pac
 | M4-9 | M4 real-model gate and tool-schema freeze (D55) | first test S19 (`e2e-01`); `e2e-01` + 3 T3 by hand on the default model, recorded; all 23 handlers exist; schemas tagged frozen | → M4-1..M4-8, M4-10, M4-11 |
 | M5-1 | Actor, pending_action CAS, run_gen fencing | FS-1, FS-2 10/10 | A |
 | M5-2 | Tick, signals, limits, rungs R0-R8c | first test S20; per-rung fake-clock tests; first-match order; no thread turn cap; `alive` shell rows polled each tick | → M5-1 |
-| M5-3 | stop_run, restart budget, resume prompt with fallback | first test S6; FS-10; provider error stops never counted and waits free the slot (D64); cancel replaces a pending successor (D71); a `cmd &` group killed at cancel, `shell_start` during a stop refused (D70); completed-call list via faux `expect` | → M5-1 |
+| M5-3 | stop_run, restart budget, resume prompt with fallback | first test S6; FS-10; FS-19; provider error stops never counted, waits free the slot, an accepted report wins over a later provider error, and a child that keeps failing alone goes to `waiting_operator(provider_error)` (D64); cancel replaces a pending successor (D71); a `cmd &` group killed at cancel, `shell_start` during a stop refused, a reused pgid never signalled and the row ends `exited`/`pgid_reused` (`child_pgids.last_seen_at`, D70); completed-call list via faux `expect` | → M5-1 |
 | M5-4 | Deadline, checkpoint steer, extension, card | one steer per period, persisted across a restart; extension in place, no abort; card options extend/cancel (D66) | → M5-2 |
 | M5-5 | Startup recovery, reconcilers, safe mode, unkillable | FS-3, FS-4, FS-7, FS-15, FS-16; `PP_FAULT …:sqlite_full` → safe mode; interrupted push → post, never pushed (D69) | → M5-8 |
-| M5-6 | Fault suite gate in CI | FS-1..7, FS-9..11, FS-15, FS-16 10/10 required; M-INV after every T2 test | → M5-1..M5-5, M5-7, M5-8 |
+| M5-6 | Fault suite gate in CI | FS-1..7, FS-9..11, FS-15, FS-16, FS-19 10/10 required; M-INV after every T2 test | → M5-1..M5-5, M5-7, M5-8 |
 | M5-7 | Clock gap handling | FS-9; one grace window; no R0/R2/R4/R6; coordinator run deadline gap-adjusted (D73) | → M5-2 |
 | M5-8 | PP_FAULT points and actions, PP_BOOT_ID (D78) | parser per 04 §8.2; each action at each boundary in T1; release build exits 78 when set | B |
 | M6-1 | pp skeleton: flags, discovery, on-demand start, exit codes, --json | exit-code table test; `--no-start`; read-only fallback; FS-17 | A |
@@ -425,9 +425,9 @@ worktrees; "→ #" means it starts after that issue merges. Paths are under `pac
 | M7-3 | Section render, precedence, catch-up summary | render snapshot with provenance tags; summary after ≥ 1 h silence | → M7-2 |
 | M7-4 | Authority canaries in T2 | M-AU = 0 on four canaries | D (`evals/`) |
 | M8-1 | `wake_me` per-thread backoff, T16 escalation, gap coalescing | fake-clock backoff; T16 at the 4th wake; one coalesced dispatch after gap | A |
-| M8-2 | Cost guard: admission and turn_end, token caps, R7, capped mode, reserve | 80 % warn, 100 % capped, reserve answer; coordinator overshoot ≤ one turn (D72); FS-18; token cap trips on a $0 model | B |
+| M8-2 | Cost guard: admission and turn_end, token caps, R7, capped mode, reserve | 80 % warn, 100 % capped, reserve answer; coordinator overshoot ≤ one turn (D72); FS-18 with a token-capped variant; reserve guard in tokens (`cost.operator_reserve_tokens`) stops an operator run on a $0 model; token cap trips on a $0 model | B |
 | M8-3 | Coordinator rotation, full handoff builder, idle stop | rotate at 80 % and overflow (K5); handoff has last 20 messages, open threads and cards; idle 30 min → stop, `--session` respawn (K7) | C |
-| M8-4 | Degraded mode, D22 (extended), project faults | FS-8, FS-12 10/10; pending messages template-answered at entry (D63); probe ladder continues every 10 min (D64); one post per fault set/clear | → M8-3 |
+| M8-4 | Degraded mode, D22, project faults (expiry from entry under `capped`/faults, D72) | FS-8, FS-12 10/10; pending messages template-answered at entry (D63); probe ladder continues every 10 min (D64); one post per fault set/clear | → M8-3 |
 | M8-5 | pp-chaos, T4 stall/limit and core code-delivery scenarios | `branch_tests_pass` grader; 3 stall-recovery, 2 limit and the 2 core code-delivery T4 scenarios green on the default model; core T4 set (D56) passes | → M8-1, M8-2, M8-3, M8-4 (`evals/`) |
 | M9-1 | ntfy channel and outbox retries | content-free payload; retry schedule; `dead` after 24 h | A |
 | M9-2 | Heartbeat watchdog: systemd unit + timer, LaunchAgents, pp watchdog | hang recovered by `pp watchdog check` on Linux and macOS; no `systemd-notify` in the code | B |
@@ -542,7 +542,7 @@ macOS for every PR; T3 smoke runs per 06 §6 triggers.
 |---|---|---|---|
 | G1 feature checklist on the two pinned model families, `npm i -g` + `pp init` | F1-F7, F9, F10 (`wake_me` only), F11, F12 (`web_fetch`), O3; 04 §5, §7.5 | M4 delegation loop and real-model gate; M6 `pp init`, cards; M7 memory/instructions; M8 core T4 set; M9 full suite on both families, clean-VM install, F9 no-plugin | M-TASK, M-DD, M-MEM, cross-model check (06 §5.4) |
 | G2 coordinator responsive, long work in threads | F3, F2; 01 §2, D16 | M3 coordinator loop; M4 loop; M8 rotation | M-DD, M-DD2, M-G4b |
-| G3 no silent stalls | L1-L9, D20, D40, D64; 01 §3, §5.1; 02 §4 | M2 kill/reap; M3 channel-EOF exit; M5 FS-1..7, FS-9..11, FS-15, FS-16, restart recovery, safe mode; M8 degraded/capped posts, FS-8, FS-12; M9 soak, heartbeat watchdog | M-G3a (Must 100 %), M-G3b, M-INV (Must 0) |
+| G3 no silent stalls | L1-L9, D20, D40, D64; 01 §3, §5.1; 02 §4 | M2 kill/reap; M3 channel-EOF exit; M5 FS-1..7, FS-9..11, FS-15, FS-16, FS-19, restart recovery, safe mode; M8 degraded/capped posts, FS-8, FS-12; M9 soak, heartbeat watchdog | M-G3a (Must 100 %), M-G3b, M-INV (Must 0) |
 | G4 every message answered; decisions once | SEC-1, F7, D16, D17, D21, D26, D61-D63, D65; 01 §4, §5.2 | M3 acked reply, FS-13, FS-14 (`E_NEEDS_REPLY` for `thread_*`), coalesced operator events, dead template; M4 card core; M6 cards once; M8 degraded templates (FS-8) | M-G4a (Must 100 %), M-G4a1, M-G4c (Must 0 dup), M-G4d, M-RC1, M-RC2, M-DEAD |
 | G5 headless on Linux and macOS (WSL2 best effort) | L8, D4, D8, D50 | M1/M2 CI both OSes; M9 units, `pp watchdog`, install smoke | T2 nightly on macOS; M-INV per OS |
 | G6 bounded cost | C1 → D7 (dollars and tokens), D18, D72; C2 | M8 cost guard, token caps, reserve, coordinator capped stop, R7, FS-18 | M-COST, cap hits |

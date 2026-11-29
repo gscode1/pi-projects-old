@@ -20,9 +20,9 @@ the DB are a small, closed set (§1.4). Each one is bracketed by an **operation 
   and "end the run with report" nudges are **re-deliveries of the interrupted event** (`deliveries.mode`).
 - Kinds, origin, trust and priority: 01 §5.4 (D75) is the only source.
 - Lifecycle (`events.status`): `queued` → `delivered` → `acked`; or `queued` → `in_digest` → (delivered as a member) →
-  `acked`. A dispatch that ends without acking puts the event back to `queued`; only a **model miss** (01 §4: the
-  dispatch settled normally, not aborted by an action, not interrupted, not a provider/transport error stop) adds
-  `attempts + 1` (D61). `superseded` marks a digest whose members went back to `queued`, and an event that was never
+  `acked`. A dispatch that ends without acking puts the event back to `queued`; only an **attributable failed dispatch** (01 §4: thread events, +1 per O7 miss; coordinator events, +1 when delivered
+  alone and the run ends in a run-end miss or a K6 failure; never provider/transport errors, cap stops, fault stops,
+  restarts, gaps or operator stops) adds `attempts + 1` (D61). `superseded` marks a digest whose members went back to `queued`, and an event that was never
   delivered before its thread became `done`/`failed` (D71). `dead` (at `events.dead_after_attempts`) marks an event
   the runtime gave up on; the runtime MUST create an operator notice in the same transaction (G3), a template reply
   for an operator message (D61).
@@ -144,7 +144,9 @@ Identity fields (provisional; `04-interfaces.md` owns the final schemas):
   **and** the identity check of 03 §4.1 passes (leader alive with the recorded start time). A leaderless group is
   best effort only: never signalled when historical (startup); the row becomes `stale`, audit `stale_pgid`, one
   operator notice per startup. A row registered by this daemon boot and polled non-empty at every tick since
-  (`kill(-pgid,0)`) is continuously observed and may be signalled after its leader exited (D70, 03 §4.1). On Linux
+  (`kill(-pgid,0)`, time stored in `last_seen_at`; observed at every tick) may be signalled after its leader exited only
+  when the four proofs of 03 §4.1 hold (D70): otherwise nothing is signalled and the row becomes `exited` with audit
+  `pgid_reused`; if members cannot be enumerated it is treated as historical (`stale`). On Linux
   the cgroup scope is the real containment.
 - **Order (D38, `ChildHost.killTree`, 03 §4.2):** SIGTERM the pi pid and every `alive` shell group at the same moment,
   wait 10 s, then SIGKILL the pi group and every shell group that is still non-empty. Linux with a systemd user session:
@@ -410,7 +412,7 @@ CREATE TABLE threads (id TEXT PRIMARY KEY, seq INTEGER NOT NULL UNIQUE, title TE
   provider_error_streak INTEGER NOT NULL DEFAULT 0,               -- 01 §2.3 single-child provider_down (D20)
   report_miss_streak INTEGER NOT NULL DEFAULT 0,                  -- 01 O7 consecutive misses (D76)
   steer_sent_period INTEGER,                                      -- 01 R8c: `extensions` value when the steer was sent
-  wait_expires_at INTEGER,                                        -- 01 T18: set when the carrying digest is delivered
+  wait_expires_at INTEGER,                                        -- 01 T18: set when the carrying digest is delivered, or at entry while capped / under a project fault (D72)
   cap_raises INTEGER NOT NULL DEFAULT 0,                          -- 01 §1.6 "raise" option (D66)
   active_ms INTEGER NOT NULL DEFAULT 0, deadline_ms INTEGER NOT NULL,
   ready_at INTEGER,                                               -- FIFO for slots; in the future = wait (D64)
@@ -443,7 +445,8 @@ CREATE TABLE child_pgids (id INTEGER PRIMARY KEY, thread_run_id TEXT NOT NULL RE
   kind TEXT NOT NULL CHECK (kind IN ('shell','cgroup')), pgid INTEGER, leader_pid INTEGER, leader_start INTEGER,
   cgroup_path TEXT, os_boot_id TEXT NOT NULL,
   status TEXT NOT NULL CHECK (status IN ('alive','exited','reaped','stale','unkillable')),
-  registered_at INTEGER NOT NULL, ended_at INTEGER) STRICT;
+  registered_at INTEGER NOT NULL, ended_at INTEGER,
+  last_seen_at INTEGER) STRICT;                                  -- 03 §4.1 (D70): last tick poll that found the group non-empty
 CREATE INDEX child_pgids_live ON child_pgids(thread_run_id) WHERE status = 'alive';
 
 CREATE TABLE workspaces (thread_id TEXT PRIMARY KEY REFERENCES threads(id),
@@ -528,8 +531,10 @@ transaction:** thread slots in use (`thread_runs_slots`, role `thread`) < `max_r
 `cost.thread_token_cap` are set, the same sums over `input_tokens + output_tokens` are checked too. A failing guard at
 `turn_end` fires R7. The thread caps are multiplied by (1 + `threads.cap_raises`) (D66). `capped` admits only
 coordinator runs for `origin=operator` events, charged to the operator reserve (`pool='operator_reserve'`); their guard
-at admission and every `turn_end` is `reserve_used_24h < cost.operator_reserve`, where `reserve_used_24h` =
-`SUM(usage.cost_micros WHERE pool='operator_reserve' AND at > now − 24 h)` (D72). `usage` inserts commit with the
+at admission and every `turn_end` is `reserve_used_24h < cost.operator_reserve` **and**, where `cost.project_token_cap` is
+set, `reserve_tokens_24h < cost.operator_reserve_tokens`, where `reserve_used_24h` =
+`SUM(usage.cost_micros WHERE pool='operator_reserve' AND at > now − 24 h)` and `reserve_tokens_24h` = the same filter over
+`input_tokens + output_tokens` (D72). `usage` inserts commit with the
 guard read (01 §8.8).
 
 **Fencing (01 §8.7).** Every write made for an event or action carries `WHERE run_gen = ?` (or `thread_runs.id = ?
@@ -548,7 +553,7 @@ AND run_state = ?`). A 0-row update is a fenced no-op and writes an audit row `f
 | Admit + spawn (T-admit, T-spawn) | §3 step 1 (thread state, child run = slot, cost guard, op) | `spawn()` | pid, pgid, start, boot; op `done` (before any dispatch) |
 | Shell register (`shell_start`) | `child_pgids(kind='shell', 'alive')` | then the ack; the package opens the gate | — |
 | T-report | op + `reports` + `dispatches.report_id` (checkpoint) + `done` | — | — |
-| T-run-end (`agent_settled`) | `run_state`, dispatch + delivery outcomes, thread: acks for an accepted report (D61), unacked → `queued` (`attempts + 1` only on a model miss), digest close, obligations, digest hint, thread transition, terminal state: undelivered events `superseded` (D71) and the `worktree_snapshot` op `pending` (D67), audit | — | — |
+| T-run-end (`agent_settled`) | `run_state`, dispatch + delivery outcomes, thread: acks for an accepted report (D61), unacked → `queued` (`attempts + 1` per D61: attributable, delivered alone), digest close, obligations, digest hint, thread transition, terminal state: undelivered events `superseded` (D71) and the `worktree_snapshot` op `pending` (D67), audit | — | — |
 | T-satisfy | obligation `open → satisfied` + inbox event (+ `waiting_* → ready`) | — | — |
 | `stop_run` step 1 | CAS `pending_action` (NULL → successor) + thread `stalled` | abort / signals | successor commit (`int.action_done`), `pending_action = NULL` |
 | T-reap | op `reap` `pending` | `ChildHost.killTree` (TERM pi + shells → KILL) → `ChildHost.reap` confirm | `proc_status='reaped'`, pgids `reaped`, `run_state='ended'` (slot), op `done` |

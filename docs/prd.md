@@ -89,7 +89,7 @@ One vocabulary for the whole doc set. The full tables are [01 §0](design/01-run
 |---|---|---|
 | G1 | The feature checklist in §3.9 works with pi models; v1 claims it for the two pinned model families (D56, D59). Install with `npm i -g pi-projects`, then `pp init` | The full scenario suite (20 T3, 12 T4) meets every Must metric on both pinned families ([06 §4](design/06-evals.md)); install from the packed tarball works on clean Linux and macOS ([04 §7.5](design/04-interfaces.md)) |
 | G2 | The coordinator stays responsive; long work runs in threads | M-G4b latency and M-DD2 "coordinator long work" within their margins ([06 §3.1](design/06-evals.md)); coordinator run deadline 10 min |
-| G3 | **Every terminal failure path posts to the operator directly and durably**, sent by projectd itself (persisted, push retried). Documented gaps: total channel failure, and projectd down with no service manager (its children exit within 5 s of losing it) | M-G3a = 100 % and M-INV = 0 on every tier; fault suite FS-1..18 passes ([01 §5.1](design/01-runtime.md), [06 §2.2](design/06-evals.md)) |
+| G3 | **Every terminal failure path posts to the operator directly and durably**, sent by projectd itself (persisted, push retried). Documented gaps: total channel failure, and projectd down with no service manager (its children exit within 5 s of losing it) | M-G3a = 100 % and M-INV = 0 on every tier; fault suite FS-1..19 passes ([01 §5.1](design/01-runtime.md), [06 §2.2](design/06-evals.md)) |
 | G4 | Every `origin=operator` message gets a persisted visible response (`reply` or `decision_request`; no other tool can ack it). A decision is asked once, and the answer is recorded and acted on | M-G4a = 100 % (pass^k), M-G4c = 0 duplicate cards, M-G4d = 100 % ([01 §5.2](design/01-runtime.md)); M-G4a1 (first attempt) is the prompt-quality primary (D57) |
 | G5 | Works headless on Linux (reference) and macOS (supported, documented gaps, D4). WSL2 is best-effort and untested in v1. No terminal multiplexer | T2 on Linux every commit, macOS nightly; platform probes S15-S17 pass on both ([05 §4](design/05-reconciliation.md)) |
 | G6 | Bounded cost: a rolling 24 h project cap that counts the coordinator, threads and retries, plus a per-thread cap, in dollars and, for unpriced or subscription models, in tokens (D7, D18) | Cap tests in T1; in-flight overshoot ≤ one turn per running child (FS-18); M-COST ([01 §7](design/01-runtime.md)) |
@@ -325,7 +325,7 @@ tiers (T1-T4). Rev 2's security ids S1-S6 are renamed SEC-n so they no longer co
 | SEC-5 | Agent channel on an inherited fd 3 (D5); operator socket in a 0700 dir; ancestry check [best effort]; no TTY gate (D32 reversed) | 03 §3 | S15, S15d |
 | SEC-6 | `pp attach` output sanitized in projectd (C0/C1 controls, ESC sequences, bidi overrides) [code] | 03 §5 | T1 |
 | SEC-7 | (v1.1) Irreversible gate: named tools, nonce cards, gate rows (D3) | §8.4 | — |
-| C1 | Cost: rolling 24 h project cap ($20) counting coordinator, threads and retries; per-thread cap ($5 lifetime); optional token caps, required for unpriced models; checked at admission and every `turn_end`, no reservations; `capped` mode with an operator reserve (D7, D18) [code] | 01 §7 | T1, S14, FS-18, M-COST |
+| C1 | Cost: rolling 24 h project cap ($20) counting coordinator, threads and retries; per-thread cap ($5 lifetime); optional token caps, required for unpriced models; checked at admission and every `turn_end`, no reservations; `capped` mode with an operator reserve bounded in dollars and, where a token cap is set, in tokens (`cost.operator_reserve_tokens`) (D7, D18, D72) [code] | 01 §7 | T1, S14, FS-18, M-COST |
 | C2 | `max_running` (default 2); slot taken and cost checked in one transaction [code] | 01 §7 | T1 |
 | O1 | `pp status`, `pp doctor`, `pp logs`, `pp trace export`; JSON logs with correlation ids [code] | 04 §5, §7.2 | T2 |
 | O2 | Append-only `audit` log of state changes, decisions, memory writes, ladder steps and version stamps, with origin [code] | 02 §7, 04 §7.3 | T1 |
@@ -475,7 +475,7 @@ Owned by [01 §7](design/01-runtime.md) (D7, D18):
   them when a mapped model has no price (it would report $0), and `pp doctor` warns that dollars are notional under a
   subscription login.
 - At 100 %: **`capped` mode**, posted and pushed once. No thread admission; the coordinator runs only for operator
-  messages, from a $1 reserve outside the cap. Warning at 80 %; exit below 95 % or when the operator raises the cap.
+  messages, from a $1 reserve outside the cap (and a token reserve, `cost.operator_reserve_tokens`, where a token cap is set). Warning at 80 %; exit below 95 % or when the operator raises the cap.
 
 ## 7. Architecture
 
@@ -546,7 +546,7 @@ Owned by [02](design/02-store.md):
   decides at startup. An effect that cannot be decided is `uncertain`: never retried automatically, posted to the
   operator, resolved with `pp op resolve`.
 - **Events** `queued → delivered → acked`, or `dead` after 5 failed dispatches with a notice (D43); a failed dispatch
-  is a model miss, never a provider error, abort or restart, and a dead operator message gets a template reply (D61). Push outbox retries
+  is attributable (a thread's O7 miss; a coordinator event delivered alone that ends in a run-end miss or a K6 failure), never a provider error, cap stop, fault stop, restart, gap or operator stop, and a dead operator message gets a template reply (D61). Push outbox retries
   30 s, 2, 10, 30 min, then hourly; `dead` after 24 h. **Startup recovery** runs in a fixed order: lock, migrations,
   crash-loop check, reap by identity, close interrupted runs, reconcile operations, resume ([02 §4](design/02-store.md)).
 
@@ -574,8 +574,9 @@ Owned by [03 §5](design/03-process-security.md); the README and `pp init` repea
 
 - **Covered (in scope):** a confused or misled agent; prompt injection through fetched content, files, memory, repo
   context, thread output or trigger payloads; a coordinator drifting from its rules. For a `code` thread, injection
-  through repo context or a brief that quotes it is stopped by guidance only; a best-effort check refuses
-  pipe-to-shell commands (D74).
+  through repo context or a brief that quotes it is stopped by guidance only; a best-effort fetch-to-shell check on exact
+  patterns refuses a download piped straight into a shell (audit on every block, one operator post per thread). It is a
+  speed bump for a misled model, not a control (D74).
 - **Not covered:** a hostile thread, or code a `code` thread runs (`postinstall`, tests), acting as the same OS user.
   It can read `~/.pi/agent/auth.json` and any user file, lie to the operator socket about its pid, signal processes,
   escape its group on macOS and use the network.
@@ -591,7 +592,7 @@ The full strength table is [03 §5](design/03-process-security.md). In short: pe
 registration and role tools authorized by `(role, thread type)`; no secrets in any `bash` environment and no SSH
 agent unless opted in; no path-addressable agent socket, fd 3 replaced in every shell; operator socket in a 0700 dir; state dir and config outside the repo, `instructions.md` hash-pinned; memory provenance, caps,
 reserved prefixes and the secret filter; `decision_close` rules; origin typing. Best effort only: the path guard
-for the state dir, `~/.pi` and `pp`, and the operator-socket ancestry check.
+for the state dir, `~/.pi` and `pp`, the fetch-to-shell speed bump (D74) and the operator-socket ancestry check.
 
 ### 8.3 Channels
 
@@ -727,14 +728,14 @@ choices are D60-D81, and those marked CRITICAL await Fable's review.
 | Change in rev 3.2 | Why | Ids |
 |---|---|---|
 | Three-frame handshake `hello`/`welcome`/`ready` | The tool set cannot be reported before registration, which waits for `welcome` | D60 |
-| Thread reports ack their dispatch's events; `attempts` counts only model misses; a dead operator message gets a template reply | Every thread brief would have gone `dead`; outages and crash loops killed operator messages | D61 |
+| Thread reports ack their dispatch's events; `attempts` counts attributable failed dispatches (coordinator: delivered alone); a dead operator message gets a template reply; redelivery is one event after any K6 failure *(Fable critical)* | Every thread brief would have gone `dead`; outages and crash loops killed operator messages; a message that crashed the coordinator would have looped forever | D61 |
 | Operator messages coalesced per coordinator run; degraded templates also for messages pending at entry | Corrections were handled after the action they corrected; pending messages got no answer | D62, D63 |
 | Provider errors are classified first: never a coordinator failure or a counted restart; waits free the slot | An outage drove the coordinator into degraded mode and held slots | D64 |
 | Cards link tickets, are posted to the operator stream, and projectd card options have defined actions | Questions were asked twice; cards were invisible in `pp chat`; "extend" did nothing | D65, D66 |
 | Snapshot after reap, in the terminal transaction; worktree creation owned by projectd; no push at startup | Lost uncommitted work after a crash; partial checkouts; D39 contradiction | D67-D69 |
 | Live leaderless shell groups are killable; cancel wins over a pending successor; late events superseded | `nohup` daemons held slots; cancelled threads could resume | D70, D71 |
-| Coordinator overshoot at the cap ≤ one turn; D22 also while capped or under a fault | The coordinator could run 30 more turns past the cap | D72 |
-| Repo-context injection in `code` threads restated as guidance-only, plus a pipe-to-shell check | The threat model overstated the protection | D74 |
+| Coordinator overshoot at the cap ≤ one turn; reserve bounded in tokens too; under `capped` or a fault the 30 min expiry runs from entry *(Fable critical)* | The coordinator could run 30 more turns past the cap; $0 models had no reserve bound; an immediate card unblocked nothing | D72 |
+| Repo-context injection in `code` threads restated as guidance-only, plus a narrow fetch-to-shell speed bump, one post per thread *(Fable critical)* | The threat model overstated the protection; unanchored patterns hit `sha256sum` and local pipes | D74 |
 | Test harness: faux provider via `pi.registerProvider`, script cursor, lockstep fake clock, fault actions; `typebox` = pi's; `--offline` children | The faux API, usage and clock assumptions did not hold in pi 1.7.0 | D78-D80 |
 | Milestone order: all handlers by the M4 freeze, fault points before recovery, FS-8 at M8, core T4 set built by M8-5 | Issues depended on later milestones | D77 |
 

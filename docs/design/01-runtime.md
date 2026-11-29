@@ -60,8 +60,8 @@ comes from `ChildHost`); `tool.*` role tools on the agent stream; `cmd.*` coordi
 | `running` | yes | yes | Has a `run_state` (§1.2). Bounded by the ladder and the deadline (§3) |
 | `stalled` | yes or dying | yes | A ladder/cancel action holds the child (P6); shown as `working`. Bounded by per-step action deadlines (§3.5) |
 | `waiting_timer` | no | no | Leaves on `tm.wake_due` (timer ≤ 24 h) or any waking inbox event |
-| `waiting_coordinator` | no | no | Leaves on a coordinator answer; `tm.wait_expiry` 30 min after **delivery** to the coordinator → `waiting_operator` |
-| `waiting_operator` | no | no | **Waits for the operator, with reminders** at 1 h, 4 h, 24 h, then daily in the catch-up summary. Cards never expire (D10) |
+| `waiting_coordinator` | no | no | Leaves on a coordinator answer; `tm.wait_expiry` 30 min after **delivery** to the coordinator (after entry while `capped` or under a project fault, D72) → `waiting_operator` |
+| `waiting_operator` | no | no | **Waits for the operator, with reminders** at 1 h, 4 h, 24 h, then daily in the catch-up summary. Cards never expire (D10). Causes include `provider_error` (D64) |
 | `done` | no | no | Terminal outcome (D11). Exit only `close` (operator, coordinator, or `tm.retention` after `workspace.retention_days`, T27) |
 | `failed` | no | no | Terminal outcome. Exit: operator restart card or `close` (as `done`) |
 | `cancelled` | no | no | Terminal. Exit only `close` (as `done`) |
@@ -124,8 +124,7 @@ thread in `waiting_coordinator`/`waiting_operator` only marks the timer `satisfi
 Derivation order is fixed. `report(waiting)` is accepted only if the thread has ≥ 1 obligation that is `open` or
 `satisfied`; otherwise the tool returns `E_NO_OBLIGATION` in-run so the model can fix it. An accepted report acks
 every event delivered in its dispatch (`deliveries.outcome='acked'`, `events.ack_op_id` = the report op, D61), in the
-T-run-end transaction. Before O1-O7, a run that ended on a provider/transport error stop (last `message_end`) is
-classified as such and goes to §3.6, whatever else it did (D64).
+T-run-end transaction. Before O1-O7, a run that ended on a provider/transport error stop (last `message_end`) **and has no accepted report** is classified as such and goes to §3.6. A run with an accepted report takes its outcome O1-O6 (T14 for a terminal report). For the coordinator, acks accepted before the error stand; K8 returns only the unacked events (D64).
 
 | # | Run result | Next |
 |---|---|---|
@@ -135,7 +134,7 @@ classified as such and goes to §3.6, whatever else it did (D64).
 | O4 | `report(checkpoint)`, or `report(waiting)` with a `satisfied` obligation or a pending inbox event | `dispatch` next run in the same child, all satisfied/inbox events coalesced into one prompt ("one event per thread run"); `checkpoint` alone dispatches "continue from your checkpoint". Exception: the 3rd consecutive `checkpoint` run with no built-in tool call and no inbox event → kill; `waiting_coordinator(no_progress)`; flush digest (D1, a count) |
 | O5 | `report(waiting)`, open ticket (none satisfied) | kill; `waiting_coordinator(ask)`; flush digest. Precedence: decision > ticket > timer |
 | O6 | `report(waiting)`, only open timers | kill; `waiting_timer` (earliest due timer governs) |
-| O7 | no accepted report (also invalid args, or every report rejected) | (provider/transport error stops were classified before O1, §3.6.) Miss 1: `dispatch` contract re-prompt redelivering the run's events in `nudge` mode, same scope (not counted); miss 2 consecutive: kill; `waiting_coordinator(no_report)`; the unacked events go back to `queued` and are coalesced into the next dispatch. Each miss adds 1 to `attempts` of the events it delivered (D61) |
+| O7 | no accepted report (also invalid args, or every report rejected) | (provider/transport error stops were classified before O1, §3.6.) Miss 1: `dispatch` contract re-prompt redelivering the run's events in `nudge` mode, same scope (not counted); miss 2 consecutive: kill; `waiting_coordinator(no_report)`; the unacked events go back to `queued` and are coalesced into the next dispatch. Each miss adds 1 to `attempts` of the events it delivered (D61; thread events: +1 per miss of the dispatch that delivered them) |
 
 A valid report (O1–O6) resets the miss counter (`threads.report_miss_streak`, D76), `restarts_used` and
 `free_resumes` (§3.6). `checkpoint` loops are bounded by the no-progress count (O4), the deadline and the thread cost
@@ -187,6 +186,7 @@ cap; no progress heuristic exists (D1).
 | T18 `ask` | one of the ticket's options | answer → inbox as the ticket answer (ticket `satisfied`) → `ready` |
 | T18 other causes (`no_report`, `no_progress`, `wait_escalation`) | resume / re-brief / cancel | resume → `ready` with a `notice` event "operator: resume"; re-brief → the answer's `text` (`decision.answer{text}`, `pp decide --text`) as an inbox event → `ready`; cancel → T24 |
 | `deadline` | extend / cancel | `deadline_ms += 50 %` of the type deadline, `extensions + 1` → `ready`; cancel → T24 |
+| `provider_error` | resume / restart / cancel | resume → `ready` with `provider_error_streak` reset; restart → T26; cancel → T24 |
 | `thread_cost` | raise / cancel | `threads.cap_raises + 1` (effective thread $ and token caps × (1 + `cap_raises`)) → `ready`; cancel → T24 |
 | T25 restart | yes / no | yes → T26; no → stays `failed` |
 
@@ -202,7 +202,7 @@ The coordinator is **never steered** (P13).
 |---|---|---|---|---|---|
 | K1 | `down` | a coordinator inbox event is deliverable | mode allows (§2.3) | spawn with handoff (instructions, memory, last 20 messages, open threads/cards, unacked ids "will be delivered next"); after an idle stop (K7) instead respawn with `--session <same file>`, no handoff, no rotation | `launching` |
 | K2 | `launching` | `rpc.hello` ok, then `rpc.ready` ok (03 §1.6) | — | — | `idle` |
-| K3 | `idle` | deliverable event (`available_at ≤ now`) | priority (§5.4): operator > decision answers/card events > timers/notices > digest | `dispatch`: every queued `origin=operator` event (≤ 50) together, else one event (D62); in `backoff` always one event | `dispatching` |
+| K3 | `idle` | deliverable event (`available_at ≤ now`) | priority (§5.4): operator > decision answers/card events > timers/notices > digest | `dispatch`: every queued `origin=operator` event (≤ 50) together, else one event (D62); after any K6 failure, and in `backoff`, each redelivery carries one event (the oldest of the highest priority) until one coordinator run passes the run-end check; then K3 coalesces again | `dispatching` |
 | K4 | `settled` | run-end check passes (§4) | context < 80 % (`get_session_stats`) | — | `idle` |
 | K4b | `settled` | run-end check fails (unacked ids remain), process live, no action holds it, not a provider/transport error stop (K8) | first consecutive miss | in-place re-prompt (nudge-mode redelivery of the unacked ids, listing them); not counted as a failure (D16) | `dispatching` |
 | K5 | `settled` | check passes, context ≥ 80 % or overflow error | — | rotate: kill, `down`, K1 (not a failure) | `down` |
@@ -223,7 +223,7 @@ itself stays up after an on-demand start; only the coordinator child is stopped 
   the oldest of the highest priority (D62), so a poison message reaches `dead` (D61) without blocking the rest. On
   entry projectd template-answers every unacked operator event that has no `auto_answered_at` yet, and every new
   `op.message` afterwards (persisted reply, event stays unacked, marked `auto_answered_at`; D63). projectd forwards thread `done`/`failed` and card creations to the
-  operator in fixed templates. `waiting_coordinator` entries become projectd cards at once (no 30 min wait).
+  operator in fixed templates. `waiting_coordinator` entries become projectd cards at once (no 30 min wait; D22 applies in `degraded` only, D72).
   Running threads continue; `ready` and `queued` threads are still admitted (their work was already delegated).
 - **Exit:** one coordinator run that passes the run-end check (clears the counter; failures also age out after 10 min).
   On exit: operator post "Coordinator back". The backlog is
@@ -236,11 +236,10 @@ itself stays up after an on-demand start; only the coordinator child is stopped 
 from the reserve (§7); no thread admission. Project fault: no dispatch at all except one probe per backoff step (1, 2,
 5, 10 min, then every 10 min: the end of an outage is noticed within 10 min). A probe succeeds on a `rpc.turn_end`
 with usage or a `message_end` without error; then `int.fault_clear` resets the coordinator backoff and dispatches at
-once (D64). In `capped` mode and under a project fault, `waiting_coordinator` entries become projectd cards at once,
-as in `degraded` (D22 extended, D72). Threads whose run ends while a fault is set go `ready` with `ready_at` = the next
+once (D64). In `capped` mode and under a project fault, digests are not dispatched, so `threads.wait_expires_at` is set at entry to `waiting_coordinator` (entry + 30 min) instead of at digest delivery; T18 then creates the projectd card as usual. Entries already waiting when the mode starts get `wait_expires_at` = mode start + 30 min if unset (D72). Threads whose run ends while a fault is set go `ready` with `ready_at` = the next
 probe time (slot freed, not counted, D64). A project fault (P8): `auth`/`model`/`config`/`extension` from `rpc.prompt_failed`, `rpc.hello` or `rpc.ready`, or `provider_down`
 when provider-error run ends with no progress hit ≥ 2 distinct children within 10 min, **or** one child (thread or
-coordinator) has two consecutive provider/transport error stops with no progress between them (D20, Fable FB3). One operator post on set and on
+coordinator) has two consecutive provider/transport error stops with no progress between them (D20, Fable FB3). `provider_error_streak` is frozen while a project fault is set (probe failures do not raise it) and is reset only by progress. **Repeat rule (D64):** if `provider_down` was set by one child alone and cleared by a probe on a different child, that child's next no-progress provider/transport error stop does not set the fault again. A thread goes `wait:waiting_operator(provider_error)` with a projectd card "t<n> keeps failing on a provider error: <class, status>" (options resume / restart / cancel, §1.6); the coordinator takes K6. Not a counted restart. One operator post on set and on
 clear; no thread restart budget is consumed; the probe is a coordinator (or thread, if no coordinator event) dispatch.
 
 ## 3. Watchdog (after D1 cuts)
@@ -254,7 +253,7 @@ clear; no thread restart budget is consumed; the probe is a coordinator (or thre
 | `open_tools` | map `toolCallId → {name, started_at}` from `rpc.tool_start/end` | Concurrent tools (A4). **Exempt:** every role tool (04 §1.1, D81): projectd runs and bounds them itself (`web_fetch.timeout`, the package request timeout of `welcome.limits`) |
 | `open_span` | `rpc.span_start/end` | retry or compaction |
 | `turns`, `usage` | `rpc.turn_end` | per run / per thread / per project |
-| `active_ms`, `pgid_alive` | §6; `rpc.exit` or `ChildHost.isAlive(identity)` each tick (local: identity check + `kill(-pgid,0)`; also every `alive` shell row of this boot, D70) | deadline; crash |
+| `active_ms`, `pgid_alive` | §6; `rpc.exit` or `ChildHost.isAlive(identity)` each tick (local: identity check + `kill(-pgid,0)`; also every `alive` shell row of this boot, storing `child_pgids.last_seen_at`, D70) | deadline; crash |
 
 **pi event → signal mapping (pi 1.7.0, `agent-session.ts:210-250`, `agent/types.ts:528-551`; S20a confirms):**
 
@@ -330,7 +329,7 @@ Steps, each with its own deadline; the fallback for any failed or late step is s
 4. Process exit, when the successor is not an in-place resume or step 3 failed: `ChildHost.killTree` (D38, detail in
    03 §4.2): SIGTERM the pi pid **and, at the same moment, every live shell pgid the override registered** (D6;
    `shell_start` is refused while `pending_action` is set, D70) → 10 s → re-read the `alive` rows, SIGKILL the pi
-   pgid and every non-empty shell group (a leaderless group registered by this boot included, D70) → `ChildHost.reap` confirms by identity tuple (5 s).
+   pgid and every non-empty shell group (a leaderless group registered by this boot included only when the four proofs of 03 §4.1 hold, else the row ends `exited`/`pgid_reused`, D70) → `ChildHost.reap` confirms by identity tuple (5 s).
    Not confirmed: SIGKILL again each tick; after 60 s the run stays `ending` (slot held), becomes `unkillable` and
    raises an operator post (02 §3). A clean end that needs no process (O1–O3, O5, O6, K5) first closes stdin and waits
    ≤ 10 s (03 §4.2).
@@ -347,7 +346,7 @@ id of the interrupted run and lists completed tool calls since the checkpoint (b
   `free_resumes` (3) between valid reports; beyond that they are counted. Free resumes wait 30 s, 2 min, 5 min.
 - **Provider/transport error stops (D20, D64)** are classified first (last `message_end`, before O1-O7, K4b and K6)
   and are **never counted**: with progress the streak resets, without progress `provider_error_streak + 1`, and a
-  second consecutive one sets `provider_down` (§2.3). The resume waits 30 s, 2 min, 5 min by the streak.
+  second consecutive one sets `provider_down` (§2.3). The resume waits 30 s, 2 min, 5 min by the streak. A run with an accepted report is not classified here (§1.4). The streak is frozen while a fault is set and reset only by progress; the repeat rule of §2.3 sends a child that keeps failing alone to `wait:waiting_operator(provider_error)`.
 - **Waits never hold a slot (D64, FS-6):** a wait ≤ one tick is taken in place; a longer one stops the child (clean
   end) and sets the thread `ready` with `ready_at` = now + wait, so the slot is freed and the resume respawns with
   `--session`. The coordinator waits in `idle` with its events' `available_at` set (K8).
@@ -379,11 +378,9 @@ by the `event_ids` of `reply`, `decision_request`, `no_reply_needed` or `thread_
 rule (D17, Fable FB1): an `origin=operator` id is acked **only** by `reply` or `decision_request`; any other tool that
 lists it is rejected in-run with `E_NEEDS_REPLY` and acks nothing. Acks for ids ∉ D are rejected in-run
 (`E_NOT_DELIVERED`). Pass ⇔ D ⊆ A. Else K4b (first consecutive miss) or K6 (second), for the unacked subset only;
-each miss adds 1 to `attempts` of every unacked event (D61). A provider/transport error stop is K8, not a miss.
+a miss adds 1 to `attempts` only for an event delivered alone (D61). A provider/transport error stop is K8, not a miss.
 
-**Failed dispatches and `dead` (D43 as defined by D61).** `events.attempts` counts only model misses: a dispatch that
-settled normally (not aborted by an action, not interrupted by a projectd restart, not a provider/transport error
-stop) without acking the event. Backoff retries and fault probes add nothing unless the model misses. At
+**Failed dispatches and `dead` (D43 as defined by D61).** `events.attempts` counts **attributable failed dispatches**. Thread events: +1 for each O7 miss of the dispatch that delivered them. Coordinator events: +1 when a dispatch that delivered the event **alone** ends without acking it, either by a run-end miss (K4b, or the second miss in K6) or by a K6 failure of that run (`rpc.exit`, `wd.R0/R2/R4/R6/R8`, turn cap). Never counted: a dispatch that delivered more than one event; a provider/transport error stop (K8); a cap stop (K9); a stop or launch failure while a project fault is set or that sets one; a projectd restart; `int.gap`; a stop caused by an operator command. Backoff retries and fault probes add nothing. At
 `events.dead_after_attempts` (5) the event becomes `dead` with an operator notice in the same transaction; for an
 `origin=operator` event that notice is a template reply ("I could not get the coordinator to answer your message
 (T): <first 80 chars>; resend it or see `pp status`") that names the message, so G4's visible response holds.
@@ -415,10 +412,11 @@ Documented gaps (P43): total channel failure, and projectd itself down (dead-man
 | Thread `report(failed)` (O2) | projectd post "t<n> failed: summary" (D73), plus the coordinator via digest flush | at once |
 | Worktree creation failed (T30) | "t<n> could not start: worktree: error" | at once |
 | Inbox event dead (D61) | operator notice; for an operator message a template reply naming it | at once |
+| Thread keeps failing on a provider error (D64 repeat rule) | projectd card "t<n> keeps failing on a provider error: <class, status>" (resume / restart / cancel, §1.6) | at once |
 | Event superseded at `done`/`failed` (D71) | coordinator hint; operator post for an `operator_attached` event | at once |
 | No report twice (O7) / wake escalation (T16) / checkpoint loop (O4 `no_progress`) | coordinator hint; then T18 card after 30 min | chained |
 | Thread-start budget refused (T1, `starts_per_24h`) | "Thread starts paused until T: N started in 24 h; raise `threads.starts_per_24h`" | first refusal per window |
-| `waiting_coordinator` expiry (T18) | projectd card | 30 min after delivery |
+| `waiting_coordinator` expiry (T18) | projectd card | 30 min after delivery, or after entry while `capped` or under a project fault (D72) |
 | Deadline after extension / thread cost cap | projectd card | at once |
 | Deadline auto-extension granted | catch-up summary line | next summary |
 | Project fault set/clear | "Pi cannot start: auth/model/config/provider: error; fix: …" / "resolved" | at once |
@@ -437,7 +435,7 @@ Documented gaps (P43): total channel failure, and projectd itself down (dead-man
 | `op.message`, coordinator misses once | in-place re-prompt (K4b), then the real reply |
 | `op.message`, coordinator fails | retry notice (K6), then the real reply |
 | `op.message` while degraded | template auto-answer at once (also for messages pending at entry, D63); real reply after exit, annotated |
-| `op.message`, model misses it 5 times (D61) | template reply naming it (`dead`) |
+| `op.message`, 5 attributable failed dispatches (D61) | template reply naming it (`dead`) |
 | `op.message` while capped | coordinator answers from the reserve (D72); reserve exhausted → template "capped until T or raise the cap" |
 | `op.message` while a project fault is set | template "Pi cannot start: …; your message is queued" |
 | `op.decision_answer` | projectd ack "Recorded: option X" (or "answered at T" / "thread cancelled at T"); cards themselves reach the operator as `messages(kind='card')` posts (D65) |
@@ -450,8 +448,7 @@ Hints are `events` rows (`kind='hint'`) that are never delivered alone: they rea
 members (§5.4). The digest flushes at once on: `ask_coordinator`, any `waiting_coordinator` entry, `done`, `failed`,
 card creation by projectd, a card answer (D65), deadline extension; otherwise after a 5 min window or 10 hints (no
 presence in v1, D2; P44). A `waiting_coordinator` expiry clock starts when the digest that carries it is delivered:
-that dispatch sets `threads.wait_expires_at` (D76). In `degraded`, `capped` and fault modes there is no such wait:
-the projectd card is created at once (§2.2, §2.3).
+that dispatch sets `threads.wait_expires_at` (D76). In `degraded` there is no such wait: the projectd card is created at once (§2.2, D22). In `capped` and fault modes digests are not dispatched, so `wait_expires_at` is set at entry (entry + 30 min) and T18 creates the card as usual (§2.3, D72).
 
 ### 5.4 Inbox event kinds (D75)
 
@@ -507,7 +504,9 @@ nudges are redeliveries of existing events (02 §1.1), not kinds. `trigger` (v1.
   guard fires R7. In-flight overshoot ≤ one turn per running child (stated limit; M8 acceptance test with two children
   at the cap). The coordinator is no exception (D72): at a project cap hit, a run whose delivered set holds an
   `origin=operator` event continues with its later turns on `pool='operator_reserve'` under the reserve guard
-  `reserve_used_24h < cost.operator_reserve`; any other coordinator run is stopped after the current turn (K9). A
+  `reserve_used_24h < cost.operator_reserve` **and**, where `cost.project_token_cap` is set, `reserve_tokens_24h <
+  cost.operator_reserve_tokens`, with both sums over `usage WHERE pool='operator_reserve' AND at > now − 24 h`, checked at
+  admission and every `turn_end` of such a run; any other coordinator run is stopped after the current turn (K9). A
   failing reserve guard stops the run the same way, and its operator events get the template "capped until T or raise
   the cap".
 - **Unpriced models:** a mapped model with no price in pi's table reports $0, so `pp init` requires the token caps
@@ -516,7 +515,7 @@ nudges are redeliveries of existing events (02 §1.1), not kinds. `trigger` (v1.
   thread, see §10); token caps unset unless required; operator reserve $1 / 24 h outside the cap; warning at 80 %.
 - **`capped` mode** at 100 %: post + push once; no thread admission (running runs end at their next failed `turn_end`
   check, successor `wait:ready(capped)`, not counted); coordinator dispatch only for `origin=operator` events from the
-  reserve; `waiting_coordinator` entries become projectd cards at once (D72). Exit when `used_24h < 95 %` or the
+  reserve; `waiting_coordinator` entries get `wait_expires_at` at entry (entry + 30 min; entries already waiting: mode start + 30 min), so T18 raises the card as usual (D72). Exit when `used_24h < 95 %` or the
   operator raises the cap (`pp config set`); post on exit.
 - **Thread caps** are `cost.thread_cap` and `cost.thread_token_cap` × (1 + `threads.cap_raises`) (D66).
 
@@ -570,7 +569,7 @@ nudges are redeliveries of existing events (02 §1.1), not kinds. `trigger` (v1.
 
 25 P-IDs: 24 resolved, 1 deferred (P44, with presence per D2). P3's `queued` expiry and P14's job-timeout clause are
 cut per D2.
-Fault suite mapping: FS-1 §3.5, FS-2 §3.4, FS-5 §1.5, FS-6 O7/§1.2, FS-8 §2.2, FS-9 §6, FS-10 §3.6/T12; FS-3/4/7 in
+Fault suite mapping: FS-1 §3.5, FS-2 §3.4, FS-5 §1.5, FS-6 O7/§1.2, FS-8 §2.2, FS-9 §6, FS-10 §3.6/T12, FS-19 §2.3/§3.6; FS-3/4/7 in
 02-store.
 
 ## 10. Decisions made here (accepted as D15–D22 in 00-decisions.md)
@@ -585,8 +584,8 @@ consecutive provider-error stops without progress (D20 as amended). (7) A termin
 alone in its batch (siblings blocked), for both roles. (8) While `degraded`, `waiting_coordinator` entries become
 operator cards at once.
 
-Rev 3.2 (issue hunts, D60-D81): three-frame handshake `hello`/`welcome`/`ready` (D60); thread acks and model-miss
-`attempts` (D61); operator events coalesced per coordinator run (D62); degraded templates for pending messages (D63);
+Rev 3.2 (issue hunts, D60-D81): three-frame handshake `hello`/`welcome`/`ready` (D60); thread acks and attributable-failure
+`attempts` (D61, amended by Fable critical); operator events coalesced per coordinator run (D62); degraded templates for pending messages (D63);
 provider errors classified first, waits free the slot (D64); card ↔ ticket link and card posts (D65); projectd card
 options and the in-place extension (D66); snapshot after reap (D67); asynchronous worktree creation (D68); cancel
 wins over a pending successor, late events superseded (D71); coordinator capped stop (D72); gap-adjusted coordinator

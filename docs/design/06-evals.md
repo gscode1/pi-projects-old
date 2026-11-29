@@ -90,7 +90,7 @@ invariants):
 9. suspend: an injected wall/monotonic gap → one grace window, wall timers coalesced (01 §6);
 10. hung provider on every request → restart budget reached → `failed` + operator post (01 §3.6, T12).
 
-Gates (D77): FS-1..7, FS-9..11, FS-15 and FS-16 gate M5; FS-8, FS-12 and FS-18 gate M8; FS-13 and FS-14 are M3
+Gates (D77): FS-1..7, FS-9..11, FS-15, FS-16 and FS-19 gate M5; FS-8, FS-12 and FS-18 gate M8; FS-13 and FS-14 are M3
 acceptance; FS-17 is M6 acceptance.
 
 **Fault cases added in rev 3.1** (T2, gates per the list above): **FS-11** `kill -9` projectd with two
@@ -101,7 +101,7 @@ the coordinator's in-place re-prompt after a first run-end miss, and rotation af
 operator message sent while startup recovery runs is stored and answered; **FS-16** disk full outside SQLite (session
 dir, worktree, `files_put`) → `safe` mode or a tool error, never a silent loss; **FS-17** two `pp` invocations start
 projectd at once → one daemon, both clients connect; **FS-18** cost overshoot with two concurrent children at the cap
-stays within one turn per child (01 §7).
+stays within one turn per child (01 §7), with a token-capped variant on unpriced models (`$0` cost, D72); **FS-19** one thread with a scripted permanent 400 while a second thread and the coordinator stay healthy: one fault set/clear, then a card; the second thread loses ≤ one probe interval (D64).
 
 ## 3. Metrics
 
@@ -368,7 +368,7 @@ Mapped to plan.md's milestones (D2 scope, D54-D59). Effort is not estimated (D59
 | M2 RpcBackend | `pp-faux` hardened + script DSL with usage, script/cursor placement and `createTestProject` (D78), R-E6, T2 runner, lockstep `PP_CLOCK`, record→faux replay from session files |
 | M3 Coordinator loop | R-E3 trace export, R-E4 schema doc, R-E5 usage, R-E8 operator API; T2 trace tests for acks (FS-13, FS-14); minimal `pp init/send/inbox/status` (D55, D77) |
 | M4 Threads | §14 loop as T2 scenario; `expect` grader library; scenario format; S19 becomes scenario `e2e-01`; **exit gate (D55):** `e2e-01` plus three T3 scenarios run by hand on the default model, recorded in the milestone issue; tool-schema freeze over all 23 handlers (D77) |
-| M5 Watchdog | R-E7 fault points (before the recovery issue, D77); FS-1..7, FS-9..11, FS-15 and FS-16 in T2 (gate) |
+| M5 Watchdog | R-E7 fault points (before the recovery issue, D77); FS-1..7, FS-9..11, FS-15, FS-16 and FS-19 in T2 (gate) |
 | M6 Operator surface | `pp eval run` + scripted operator; first 10 T3 scenarios; PR smoke job; FS-17 |
 | M8 Caps/supervision | `pp-chaos`; stall/limit T4 scenarios and the two core code-delivery T4 scenarios with the `branch_tests_pass` grader, completing the core T4 set (D56, D77); cost-budget enforcement by projectd's cap; FS-8, FS-12, FS-18 (gate) |
 | M9 Ship (readiness R17) | All 32 scenarios, persona operator, judge + calibration labelling (operator), holdout split, stats/report, `compare`, nightly, pre-release and pi-pin jobs, R-E12 `pp stats`; first baseline on two model families; manual macOS suspend/resume check (Fable FB28) |

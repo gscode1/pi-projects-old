@@ -104,7 +104,7 @@ does not go to 04.
 
 ## 4. Merged spike probe list
 
-Fault suite FS-1..18 is separate; its normative list is 06 §2.2 (rev 3.2): FS-1, 2, 5, 6, 8, 9, 10 → 01; FS-3, 4, 7 → 02
+Fault suite FS-1..19 is separate; its normative list is 06 §2.2 (rev 3.2): FS-1, 2, 5, 6, 8, 9, 10 → 01; FS-3, 4, 7 → 02
 (FS-7 shares the reap identity with 03). PRD requirement IDs S1-S5 collide with these probe IDs. prd rev 3 should rename them
 (e.g. `SEC-1..5`).
 

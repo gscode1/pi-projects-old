@@ -120,3 +120,21 @@ script). `docs/ORCHESTRATOR.md` and the hunt files were not edited.
 
 - The five CRITICAL choices (D61, D64, D70, D72, D74) await Fable's review.
 - D23 stays pending; D41 stays deferred.
+
+## Fable critical rulings applied
+
+[10-fable-critical.md](10-fable-critical.md) amends D61, D64, D70, D72 and D74 (rev 3.2, 2026-11-29). Each D row in
+`design/00-decisions.md` is updated and marked *(Fable critical)*; D22 and D43 notes and the D62 row follow. New names:
+config key `cost.operator_reserve_tokens`, column `child_pgids.last_seen_at`, `waiting_operator` cause
+`provider_error`, audit `pgid_reused`, audit and `run_label` `fetch_to_shell` (was `pipe_to_shell`), error
+`E_FETCH_TO_SHELL`, fault case FS-19 (fault suite is now FS-1..19; FS-19 gates M5).
+
+| D | Files and sections changed |
+|---|---|
+| D61 | 00 D43, D61, D62 rows; 01 §1.4 O7, §2.1 K3, §2.2, §4 (failed dispatches), §5.1 (dead event), `op.message` row, rev note; 02 §1.1 lifecycle, §7.1 T-run-end; 04 §0 event row; plan M3-6, M3-7 area (`attempts`), G4 trace; prd §7.4 events, rev table |
+| D64 | 00 D64 row; 01 §1.1 `waiting_operator` row, §1.4 intro, §1.6 option table (`provider_error`), §2.3 (repeat rule, frozen streak), §3.6, §5.1 card row, fault mapping (FS-19); 06 §2.2 FS-19, gates, M5 row; 05 header (FS-1..19); plan M5 exit, M5-3, M5-6, §7 G3 row, M5 acceptance |
+| D70 | 00 D70 row; 03 §4.1 (four proofs, `pgid_reused`), §9 S17; 02 §3 reap rule, `child_pgids.last_seen_at` DDL; 01 §3.1 tick poll, §3.5 step 4; plan S17, M5-3 |
+| D72 | 00 D22 and D72 rows; 01 §1.1 `waiting_coordinator` row, §2.2, §2.3, §5.1 expiry row, §5.3, §7 per-turn check and `capped` bullet; 02 cost guard, `threads.wait_expires_at` comment; 04 §6 config table (`cost.operator_reserve_tokens`) and cross-field rule; 06 FS-18 token variant; plan M8-2, M8-4, M8 text; prd C1, §5 reserve text, rev table |
+| D74 | 00 D74 row; 03 §2.2 fetch-to-shell check (exact regexes, T1 table), §5 text and table, §7 prompt line; 04 §2 `run_label`; plan M3-3; prd §8.1 covered and best-effort lists, rev table |
+
+Links in the edited files were re-checked by script after the edits.

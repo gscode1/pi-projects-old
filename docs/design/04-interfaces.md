@@ -16,7 +16,7 @@ requirements come from `06-evals.md` §7 (R-E1..R-E13). "MUST" items are testabl
 
 | Term | Means | Table / lifecycle |
 |---|---|---|
-| event | anything that prompts a child (inbox); kinds in 01 §5.4 | `events` (02 §1.1), `queued → delivered → acked`, `dead` after 5 model misses (D43, D61) |
+| event | anything that prompts a child (inbox); kinds in 01 §5.4 | `events` (02 §1.1), `queued → delivered → acked`, `dead` after 5 attributable failed dispatches (D43, D61) |
 | hint | projectd note about a thread, never delivered alone | an `events` row (`kind='hint'`) that is a `digest_members` member of the digest (D75) |
 | digest | the one coordinator event batching hints | `events(kind='digest')` + `digest_members` |
 | ticket | a thread's question to the coordinator (`ask_coordinator`) | `tickets`, obligation |
@@ -204,7 +204,7 @@ otherwise). Summary: 1 KiB is the code limit, "five lines" is guidance (P66). `t
 | `shell_start` | c→p | req | `{tool_call_id, pgid}` | `res ok` after the `child_pgids` commit; `E_STATE` while the run's `pending_action` is set (D70); none within `bash.gate_ack_timeout` (10 s) → the package SIGKILLs the group (03 §2.1, D35) |
 | `shell_exit` | c→p | evt | `{pgid, code, signal?}` | no reply; row ends only on `ESRCH` (02 §3) |
 | `compaction_blocked` | c→p | evt | `{reason}` | 01 K5 |
-| `run_label` | c→p | evt | `{kind: "nudge_fired"\|"terminal_reject"\|"pipe_to_shell", tool_call_id?}` | audit (R-E11); `pipe_to_shell` also posts to the operator (D74) |
+| `run_label` | c→p | evt | `{kind: "nudge_fired"\|"terminal_reject"\|"fetch_to_shell", tool_call_id?}` | audit (R-E11); the first `fetch_to_shell` of a thread also posts to the operator (D74) |
 | `log` | c→p | evt | `{level, msg, attrs}` | ≤ 64 per run_gen, ≤ 4 KiB each; excess dropped with one count line |
 
 Errors: a `req` with an unknown `m` → `E_UNKNOWN_METHOD`; a `req` from a stale run → `E_STALE_RUN`; projectd in
@@ -365,7 +365,7 @@ Test-only env (`PP_CLOCK`, `PP_FAULT`) is §8.
 **Validation:** one TypeBox schema with these defaults, checked at projectd start (invalid → exit 78 naming file, key and
 reason), on `reload` (invalid → keep the old config, `E_CONFIG`), and by `pp config validate`. Unknown keys are errors
 (with a did-you-mean). Cross-field rules: a mapped model with no price requires `cost.project_token_cap` and
-`cost.thread_token_cap` (D7); `limits.<t>.checkpoint_lead < deadline`; `cost.thread_cap ≤
+`cost.thread_token_cap` (D7); `cost.operator_reserve_tokens` is required whenever `cost.project_token_cap` is set (D72); `limits.<t>.checkpoint_lead < deadline`; `cost.thread_cap ≤
 cost.project_cap`; `bash.default_timeout ≤ per_tool − 1m`. Reload column: `live` = next use, `spawn` = next child,
 `restart` = projectd restart. `pp config show --defaults` prints this table.
 
@@ -400,6 +400,7 @@ cost.project_cap`; `bash.default_timeout ≤ per_tool − 1m`. Reload column: `l
 | `cost.thread_cap` | `5.0` (whole thread life) | live | D18 |
 | `cost.project_token_cap` / `cost.thread_token_cap` | unset (required by `pp init` when a mapped model has no price) | live | D7, 01 §7 |
 | `cost.operator_reserve` / `cost.warn_pct` / `cost.exit_pct` | `1.0` / `80` / `95` | live | 01 §7 |
+| `cost.operator_reserve_tokens` | 5 % of `cost.project_token_cap` (required whenever that cap is set) | live | D72, 01 §7 |
 | `coordinator.rotate_context_pct` / `.handoff_messages` | `80` / `20` | live | 01 K5, K1 |
 | `coordinator.idle_stop` | `30m` | live | 01 K7, D8 |
 | `coordinator.degraded_failures` / `.degraded_window` / `.backoff` | `2` / `10m` / `["1m","2m","5m","10m"]` | live | 01 §2.2 |
