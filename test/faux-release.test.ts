@@ -46,6 +46,29 @@ describe("pp-faux is test-only (D53)", () => {
     expect(test.text).toContain(SENTINEL);
   });
 
+  it("the spawn path stages pp-faux only in a test build", async () => {
+    const bundle = async (test: boolean) => {
+      const res = await build({
+        entryPoints: [join(root, "packages/projectd/src/host/spawn-spec.ts")],
+        bundle: true,
+        write: false,
+        metafile: true,
+        platform: "node",
+        format: "esm",
+        target: "node22",
+        external: ["@earendil-works/*"],
+        define: { __PP_TEST__: String(test) },
+        logLevel: "silent",
+      });
+      return { text: res.outputFiles.map((f) => f.text).join("\n"), inputs: Object.keys(res.metafile.inputs) };
+    };
+    const release = await bundle(false);
+    expect(release.text).not.toMatch(/pp-faux|@pp\/faux|faux-script|faux-cursor/);
+    expect(release.text).not.toContain(SENTINEL);
+    const test = await bundle(true);
+    expect(test.inputs.some((p) => p.includes("pp-faux/src/placement.ts"))).toBe(true);
+  });
+
   it("release code cannot import @pp/faux outside if (__PP_TEST__)", async () => {
     const eslint = new ESLint({ cwd: root });
     for (const file of ["packages/projectd/src/x.ts", "packages/pi-package/src/x.ts", "packages/cli/src/x.ts"]) {

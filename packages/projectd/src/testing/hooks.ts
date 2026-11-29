@@ -1,14 +1,58 @@
+import { isAbsolute } from "node:path";
+import { fileURLToPath } from "node:url";
 import { testModule } from "./sentinel.ts";
 
 testModule("__pp_test_sentinel__ hooks");
 
-/** Test-build env hooks read at startup (04 §8.2). PP_CLOCK and PP_FAULT drivers arrive with M2 and M5. */
+/** Test-build env hooks read at startup (04 §8.2). The PP_FAULT driver arrives with M5. */
 export interface TestHooks {
   /** `PP_BOOT_ID`: overrides the boot-id helper so T2 can simulate a reboot (FS-7, S17). */
   bootId: string | undefined;
+  /** `PP_CLOCK=file:<path>`: the lockstep clock file (04 §8.1). */
+  clockFile: string | undefined;
+  /** `PP_TEST_EXTENSIONS`: resolved paths of the extra `-e` extensions for every child (04 §8.2). */
+  testExtensions: string[];
+  /** `PP_TEST_FAUX_DIR`: one pp-faux script per owner, staged into each agent dir before spawn (D78). */
+  fauxDir: string | undefined;
 }
 
+export class TestHookError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "TestHookError";
+  }
+}
+
+/** Extensions a test build knows by name; anything else must be an absolute path (a test fixture). */
+const KNOWN_EXTENSIONS: Record<string, () => string> = {
+  "pp-faux": () => fileURLToPath(import.meta.resolve("@pp/faux")),
+};
+
+function nonEmpty(v: string | undefined): string | undefined {
+  return v === undefined || v === "" ? undefined : v;
+}
+
+/** Throws `TestHookError` on a malformed value; projectd exits 78 then. */
 export function readTestHooks(env: Readonly<Record<string, string | undefined>>): TestHooks {
-  const bootId = env["PP_BOOT_ID"];
-  return { bootId: bootId === undefined || bootId === "" ? undefined : bootId };
+  const clock = nonEmpty(env["PP_CLOCK"]);
+  let clockFile: string | undefined;
+  if (clock !== undefined) {
+    if (!clock.startsWith("file:") || !isAbsolute(clock.slice(5))) {
+      throw new TestHookError(`PP_CLOCK must be file:<absolute path>, got ${JSON.stringify(clock)}`);
+    }
+    clockFile = clock.slice(5);
+  }
+  const testExtensions = (nonEmpty(env["PP_TEST_EXTENSIONS"]) ?? "")
+    .split(",")
+    .map((s) => s.trim())
+    .filter((s) => s !== "")
+    .map((name) => {
+      const known = KNOWN_EXTENSIONS[name];
+      if (known !== undefined) return known();
+      if (isAbsolute(name)) return name;
+      throw new TestHookError(`PP_TEST_EXTENSIONS: unknown extension ${JSON.stringify(name)} (pp-faux or a path)`);
+    });
+  const fauxDir = nonEmpty(env["PP_TEST_FAUX_DIR"]);
+  if (fauxDir !== undefined && !isAbsolute(fauxDir)) throw new TestHookError("PP_TEST_FAUX_DIR must be absolute");
+  return { bootId: nonEmpty(env["PP_BOOT_ID"]), clockFile, testExtensions, fauxDir };
 }
