@@ -46,7 +46,8 @@ function welcomeFor(role: Role): WelcomeBody {
         run_gen: 1,
         limits: LIMITS,
         sections: SECTIONS,
-        tool_names: [...ROLE_TOOLS[role]],
+        // A code thread also names `bash`, so the package's override (M3-4) is the bash in play.
+        tool_names: role === "code" ? [...ROLE_TOOLS[role], "bash"] : [...ROLE_TOOLS[role]],
       };
 }
 

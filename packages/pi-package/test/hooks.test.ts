@@ -70,7 +70,12 @@ async function boot(role: Role, unackedAfterAck: string[] = []) {
   const welcome =
     role === "coordinator"
       ? { ...BASE, role, tool_names: [...ROLE_TOOLS[role]] }
-      : { ...BASE, role: "thread" as const, thread_type: role, tool_names: [...ROLE_TOOLS[role]] };
+      : {
+          ...BASE,
+          role: "thread" as const,
+          thread_type: role,
+          tool_names: role === "code" ? [...ROLE_TOOLS[role], "bash"] : [...ROLE_TOOLS[role]],
+        };
   const started = startPackage(pi, { openTransport: () => childEnd, exit: () => {}, welcomeWaitMs: 2000 });
   parentEnd.write(encodeFrame({ v: 1, id: 1, t: "evt", m: "welcome", p: welcome }));
   const ctx = await started;
