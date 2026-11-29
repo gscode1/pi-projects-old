@@ -298,6 +298,11 @@ clear; no thread restart budget is consumed; the probe is a coordinator (or thre
 
 "R9" (budget exhausted) is the guard of T12, not a rung; `settled` without a report is O7, not a rung.
 
+Implementation (M5-2, D144-D147): `watchdog/rungs.ts` `selectRung` is this table, shared by the thread and coordinator
+actors; the tick enqueues, `stopRun` acts. The thread tick also runs R1 as `ChildHost.isAlive`. R7 for a thread is
+evaluated at the `turn_end` that tripped the cap. R8's in-place extension and R8c's steer are done in M5-2; the `wait`
+successors R7 and R8 request take their steps in M5-3.
+
 ### 3.4 Concurrency: one actor per child, run_gen fencing (P7)
 
 - Each thread and the coordinator has one **actor**: a serialized mailbox in projectd. Every input for that child
