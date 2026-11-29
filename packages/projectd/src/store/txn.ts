@@ -23,6 +23,8 @@ export const TXN_OPS = [
   "turn_end",
   /** The 02 §7.1 "DB tool call" row (D105): a role tool whose whole effect is one transaction. */
   "tool_call",
+  /** The 02 §7.1 T-satisfy row: an obligation `open → satisfied` with its inbox event (a due `wake_me` timer). */
+  "satisfy",
 ] as const;
 export type TxnOp = (typeof TXN_OPS)[number];
 

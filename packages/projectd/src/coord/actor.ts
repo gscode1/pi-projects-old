@@ -52,6 +52,7 @@ import { loadPromptEvents, renderDispatchPrompt } from "./prompt.ts";
 import { filesCoordinatorHandlers } from "../files/handlers.ts";
 import { memoryCoordinatorHandlers } from "../memory/coordinator.ts";
 import { cardCoordinatorHandlers } from "../cards/coordinator.ts";
+import { timerCoordinatorHandlers } from "../timers/wake.ts";
 import { threadCoordinatorHandlers, type ThreadToolsWiring } from "./thread-tools/index.ts";
 import { CoordinatorTools, type ToolRun } from "./tools.ts";
 
@@ -157,6 +158,7 @@ export class CoordinatorActor {
         }),
         ...memoryCoordinatorHandlers(d),
         ...cardCoordinatorHandlers(d),
+        ...timerCoordinatorHandlers(d),
         ...(d.threadTools
           ? threadCoordinatorHandlers({ ...d, ...d.threadTools, currentRun: () => this.toolRun() })
           : []),
