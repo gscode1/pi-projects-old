@@ -16,6 +16,7 @@ import { type EnvInput, operatorPiAgentDir, PiPinError, piEntry, resolvePiRoot }
 import { LocalChildHost } from "./host/local.ts";
 import type { TestSpawnHooks } from "./host/spawn-spec.ts";
 import { CoordinatorActor } from "./coord/actor.ts";
+import { reconcileFilesPuts, sweepFilesTmp } from "./files/recover.ts";
 import { ensureProjectRow, recoverCoordinator } from "./coord/recover.ts";
 import { installCrashHandlers } from "./log/crash.ts";
 import { type Level, Logger, safe, type LogSink } from "./log/logger.ts";
@@ -309,6 +310,11 @@ export async function main(argv: readonly string[], env: Env): Promise<number> {
   }
   logger.info("opsock.listening", { path: safe(socketPath) });
 
+  const ops = new Operations({ txns, clock, ids, push: () => config.boolean("channels.ntfy.enabled") });
+  // 02 §4 steps 6-7 for `files_put` (D104): settle rows a crash left pending, then drop orphaned temp files.
+  reconcileFilesPuts({ db, txns, clock, ops, filesDir: paths.files });
+  sweepFilesTmp({ db, filesDir: paths.files });
+
   // The coordinator (01 §2): recovered `down`, then started by the first deliverable event. `safe` mode makes no
   // deliveries (02 §4 step 11), so it gets no coordinator.
   if (registered && projectRow !== undefined && !boot.enterSafe) {
@@ -331,7 +337,7 @@ export async function main(argv: readonly string[], env: Env): Promise<number> {
       txns,
       clock,
       ids,
-      ops: new Operations({ txns, clock, ids, push: () => config.boolean("channels.ntfy.enabled") }),
+      ops,
       config,
       host,
       paths,
