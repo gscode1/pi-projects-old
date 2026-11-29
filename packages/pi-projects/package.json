@@ -1,0 +1,26 @@
+{
+  "name": "pi-projects",
+  "version": "0.0.0",
+  "description": "A project-scoped agent orchestrator built on pi",
+  "license": "MIT",
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
+  "bin": {
+    "pp": "./dist/pp.js",
+    "projectd": "./dist/projectd.js"
+  },
+  "files": [
+    "dist"
+  ],
+  "dependencies": {
+    "@earendil-works/pi-coding-agent": "1.7.0",
+    "better-sqlite3": "13.2.0"
+  },
+  "devDependencies": {
+    "@pp/cli": "workspace:*",
+    "@pp/pi-package": "workspace:*",
+    "@pp/projectd": "workspace:*"
+  }
+}
