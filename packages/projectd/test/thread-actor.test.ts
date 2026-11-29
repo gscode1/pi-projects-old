@@ -11,7 +11,8 @@ import { Logger } from "../src/log/logger.ts";
 import { Operations } from "../src/ops/operations.ts";
 import { FakeBackend } from "../src/testing/fake-backend.ts";
 import { FakeChildHost } from "../src/testing/fake-child-host.ts";
-import { interimRunEnd, type RunEndPolicy } from "../src/thread/run-end.ts";
+import { reportRunEnd } from "../src/thread/report/outcomes.ts";
+import type { RunEndPolicy } from "../src/thread/run-end.ts";
 import { ThreadScheduler } from "../src/thread/scheduler.ts";
 import type { ToolName } from "@pp/protocol";
 import { threadRequestHandler } from "../src/thread/stream.ts";
@@ -79,7 +80,7 @@ function rig(
     tools: new ThreadTools({ webFetch: WEB_FETCH }),
     ops: new Operations({ txns: s.txns, clock: s.clock, ids: s.ids }),
     webFetch: WEB_FETCH,
-    runEnd: o.runEnd ?? interimRunEnd,
+    runEnd: o.runEnd ?? reportRunEnd({ config: s.config }),
     onOutbound: () => undefined,
     log,
     sleep: () => Promise.resolve(),
@@ -147,12 +148,21 @@ describe("thread actor: the happy path", () => {
     b.emit({ type: "turn_end", usage: { input_tokens: 10, output_tokens: 5, cache_tokens: 0, cost_micros: 7 } });
     b.emit({ type: "agent_settled", aborted: false });
     await r.settle();
-    // The interim policy (until M4-4): no report → waiting_coordinator(no_report), the brief requeued and counted.
+    // O7 miss 1: the brief is re-delivered in nudge mode in the same child, counted once.
+    expect(b.sequence().filter((x) => x === "call:prompt")).toHaveLength(2);
+    expect(r.s.db.prepare("SELECT status, attempts FROM events WHERE id = ?").get(brief)).toEqual({
+      status: "delivered",
+      attempts: 1,
+    });
+    b.emit({ type: "agent_start" });
+    b.emit({ type: "agent_settled", aborted: false });
+    await r.settle();
+    // O7 miss 2: the child stops; the thread waits for the coordinator, the brief requeued and counted again.
     expect(r.s.state("t1")).toMatchObject({ state: "waiting_coordinator", state_cause: "no_report" });
     expect(r.runs("t1")).toEqual([{ run_state: "ended", proc_status: "reaped", end_cause: "run_end" }]);
     expect(r.s.db.prepare("SELECT status, attempts FROM events WHERE id = ?").get(brief)).toEqual({
       status: "queued",
-      attempts: 1,
+      attempts: 2,
     });
     expect(r.s.db.prepare("SELECT thread_id, cost_micros FROM usage").all()).toEqual([
       { thread_id: "t1", cost_micros: 7 },
@@ -162,6 +172,9 @@ describe("thread actor: the happy path", () => {
     expect(runAudit).toEqual([
       "none>launching",
       "launching>dispatching",
+      "dispatching>streaming",
+      "streaming>settled",
+      "settled>dispatching",
       "dispatching>streaming",
       "streaming>settled",
       "settled>ending",
@@ -216,9 +229,11 @@ describe("thread actor: the happy path", () => {
     await r.settle();
     expect([r.s.state("t1").state, r.s.state("t2").state]).toEqual(["running", "queued"]);
     const b = r.backend("t1");
-    b.emit({ type: "agent_start" });
-    b.emit({ type: "agent_settled", aborted: false });
-    await r.settle();
+    for (let i = 0; i < 2; i++) {
+      b.emit({ type: "agent_start" });
+      b.emit({ type: "agent_settled", aborted: false });
+      await r.settle();
+    }
     expect([r.s.state("t1").state, r.s.state("t2").state]).toEqual(["waiting_coordinator", "running"]);
   });
 });

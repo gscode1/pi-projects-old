@@ -6,8 +6,8 @@
 // thread refuses it: changes after the end are a new thread (T28, D11).
 
 import { PpError, type ToolArgs } from "@pp/protocol";
+import { escalationCard, resolveByCoordinator } from "../../cards/thread-tools.ts";
 import { enqueueEvent } from "../../inbox/events.ts";
-import { postOperator } from "../../inbox/posts.ts";
 import type { Db } from "../../store/db.ts";
 import { TERMINAL_STATES, type ThreadState, type TransitionId } from "../../thread/machine.ts";
 import { getThread, type ThreadRow, transitionThread } from "../../thread/state.ts";
@@ -23,13 +23,6 @@ interface Ticket {
   decision_id: string | null;
 }
 
-interface Card {
-  id: string;
-  origin: string;
-  status: string;
-  question: string;
-}
-
 function ticketOf(db: Db, t: ThreadRow, ticketId: string): Ticket {
   const ticket = db
     .prepare("SELECT id, status, decision_id FROM tickets WHERE id = ? AND thread_id = ?")
@@ -38,14 +31,6 @@ function ticketOf(db: Db, t: ThreadRow, ticketId: string): Ticket {
     throw new PpError("E_NO_TICKET", `${ticketId} is not an open ticket of t${t.seq}`, { ticket_id: ticketId });
   }
   return ticket;
-}
-
-/** T20: the ticket's escalation card, while it is an open projectd card (01 §1.5). */
-function escalationCard(db: Db, ticket: Ticket): Card | undefined {
-  if (ticket.decision_id === null) return undefined;
-  const card = db.prepare("SELECT id, origin, status, question FROM decisions WHERE id = ?").get(ticket.decision_id) as
-    Card | undefined;
-  return card?.origin === "projectd" && card.status === "open" ? card : undefined;
 }
 
 export function threadSendHandler(env: ThreadToolsEnv) {
@@ -76,7 +61,8 @@ export function threadSendHandler(env: ThreadToolsEnv) {
           );
         }
         const ticket = args.ticket_id === undefined ? undefined : ticketOf(db, t, args.ticket_id);
-        const card = ticket === undefined || t.state !== "waiting_operator" ? undefined : escalationCard(db, ticket);
+        const card =
+          ticket === undefined || t.state !== "waiting_operator" ? undefined : escalationCard(db, ticket.decision_id);
         const eventId = enqueueEvent(ctx, {
           kind: "thread_message",
           target: `t${t.seq}`,
@@ -89,18 +75,9 @@ export function threadSendHandler(env: ThreadToolsEnv) {
             ticket.id,
           );
         }
-        if (card !== undefined) {
-          db.prepare(
-            `UPDATE decisions SET status = 'resolved', resolved_by = 'coordinator', resolved_at = ?,
-               revision = revision + 1 WHERE id = ? AND status = 'open'`,
-          ).run(env.clock.wallMs(), card.id);
-          postOperator(ctx, {
-            kind: "notice",
-            text: `No longer needed: the coordinator answered t${t.seq}'s question "${card.question.slice(0, 200)}".`,
-            opId,
-          });
-        }
-        const next = wake(t, card !== undefined);
+        // T20: the card core resolves the escalation card (CAS); a card answered meanwhile holds the event (T19 won).
+        const answersCard = card !== undefined && resolveByCoordinator(ctx, card, { threadId: t.id, seq: t.seq, opId });
+        const next = wake(t, answersCard);
         if (next !== undefined) transitionThread(db, env.clock, { threadId: t.id, row: next.row, to: next.to });
         const unacked = ack(ctx, run, "thread_send", args.event_ids, opId);
         return { event_id: eventId, thread_state: next?.to ?? t.state, unacked };

@@ -131,7 +131,7 @@ T-run-end transaction. Before O1-O7, a run that ended on a provider/transport er
 | O1 | `report(done)` | open obligations → `cancelled` (hint); inbox events not yet delivered → `superseded` + hint, and an operator post for an `operator_attached` one (D71); kill; `done` with the `worktree_snapshot` op `pending` in the same transaction (D67); after `int.reaped`, `WorkspaceProvider.collect` (snapshot; push only if `deliver.push=true`, else on `pp deliver`, D39, 02 §5); flush digest |
 | O2 | `report(failed)` | same, but `collect` snapshots only (no push); `failed`; projectd posts "t<n> failed: summary" to the operator (D73); flush digest |
 | O3 | `report(checkpoint)` or `report(waiting)`, and an open **blocking decision** | kill; `waiting_operator` (other satisfied events held) |
-| O4 | `report(checkpoint)`, or `report(waiting)` with a `satisfied` obligation or a pending inbox event | `dispatch` next run in the same child, all satisfied/inbox events coalesced into one prompt ("one event per thread run"); `checkpoint` alone dispatches "continue from your checkpoint". Exception: the 3rd consecutive `checkpoint` run with no built-in tool call and no inbox event → kill; `waiting_coordinator(no_progress)`; flush digest (D1, a count) |
+| O4 | `report(checkpoint)`, or `report(waiting)` with a `satisfied` obligation or a pending inbox event | `dispatch` next run in the same child, all satisfied/inbox events coalesced into one prompt ("one event per thread run"); `checkpoint` alone dispatches "continue from your checkpoint". Exception: the 3rd consecutive `checkpoint` run with no built-in tool call and no inbox event → kill; `waiting_coordinator(no_progress)`; flush digest (D1, a count; "built-in" excludes role tools, D122) |
 | O5 | `report(waiting)`, open ticket (none satisfied) | kill; `waiting_coordinator(ask)`; flush digest. Precedence: decision > ticket > timer |
 | O6 | `report(waiting)`, only open timers | kill; `waiting_timer` (earliest due timer governs) |
 | O7 | no accepted report (also invalid args, or every report rejected) | (provider/transport error stops were classified before O1, §3.6.) Miss 1: `dispatch` contract re-prompt redelivering the run's events in `nudge` mode, same scope (not counted); miss 2 consecutive: kill; `waiting_coordinator(no_report)`; the unacked events go back to `queued` and are coalesced into the next dispatch. Each miss adds 1 to `attempts` of the events it delivered (D61; thread events: +1 per miss of the dispatch that delivered them) |
@@ -153,7 +153,8 @@ cap; no progress heuristic exists (D1).
   inbox event) and adds a digest hint, so the coordinator learns that the card was answered. A `reply(kind=question)`
   links nothing.
 - An answer or timer that lands while the thread is `running`/`stalled` marks the obligation `satisfied` in the same
-  transaction as the inbox event; O4 re-prompts at once (FS-5).
+  transaction as the inbox event; O4 re-prompts at once (FS-5). It is `delivered` once a run that received the event ends with an
+  accepted report (D123).
 - Decisions (D10): a card with a `thread_id` is a blocking obligation of that thread per T22/T23/O3. A card without a
   `thread_id` blocks nothing; its answer is a card event to the coordinator, which relays it with `thread_send`.
   Cards never expire. Answer routes resolve through one CAS on the card; the loser gets "answered at T" (P4).

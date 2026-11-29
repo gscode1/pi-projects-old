@@ -11,7 +11,7 @@
 // recovery are M5 (D97).
 
 import { existsSync, readFileSync } from "node:fs";
-import { parseDuration, type Payload } from "@pp/protocol";
+import { parseDuration, type Payload, TOOLS } from "@pp/protocol";
 import { AgentChannel } from "../agent/channel.ts";
 import type { HandshakeExpect, HandshakeResult, WelcomeBody } from "../agent/handshake.ts";
 import { type LaunchContract, launchContract, launchHandshake } from "../agent/launch-check.ts";
@@ -96,15 +96,21 @@ interface Run extends ToolRun {
   dispatchedMono: number;
   started: boolean;
   toolEnds: number;
+  /** `rpc.tool_start` names by `toolCallId`: an end counts as built-in unless it is a role tool (O4, D1). */
+  toolNames: Map<string, string>;
+  builtinToolEnds: number;
   lastStop: { stopReason: string | null; errorMessage: string | null } | null;
 }
 
 /** What the reap commits for the thread (§3.5 step 5); the decision that stopped the child may have committed it. */
-type Successor = { kind: "none" } | { kind: "resume"; rung: string; counted: boolean };
+type Successor =
+  { kind: "none"; afterReap?: () => Promise<unknown> } | { kind: "resume"; rung: string; counted: boolean };
 
 const realSleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 /** pi 1.7.0's only preflight class it reports by text (spike S5, 01 T5). */
 const AUTH_FAILURE = /No API key found/i;
+/** Role tools (04 §1.2) are projectd's; every other tool a thread runs is one of pi's built-ins. */
+const ROLE_TOOL_NAMES: ReadonlySet<string> = new Set(Object.keys(TOOLS));
 
 export type ActorPhase = "launching" | "live" | "ending" | "ended";
 
@@ -396,6 +402,8 @@ export class ThreadActor {
       dispatchedMono: this.d.clock.monotonicMs(),
       started: false,
       toolEnds: 0,
+      toolNames: new Map(),
+      builtinToolEnds: 0,
       lastStop: null,
     };
     this.run = run;
@@ -442,9 +450,16 @@ export class ThreadActor {
         // T7: watchdog baselines are M5; the run state is the signal rungs branch on (01 §3.1).
         this.d.txns.tx("dispatch", (db) => setRunState(db, this.d.clock, this.runId, "dispatching", "streaming", "T7"));
         return;
-      case "tool_end":
-        if (run !== undefined) run.toolEnds++;
+      case "tool_start":
+        if (run !== undefined) run.toolNames.set(e.toolCallId, e.toolName);
         return;
+      case "tool_end": {
+        if (run === undefined) return;
+        run.toolEnds++;
+        const name = run.toolNames.get(e.toolCallId);
+        if (name !== undefined && !ROLE_TOOL_NAMES.has(name)) run.builtinToolEnds++;
+        return;
+      }
       case "message_end":
         if (run !== undefined) run.lastStop = { stopReason: e.stopReason, errorMessage: e.errorMessage };
         return;
@@ -507,6 +522,7 @@ export class ThreadActor {
         dispatchId: run.dispatchId,
         runGen: run.runGen,
         toolEnds: run.toolEnds,
+        builtinToolEnds: run.builtinToolEnds,
         lastStop: run.lastStop,
         deadAfterAttempts: this.d.config.number("events.dead_after_attempts"),
         digest: this.digestLimits(),
@@ -531,10 +547,10 @@ export class ThreadActor {
         ...(decision.readyAt === undefined ? {} : { readyAt: decision.readyAt }),
       });
       this.markOwned(db, child, `T9:${decision.to}`);
-      return "stop" as const;
+      return decision.afterReap === undefined ? ({} as const) : { afterReap: decision.afterReap };
     });
     // O1-O3, O5, O6 and O7 miss 2 are clean ends (03 §4.2): stdin closed first.
-    if (next === "stop") return this.endChild(child, "run_end", { clean: true }, { kind: "none" });
+    if (next !== "dispatched") return this.endChild(child, "run_end", { clean: true }, { kind: "none", ...next });
   }
 
   // ---- failures: one counted resume through `stalled` (T6/T10 → T13 or T12) ----
@@ -627,7 +643,14 @@ export class ThreadActor {
     });
     if (child === this.child) this.child = undefined;
     this.phase = "ended";
-    if (reap.confirmed) this.d.onReaped();
+    if (!reap.confirmed) return;
+    this.d.onReaped();
+    if (successor.kind === "none" && successor.afterReap !== undefined) {
+      // D67: the terminal snapshot needs the reap; it records its own outcome, so a failure is only logged here.
+      await successor.afterReap().catch((err: unknown) => {
+        this.d.log.error("thread.after_reap_failed", { thread: safe(this.threadId) }, err);
+      });
+    }
   }
 
   /** T13 `wait:ready` (respawn on the next admission) or T12 when a counted resume has no budget left (01 §3.6). */

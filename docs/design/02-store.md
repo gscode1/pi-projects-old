@@ -711,7 +711,11 @@ the same PR. † = no writer yet: the `detail` shown is the target shape, and th
 | `fault_set`, `fault_clear` | `project` | `{class, detail?}` (`class`: `config`, `auth`, `provider_down`, …) | `int.fault_set` / `int.fault_clear` (01 §2.3), each with its operator post |
 | `project_row` | — | `{project_id, root}` | first start of a registered project: the `project` row from the `index.db` registry (D93) |
 | `card_created` | thread id, or the card id for a non-blocking card | `{decision_id, blocking, tickets}` (`op_id` = `decision_request` or `projectd_card`; actor `coordinator` or `projectd`) | card created (§7.1, D65, D119) |
-| `card_answered` | thread id, or the card id | `{decision_id, option, action, message_id}` | T-decision winner (§7.1, 01 T19, D66) |
+| `card_answered` | thread id, or the card id | `{decision_id, option, action, message_id}`; a T20 resolution has `option: null`, `action: ticket_answer` (actor `coordinator`, D125) | T-decision winner (§7.1, 01 T19, T20, D66) |
+| `report_accepted` | thread id | `{report_id, kind, dispatch_id}` (`op_id`, `run_gen` columns) | T-report (§7.1, 01 T8, D122) |
+| `ticket_opened` | thread id | `{ticket_id}` (`op_id`, `run_gen` columns) | `ask_coordinator` (01 §1.5, D122) |
+| `timer_set` | owner (`coordinator` or thread id) | `{timer_id, fire_at, replaced}` (`op_id`, `run_gen` columns) | `wake_me` (01 §1.5, D76, D123) |
+| `timer_fired` | owner | `{timer_id}` (`event_id` = the `timer` event; origin `timer`) | `tm.wake_due`, the T-satisfy transaction (§7.1, D123) |
 | `memory_set`, `memory_delete` | memory key | `{revision, source_kind, source_id}` (`op_id`, `run_gen` columns; never the value) | `memory_set`/`memory_delete` (03 §6.2, D112); `pp memory` from M7 |
 | `memory_expire` | memory key | — | the purge of expired rows inside a memory write (D112) |
 | `proposal_expire` | proposal id | — | an `open` proposal past `memory.proposal_ttl` (03 §6.4, D113) |
@@ -721,7 +725,7 @@ the same PR. † = no writer yet: the `detail` shown is the target shape, and th
 | `snapshot` | thread id | `{headSha, snapshotSha?, skipped?: {files, bytes}}` (`op_id` = `worktree_snapshot`) | snapshot Txn 2 (§5, D67) |
 | `branch_pushed` | thread id | `{remote, branch, sha}` (`op_id` = `branch_push`) | branch push Txn 2, or the reconciler proving it done (§4 step 6, D69) |
 | `workspace_removed` | thread id | — (`op_id` = `worktree_remove`) | remove Txn 2 (§5, T27) |
-| `retention_close` | thread id | — | `tm.retention` closing a thread (01 T27, D102) |
+| `retention_close` | thread id | — | `tm.retention` closing a thread on the tick (01 T27, D102, D125) |
 | `model_override` | thread id | `{model, default}` (`op_id` = `thread_start`) | `thread_start` with a `model` other than the type default (04 §1.3, P66) |
 | `start_budget_posted`, `start_budget_refused` | — | `{count, limit, until}` | a `thread_start` refused by `threads.starts_per_24h`; `_posted` when it also posted the operator notice (01 T1, D118) |
 | `thread_restart` | thread id | `{reason, from, decision_id?}` (`op_id`, `run_gen` columns) | `thread_restart` (01 T17, T25) |
