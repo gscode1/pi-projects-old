@@ -5,7 +5,7 @@
 
 import { execFileSync, spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, symlinkSync, unlinkSync } from "node:fs";
+import { cpSync, existsSync, readdirSync, readFileSync, symlinkSync, unlinkSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
 import { OperatorClient, socketPathFor } from "@pp/cli/client";
 import type { CallRecord } from "@pp/faux/stream";
@@ -198,8 +198,7 @@ export async function runTrial(s: Scenario, o: TrialOptions): Promise<TrialResul
   for (const [owner, script] of Object.entries(real ? (o.real?.fauxScripts ?? {}) : (s.faux ?? {}))) {
     if (script !== undefined) project.writeScript(owner as FauxOwner, script);
   }
-  const env = { ...project.env, XDG_RUNTIME_DIR: join(project.dir, "run") };
-  mkdirSync(env.XDG_RUNTIME_DIR, { mode: 0o700 });
+  const env = project.env;
 
   const child = spawn(process.execPath, [o.projectdBin, "--project", project.projectId], {
     env,

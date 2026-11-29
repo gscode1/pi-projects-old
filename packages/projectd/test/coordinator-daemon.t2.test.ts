@@ -3,8 +3,6 @@
 // with `replies.pull`; `status` shows the coordinator `idle`; SIGTERM stops the child and projectd exits 0.
 
 import { spawn } from "node:child_process";
-import { mkdirSync } from "node:fs";
-import { join } from "node:path";
 import { OperatorClient, socketPathFor } from "@pp/cli/client";
 import { terminal } from "@pp/faux/script";
 import type { RepliesPullResult } from "@pp/protocol";
@@ -19,8 +17,7 @@ describe("projectd runs the coordinator", () => {
     project.writeScript("coordinator", {
       steps: [terminal("reply", { event_ids: "$delivered", text: "hello operator", kind: "info" }, "r0")],
     });
-    const env = { ...project.env, XDG_RUNTIME_DIR: join(project.dir, "run") };
-    mkdirSync(env.XDG_RUNTIME_DIR, { mode: 0o700 });
+    const env = project.env;
     const child = spawn(process.execPath, [inject("projectdBin"), "--project", project.projectId], {
       env,
       stdio: ["ignore", "ignore", "pipe"],

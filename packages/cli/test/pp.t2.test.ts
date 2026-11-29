@@ -44,10 +44,12 @@ function sandbox(): Sandbox {
     XDG_CONFIG_HOME: join(dir, "config"),
     XDG_STATE_HOME: join(dir, "state"),
     XDG_RUNTIME_DIR: run,
+    // macOS keeps the operator socket under TMPDIR, so it needs the per-test dir too (#93).
+    TMPDIR: run,
     PP_TEST_FAUX_DIR: fauxDir,
     PP_TEST_EXTENSIONS: "pp-faux",
   };
-  for (const k of ["PATH", "TMPDIR", "LANG"]) {
+  for (const k of ["PATH", "LANG"]) {
     const v = process.env[k];
     if (v !== undefined) env[k] = v;
   }
