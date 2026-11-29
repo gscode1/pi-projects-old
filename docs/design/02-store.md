@@ -301,7 +301,7 @@ $XDG_RUNTIME_DIR/pi-projects/<project-id>/op.sock   dir 0700, socket 0600 (macOS
   DB; small transactions, busy timeout). `pp` resolves `realpath(cwd)` by **longest prefix** over `paths`, so nested
   projects and worktrees resolve correctly. A miss → exit 2, "not in a project; `pp init`".
 - **Start on demand.** If `op.sock` refuses: `systemctl --user start pp@<id>` / `launchctl kickstart` when the unit is
-  installed, else spawn `projectd --project <id>` detached; wait ≤ 10 s. The instance lock makes races safe.
+  installed, else spawn `projectd --project <id>` detached; wait ≤ 10 s. The instance lock makes races safe. Until the watchdog (M9) installs units, `pp` always spawns (D115).
 
 ### 6.2 Single instance without native `flock`
 

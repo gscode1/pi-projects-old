@@ -8,6 +8,11 @@
     "./client": "./src/client/index.ts"
   },
   "dependencies": {
-    "@pp/protocol": "workspace:*"
+    "@pp/protocol": "workspace:*",
+    "@pp/projectd": "workspace:*"
+  },
+  "devDependencies": {
+    "@pp/faux": "workspace:*",
+    "better-sqlite3": "13.2.0"
   }
 }

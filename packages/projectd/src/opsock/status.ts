@@ -2,11 +2,13 @@
 // row, the project's defaults are reported (coordinator `down`, normal mode).
 
 import type { StatusView } from "@pp/protocol";
+import Database from "better-sqlite3";
+import { type Clock, realClock } from "../clock/index.ts";
 import type { MethodDeps } from "./methods.ts";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
-export function readStatus(deps: MethodDeps): StatusView {
+export function readStatus(deps: Pick<MethodDeps, "db" | "clock" | "projectId">): StatusView {
   const { db, clock, projectId } = deps;
   return db.transaction((): StatusView => {
     const count = (sql: string, ...args: unknown[]): number => (db.prepare(sql).get(...args) as { n: number }).n;
@@ -60,4 +62,26 @@ export function readStatus(deps: MethodDeps): StatusView {
       unkillable_runs: count("SELECT count(*) AS n FROM thread_runs WHERE proc_status = 'unkillable'"),
     };
   })();
+}
+
+/**
+ * The same snapshot from `project.db` opened read-only, for `pp status` when the socket is unreachable (04 §5 "(ro)").
+ * undefined when there is no store yet. It never writes, migrates or takes the instance lock.
+ */
+export function readStatusReadOnly(
+  projectDb: string,
+  projectId: string,
+  clock: Clock = realClock,
+): StatusView | undefined {
+  let db: Database.Database;
+  try {
+    db = new Database(projectDb, { readonly: true, fileMustExist: true, timeout: 1000 });
+  } catch {
+    return undefined;
+  }
+  try {
+    return readStatus({ db, clock, projectId });
+  } finally {
+    db.close();
+  }
 }

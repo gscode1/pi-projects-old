@@ -106,3 +106,19 @@ export function readLockHolder(projectDb: string): { pid: number; startedAt: num
     return undefined;
   }
 }
+
+/** The newest boot row, read without any lock: `pp daemon stop` waits for its pid to exit. */
+export function readNewestBoot(projectDb: string): { pid: number; endedAt: number | null } | undefined {
+  try {
+    const db = new Database(projectDb, { readonly: true, fileMustExist: true, timeout: 1000 });
+    try {
+      const row = db.prepare("SELECT pid, ended_at FROM daemon_boots ORDER BY id DESC LIMIT 1").get() as
+        { pid: number; ended_at: number | null } | undefined;
+      return row === undefined ? undefined : { pid: row.pid, endedAt: row.ended_at };
+    } finally {
+      db.close();
+    }
+  } catch {
+    return undefined;
+  }
+}
