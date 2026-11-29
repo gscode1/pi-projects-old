@@ -1,0 +1,917 @@
+// The coordinator actor (01 §2, §3.4, §4): one serialized mailbox that owns the coordinator child. Every input (RPC
+// signals, agent-stream events, prompt results, ticks, kicks) runs in arrival order; nothing else writes to the
+// child's stdin or kills it. Times come only from the injected clock: rungs fire on ticks, never on timers, so a test
+// drives the whole machine with a fake or lockstep clock.
+//
+// M3 scope (plan §4 M3-7): K1 (spawn with a minimal handoff), K2, K3 (operator events coalesced, D62; one-event mode
+// after a failure, D61/D87), K4, K4b, K6 (kill + rotate + redeliver only the unacked ids), K8 (provider/transport
+// error stop, D64), the run-end contract (01 §4), K5 on an overflow, and project-fault probes (01 §2.3) for launch
+// and auth failures. Degraded mode and its backoff, K5 at 80 % context, K7, K9 and the full handoff are M8.
+
+import { existsSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import { parseDuration, type Payload, ROLE_TOOLS } from "@pp/protocol";
+import { AgentChannel } from "../agent/channel.ts";
+import { isOverflowStop, rotationFor } from "../agent/compaction.ts";
+import { type HandshakeExpect, type HandshakeResult, runHandshake, type WelcomeBody } from "../agent/handshake.ts";
+import { recordLabel } from "../agent/labels.ts";
+import type { ReadyCheck } from "../agent/ready-check.ts";
+import { promptCoordinator } from "../agent/run-start.ts";
+import { welcomeLimits } from "../agent/welcome.ts";
+import { writeAudit } from "../audit/audit.ts";
+import type { BackendEvent, ChildBackend, CommandResult } from "../backend/types.ts";
+import type { Clock } from "../clock/index.ts";
+import type { EffectiveConfig } from "../config/load.ts";
+import type { EnvInput } from "../host/launch.ts";
+import { prepareSpawn, type TestSpawnHooks } from "../host/spawn-spec.ts";
+import type { ChildHost, ChildIdentity, ExitInfo, SpawnResult } from "../host/types.ts";
+import type { IdGen } from "../ids.ts";
+import { unackedIds } from "../inbox/acks.ts";
+import { commitDispatch, type CommittedDispatch, selectCoordinatorEvents } from "../inbox/dispatch.ts";
+import { createDigest, type InboxContext } from "../inbox/events.ts";
+import { postOperator } from "../inbox/posts.ts";
+import { type SettleCause, settleDispatch } from "../inbox/settle.ts";
+import { type Logger, safe } from "../log/logger.ts";
+import type { Operations } from "../ops/operations.ts";
+import { promptStamp, readRepoContext, renderHandoff, welcomeSections } from "../prompts/index.ts";
+import { ChildSignals } from "../rpc/signals.ts";
+import type { Db } from "../store/db.ts";
+import type { StatePaths } from "../store/layout.ts";
+import type { Txns } from "../store/txn.ts";
+import { auditRung, auditStateChange } from "../trace/schema.ts";
+import { writeRunStamp } from "../trace/stamp.ts";
+import { recordTurnUsage } from "../trace/usage.ts";
+import { loadHandoff, loadMemory } from "./context.ts";
+import { loadPromptEvents, renderDispatchPrompt } from "./prompt.ts";
+import { CoordinatorTools, type ToolRun } from "./tools.ts";
+
+export type CoordState =
+  "down" | "launching" | "idle" | "dispatching" | "streaming" | "settled" | "stopping" | "backoff";
+
+export interface CoordinatorDeps {
+  db: Db;
+  txns: Txns;
+  clock: Clock;
+  ids: IdGen;
+  ops: Operations;
+  config: EffectiveConfig;
+  host: ChildHost;
+  paths: StatePaths;
+  /** The project root: the coordinator's cwd. */
+  root: string;
+  /** `daemon_boots.id` of this projectd. */
+  bootId: number;
+  spawn: {
+    /** The operator's pi agent dir (`operatorPiAgentDir`). */
+    piAgentDir: string;
+    /** The pi package entry (`-e`). */
+    ppPackage: string;
+    processEnv: Readonly<Record<string, string | undefined>>;
+    auth: EnvInput;
+    /** Test builds only (`readTestHooks`). */
+    test?: TestSpawnHooks;
+  };
+  /** `RpcBackend` over the spawned child (T1 passes a fake). */
+  makeBackend: (res: SpawnResult, runId: string) => ChildBackend;
+  /** 03 §1.6 checks 3-5 (M3-5's seam). */
+  checkReady: ReadyCheck;
+  expect: HandshakeExpect;
+  /** `OperatorSocket.notifyOutbound`. */
+  onOutbound: () => void;
+  log: Logger;
+  /** Waits for a child's exit during a clean stop; real time is fine here, the bound is `stop.stdin_close`. */
+  sleep?: (ms: number) => Promise<void>;
+}
+
+interface Child {
+  runId: string;
+  identity: ChildIdentity;
+  sessionDir: string;
+  backend: ChildBackend;
+  channel: AgentChannel;
+  exited: Promise<ExitInfo>;
+  spawnedMono: number;
+  handshake: AbortController;
+  /** The K1 handoff, sent with the first dispatch of a rotated session only. */
+  handoff?: string;
+  /** Set once projectd owns the child's end (a kill or a clean stop): its events are consumed, not acted on. */
+  owned: boolean;
+}
+
+interface Run extends ToolRun {
+  mode: "initial" | "nudge";
+  dispatchedMono: number;
+  signals: ChildSignals;
+  turns: number;
+  /** `rpc.tool_end` count: a run with one made progress (01 §3.6). */
+  progress: number;
+  lastStop: { stopReason: string | null; errorMessage: string | null } | null;
+  rotate: "now" | "at_settle" | null;
+  /** No R0/R2/R4/R6 before this monotonic time (one idle window after `int.gap`, 01 §6). */
+  graceUntil: number;
+}
+
+const realSleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
+const ROLE_TOOL_NAMES = new Set<string>([...ROLE_TOOLS.coordinator, ...ROLE_TOOLS.readonly, ...ROLE_TOOLS.code]);
+/** 01 §3.6: free-resume waits, also the K8 hold of the requeued events. */
+const RESUME_WAITS_MS = [30_000, 120_000, 300_000] as const;
+/** pi 1.7.0's only preflight class it reports by text (spike S5, 01 T5). */
+const AUTH_FAILURE = /No API key found/i;
+
+export class CoordinatorActor {
+  private readonly d: CoordinatorDeps;
+  private readonly tools: CoordinatorTools;
+  private chain: Promise<void> = Promise.resolve();
+  private child: Child | undefined;
+  private run: Run | undefined;
+  private stopped = false;
+  /** Project-fault probes (01 §2.3): the next probe time and the backoff step. In memory: a restart probes at once. */
+  private nextProbeAt = 0;
+  private probeStep = 0;
+
+  constructor(d: CoordinatorDeps) {
+    this.d = d;
+    this.tools = new CoordinatorTools({
+      db: d.db,
+      txns: d.txns,
+      clock: d.clock,
+      ids: d.ids,
+      ops: d.ops,
+      push: () => d.config.boolean("channels.ntfy.enabled"),
+      onOutbound: d.onOutbound,
+      run: () => {
+        const s = this.state();
+        return s === "dispatching" || s === "streaming" ? this.run : undefined;
+      },
+    });
+  }
+
+  /** A deliverable coordinator event may exist (an operator message came in): check now instead of at the tick. */
+  kick(): void {
+    void this.enqueue("kick", () => this.step());
+  }
+
+  /** The 01 §3.1 tick: rungs, then K1/K3 if an event is deliverable. */
+  tick(): void {
+    void this.enqueue("tick", () => this.onTick());
+  }
+
+  /** `int.gap` (01 §6): reset the watchdog baselines and grant one idle window of grace. */
+  gap(): void {
+    void this.enqueue("gap", () => {
+      const run = this.run;
+      if (run === undefined) return;
+      const now = this.d.clock.monotonicMs();
+      run.signals.lastEventAt = now;
+      for (const t of run.signals.openTools.values()) t.startedAt = now;
+      if (run.signals.openSpan !== null) run.signals.openSpan.startedAt = now;
+      run.graceUntil = now + this.idleLimitMs();
+    });
+  }
+
+  /** Resolves when every input queued so far has been handled (tests, shutdown). */
+  drain(): Promise<void> {
+    return this.chain;
+  }
+
+  /** projectd shutdown: a clean stop of the child; an open dispatch is settled as a restart (not counted, D61). */
+  stop(): Promise<void> {
+    return this.enqueue("stop", async () => {
+      this.stopped = true;
+      const child = this.child;
+      if (child === undefined) return;
+      this.d.txns.tx("run_end", (db) => {
+        if (this.run !== undefined) this.settle(db, this.run.dispatchId, "restart");
+        this.markOwned(db, child, "shutdown");
+      });
+      this.run = undefined;
+      await this.endChild(child, "projectd_stop", { clean: true });
+    });
+  }
+
+  state(): CoordState {
+    const r = this.d.db.prepare("SELECT coord_state FROM project WHERE id = 1").get() as
+      { coord_state: CoordState } | undefined;
+    return r?.coord_state ?? "down";
+  }
+
+  // ---- mailbox ----
+
+  private enqueue(what: string, fn: () => void | Promise<void>): Promise<void> {
+    const next = this.chain.then(fn).catch((err: unknown) => {
+      this.d.log.error("coord.input_failed", { input: safe(what) }, err);
+    });
+    this.chain = next;
+    return next;
+  }
+
+  private step(): Promise<void> | void {
+    if (this.stopped) return;
+    const s = this.state();
+    if (s === "down" && this.deliverable() && this.probeAllows()) return this.k1();
+    if (s === "idle" && this.child !== undefined && this.deliverable() && this.probeAllows()) {
+      if (this.faultClass() !== null) this.takeProbe();
+      this.k3(this.child);
+    }
+  }
+
+  private deliverable(): boolean {
+    return (
+      this.d.db
+        .prepare(
+          `SELECT 1 FROM events WHERE target = 'coordinator' AND status = 'queued' AND kind <> 'hint'
+             AND available_at <= ? LIMIT 1`,
+        )
+        .get(this.d.clock.wallMs()) !== undefined
+    );
+  }
+
+  // ---- K1, K2: spawn and handshake ----
+
+  private async k1(): Promise<void> {
+    const { db, txns, clock, config, paths } = this.d;
+    const model = config.string("models.default.coordinator");
+    const runId = this.d.ids();
+    const agentDir = join(paths.agents, runId);
+    const gen = txns.tx("admit", (db) => {
+      const g = (
+        db
+          .prepare(
+            "UPDATE project SET coord_session_gen = coord_session_gen + 1 WHERE id = 1 RETURNING coord_session_gen AS g",
+          )
+          .get() as {
+          g: number;
+        }
+      ).g;
+      db.prepare(
+        `INSERT INTO thread_runs (id, role, run_state, proc_status, agent_dir, daemon_boot_id, started_at)
+         VALUES (?, 'coordinator', 'launching', 'spawning', ?, ?, ?)`,
+      ).run(runId, agentDir, this.d.bootId, clock.wallMs());
+      auditStateChange(db, clock, { machine: "run", subject: runId, from: "none", to: "launching", cause: "k1" });
+      this.setState(db, "launching", "k1");
+      return g;
+    });
+
+    let res: SpawnResult;
+    let sessionDir: string;
+    try {
+      const spec = await prepareSpawn(
+        {
+          runId,
+          role: "coordinator",
+          coordinatorGen: gen,
+          cwd: this.d.root,
+          paths,
+          piAgentDir: this.d.spawn.piAgentDir,
+          ppPackage: this.d.spawn.ppPackage,
+          model,
+          processEnv: this.d.spawn.processEnv,
+          auth: this.d.spawn.auth,
+        },
+        this.d.spawn.test,
+      );
+      sessionDir = spec.sessionDir;
+      res = await this.d.host.spawn(spec);
+    } catch (err) {
+      // 02 §3 step 4: the run never started; 01 T4: a launch that cannot start is a project fault (config).
+      const detail = err instanceof Error ? err.message : String(err);
+      txns.tx("admit", (db) => {
+        db.prepare(
+          `UPDATE thread_runs SET run_state = 'ended', proc_status = 'never_started', end_cause = 'spawn_failed',
+             ended_at = ? WHERE id = ?`,
+        ).run(clock.wallMs(), runId);
+        auditStateChange(db, clock, {
+          machine: "run",
+          subject: runId,
+          from: "launching",
+          to: "ended",
+          cause: "spawn_failed",
+        });
+        writeAudit(db, clock, {
+          actor: "projectd",
+          action: "launch_rejected",
+          subject: runId,
+          detail: { reason: "spawn", detail },
+        });
+        this.setState(db, "down", "spawn_failed");
+        this.faultSet(db, "config", `spawn: ${detail}`);
+      });
+      return;
+    }
+
+    const limits = welcomeLimits(config);
+    const stamp = promptStamp("coordinator");
+    const runGen = txns.tx("admit", (db) => {
+      const id = res.identity;
+      db.prepare(
+        `UPDATE thread_runs SET pid = ?, pgid = ?, pid_start = ?, os_boot_id = ?, containment = ?, proc_status = 'alive'
+         WHERE id = ?`,
+      ).run(id.leaderPid, id.pgid, id.leaderStart, id.osBootId, id.containment, runId);
+      const g = (db.prepare("SELECT coord_run_gen AS g FROM project WHERE id = 1").get() as { g: number }).g;
+      writeRunStamp(db, clock, {
+        runId,
+        model,
+        limits: { welcome: limits, coordinator: this.limitsSnapshot() },
+        configRevision: (db.prepare("SELECT coalesce(max(revision), 0) AS r FROM settings").get() as { r: number }).r,
+        thinking: config.string("models.thinking.coordinator"),
+        rolePromptHash: stamp.rolePromptHash,
+        promptHashes: stamp.promptHashes,
+        runGen: g,
+      });
+      return g;
+    });
+
+    const backend = this.d.makeBackend(res, runId);
+    const child: Child = {
+      runId,
+      identity: res.identity,
+      sessionDir,
+      backend,
+      channel: new AgentChannel(res.agent),
+      exited: res.exited,
+      spawnedMono: clock.monotonicMs(),
+      handshake: new AbortController(),
+      owned: false,
+    };
+    if (gen > 1) child.handoff = renderHandoff(loadHandoff(db, config.number("coordinator.handoff_messages")));
+    this.child = child;
+    backend.onEvent((e) => void this.enqueue(`rpc.${e.type}`, () => this.onBackendEvent(child, e)));
+    child.channel.onEvent((m, p) => void this.enqueue(`agent.${m}`, () => this.onAgentEvent(child, m, p)));
+    child.channel.setRequestHandler((req) => (child === this.child ? this.tools.handle(req) : staleRun()));
+    void child.channel.closed.then(() => this.enqueue("agent.closed", () => this.onChannelClosed(child)));
+
+    const welcome: WelcomeBody = {
+      role: "coordinator",
+      run_id: runId,
+      run_gen: runGen,
+      limits,
+      sections: welcomeSections("coordinator", {
+        instructions: existsSync(paths.instructions) ? readFileSync(paths.instructions, "utf8") : "",
+        memory: loadMemory(db),
+        repoContext: readRepoContext(this.d.root, this.d.root, config.sizeBytes("threads.repo_context_max")),
+        nowMs: clock.wallMs(),
+      }),
+      tool_names: [...ROLE_TOOLS.coordinator],
+    };
+    void runHandshake(child.channel, this.d.expect, welcome, { signal: child.handshake.signal }).then((r) =>
+      this.enqueue("handshake", () => this.onHandshake(child, r)),
+    );
+  }
+
+  private async onHandshake(child: Child, r: HandshakeResult): Promise<void> {
+    if (child !== this.child || child.owned) return;
+    if (!r.ok) {
+      // A start window that ran out is R0 (K6); every other rejection is 03 §1.6 → T4, a config fault.
+      if (r.reason === "no_hello" || r.reason === "no_ready") return this.k6("wd.R0", { rung: "R0" });
+      return this.launchRejected(child, r.reason, r.detail);
+    }
+    const rejected = await this.d.checkReady({
+      role: "coordinator",
+      ready: r.ready,
+      backend: child.backend,
+      model: this.d.config.string("models.default.coordinator"),
+      sessionDir: child.sessionDir,
+    });
+    if (child !== this.child || child.owned) return;
+    if (rejected !== null) return this.launchRejected(child, rejected.reason, rejected.detail);
+    this.d.txns.tx("admit", (db) => this.setState(db, "idle", "k2"));
+    return this.step();
+  }
+
+  private async launchRejected(child: Child, reason: string, detail: string): Promise<void> {
+    this.d.txns.tx("admit", (db) => {
+      writeAudit(db, this.d.clock, {
+        actor: "projectd",
+        action: "launch_rejected",
+        subject: child.runId,
+        detail: { reason, detail },
+      });
+      this.markOwned(db, child, "launch_rejected");
+      this.faultSet(db, "config", `launch: ${reason}: ${detail}`);
+    });
+    await this.endChild(child, "launch_rejected", { clean: false });
+  }
+
+  // ---- K3: dispatch ----
+
+  private k3(child: Child): void {
+    let text = "";
+    const committed = this.d.txns.tx("dispatch", (db) => {
+      const ctx = this.ctx(db);
+      const eventIds = selectCoordinatorEvents(ctx);
+      if (eventIds.length === 0) return undefined;
+      const c = commitDispatch(ctx, { owner: "coordinator", threadRunId: child.runId, mode: "initial", eventIds });
+      this.setState(db, "dispatching", "k3");
+      text = renderDispatchPrompt({
+        mode: "initial",
+        runGen: c.runGen,
+        events: loadPromptEvents(db, c.dispatchId),
+        ...(child.handoff === undefined ? {} : { handoff: child.handoff }),
+      });
+      return c;
+    });
+    if (committed === undefined) return;
+    delete child.handoff;
+    this.beginRun(child, committed, "initial", text);
+  }
+
+  private beginRun(child: Child, c: CommittedDispatch, mode: Run["mode"], text: string): void {
+    const now = this.d.clock.monotonicMs();
+    const run: Run = {
+      dispatchId: c.dispatchId,
+      runGen: c.runGen,
+      scope: c.scopeEventId,
+      terminalAccepted: false,
+      mode,
+      dispatchedMono: now,
+      signals: new ChildSignals(this.d.clock, ROLE_TOOL_NAMES),
+      turns: 0,
+      progress: 0,
+      lastStop: null,
+      rotate: null,
+      graceUntil: 0,
+    };
+    this.run = run;
+    // The prompt result is an input like any other: the mailbox never waits on the child.
+    promptCoordinator(child.channel, child.backend, { runGen: c.runGen, delivered: c.delivered, text }).then(
+      (res) => void this.enqueue("rpc.prompt", () => this.onPromptResult(child, run, res)),
+      // A closed channel: the child is dying (03 §3.1); its exit or EOF is handled as such.
+      () => undefined,
+    );
+  }
+
+  private onPromptResult(child: Child, run: Run, res: CommandResult): Promise<void> | void {
+    if (child !== this.child || run !== this.run || child.owned || res.ok) return;
+    // 01 T5 (coordinator): an auth preflight failure is a project fault, not a coordinator failure.
+    if (AUTH_FAILURE.test(res.error)) {
+      this.d.txns.tx("run_end", (db) => {
+        this.settle(db, run.dispatchId, "prompt_rejected");
+        this.markOwned(db, child, "prompt_rejected");
+        this.faultSet(db, "auth", res.error);
+      });
+      this.run = undefined;
+      return this.endChild(child, "prompt_rejected", { clean: false });
+    }
+    return this.k6("rpc.prompt_failed");
+  }
+
+  // ---- inputs from the child ----
+
+  private onBackendEvent(child: Child, e: BackendEvent): Promise<void> | void {
+    if (child !== this.child || child.owned) return;
+    const run = this.run;
+    run?.signals.apply(e);
+    switch (e.type) {
+      case "agent_start":
+        if (this.state() === "dispatching") {
+          this.d.txns.tx("dispatch", (db) => {
+            this.setRunState(db, child.runId, "dispatching", "streaming", "agent_start");
+            this.setState(db, "streaming", "agent_start");
+          });
+        }
+        return;
+      case "tool_end":
+        if (run !== undefined) run.progress++;
+        return;
+      case "message_end":
+        if (run === undefined) return;
+        run.lastStop = { stopReason: e.stopReason, errorMessage: e.errorMessage };
+        if (rotationFor({ kind: "message_end", stopReason: e.stopReason, errorMessage: e.errorMessage }) === "now") {
+          run.rotate = "now";
+        }
+        if (e.stopReason !== "error") this.faultClearOnProgress();
+        return;
+      case "turn_end": {
+        if (run === undefined) return;
+        this.d.txns.tx("turn_end", (db) =>
+          recordTurnUsage(db, this.d.clock, { dispatchId: run.dispatchId, usage: e.usage }),
+        );
+        run.turns++;
+        if (e.usage.input_tokens + e.usage.output_tokens > 0) this.faultClearOnProgress();
+        // R7 turn cap (01 §3.3): a run past `limits.coordinator.turns` is a coordinator failure.
+        if (run.turns > this.d.config.number("limits.coordinator.turns")) return this.k6("wd.R7", { rung: "R7" });
+        return;
+      }
+      case "agent_settled":
+        return this.onSettled(child, e.aborted);
+      case "exit":
+        // 01 K6: an exit nobody asked for. During the handshake the closed channel rejects the launch instead.
+        if (this.state() === "launching") return;
+        return this.k6("rpc.exit");
+      default:
+        return;
+    }
+  }
+
+  private onAgentEvent(child: Child, m: string, p: Payload): Promise<void> | void {
+    if (child !== this.child || child.owned) return;
+    const run = this.run;
+    if (m === "run_label" || m === "compaction_blocked") {
+      recordLabel(
+        {
+          db: this.d.db,
+          clock: this.d.clock,
+          post: (text) => postOperator(this.postCtx(this.d.db), { kind: "notice", text }),
+        },
+        { runId: child.runId, runGen: run?.runGen ?? 0 },
+        m,
+        p,
+      );
+    }
+    if (m !== "compaction_blocked" || run === undefined) return;
+    const reason = typeof p["reason"] === "string" ? p["reason"] : "";
+    const rotation = rotationFor({ kind: "compaction_blocked", reason });
+    if (rotation === "now") return this.k5(child, "overflow");
+    if (rotation === "at_settle") run.rotate = "at_settle";
+  }
+
+  private onChannelClosed(child: Child): Promise<void> | void {
+    if (child !== this.child || child.owned) return;
+    // The handshake reports a close while launching; later, the stream is the child's identity (03 §3.1): kill.
+    if (this.state() === "launching") return;
+    return this.k6("agent.eof");
+  }
+
+  // ---- run end (01 §4) ----
+
+  private onSettled(child: Child, aborted: boolean): Promise<void> | void {
+    const run = this.run;
+    if (run === undefined) return;
+    // Nothing of ours aborts a coordinator run in M3 (K9 is M8): an abort is a failure of the run.
+    if (aborted) return this.k6("aborted");
+    const unacked = unackedIds(this.d.db, run.dispatchId);
+    const stop = run.lastStop;
+    const errorStop = stop?.stopReason === "error";
+    if (unacked.length === 0) return this.pass(child, run);
+    if (run.rotate === "now" || (errorStop && stop !== null && isOverflowStop(stop))) return this.k5(child, "overflow");
+    if (errorStop) return this.k8(run, stop?.errorMessage ?? null);
+    const streak = (this.d.db.prepare("SELECT coord_miss_streak AS n FROM project WHERE id = 1").get() as { n: number })
+      .n;
+    if (streak === 0) return this.k4b(child, run);
+    return this.k6("run_end_miss", { missed: true });
+  }
+
+  /** K4: D ⊆ A. Clears the miss streak and, with progress, the provider-error streak (D64). */
+  private pass(child: Child, run: Run): Promise<void> | void {
+    this.d.txns.tx("run_end", (db) => {
+      this.settle(db, run.dispatchId, "passed");
+      db.prepare("UPDATE project SET coord_miss_streak = 0 WHERE id = 1").run();
+      if (run.progress > 0 && this.faultClass() === null) {
+        db.prepare("UPDATE project SET coord_provider_error_streak = 0 WHERE id = 1").run();
+      }
+      this.setRunState(db, child.runId, null, "settled", "k4");
+      this.setState(db, "idle", "k4");
+    });
+    this.run = undefined;
+    if (run.rotate === "at_settle") return this.k5(child, "compaction");
+    return this.step();
+  }
+
+  /** K4b: one in-place re-prompt redelivering only the unacked ids in nudge mode; not a failure (D16). */
+  private k4b(child: Child, run: Run): void {
+    let text = "";
+    const committed = this.d.txns.tx("run_end", (db) => {
+      const ctx = this.ctx(db);
+      const s = this.settle(db, run.dispatchId, "run_end_miss");
+      db.prepare("UPDATE project SET coord_miss_streak = 1 WHERE id = 1").run();
+      this.setRunState(db, child.runId, null, "settled", "k4b");
+      const again = this.redeliverable(ctx, s.requeued);
+      if (again.length === 0) {
+        this.setState(db, "idle", "k4b");
+        return undefined;
+      }
+      const c = commitDispatch(ctx, {
+        owner: "coordinator",
+        threadRunId: child.runId,
+        mode: "nudge",
+        eventIds: again,
+        continues: run.dispatchId,
+      });
+      this.setState(db, "dispatching", "k4b");
+      text = renderDispatchPrompt({ mode: "nudge", runGen: c.runGen, events: loadPromptEvents(db, c.dispatchId) });
+      return c;
+    });
+    this.run = undefined;
+    if (committed === undefined) return void this.step();
+    this.beginRun(child, committed, "nudge", text);
+  }
+
+  /** Requeued ids as a dispatch list: events stay, hints go back into one new digest (02 §1.2). */
+  private redeliverable(ctx: InboxContext, requeued: readonly string[]): string[] {
+    const kinds = ctx.db.prepare("SELECT kind FROM events WHERE id = ?");
+    const hints: string[] = [];
+    const out: string[] = [];
+    for (const id of requeued) {
+      if ((kinds.get(id) as { kind: string }).kind === "hint") hints.push(id);
+      else out.push(id);
+    }
+    if (hints.length > 0) out.push(createDigest(ctx, hints));
+    return out;
+  }
+
+  /**
+   * K8 (D64): a provider/transport error stop is neither a miss nor a failure. The unacked events wait the
+   * free-resume time; a second consecutive stop without progress sets `provider_down` (01 §2.3).
+   */
+  private k8(run: Run, errorMessage: string | null): void {
+    const { config } = this.d;
+    this.d.txns.tx("run_end", (db) => {
+      const faulted = this.faultClass() !== null;
+      let streak = (
+        db.prepare("SELECT coord_provider_error_streak AS n FROM project WHERE id = 1").get() as { n: number }
+      ).n;
+      // Frozen while a fault is set; reset only by progress (01 §2.3).
+      if (!faulted) streak = run.progress > 0 ? 0 : streak + 1;
+      db.prepare("UPDATE project SET coord_provider_error_streak = ? WHERE id = 1").run(streak);
+      const wait = RESUME_WAITS_MS[Math.min(Math.max(streak - 1, 0), RESUME_WAITS_MS.length - 1)] ?? 0;
+      this.settle(db, run.dispatchId, "provider_error", this.d.clock.wallMs() + wait);
+      const child = this.child;
+      if (child !== undefined) this.setRunState(db, child.runId, null, "settled", "k8");
+      this.setState(db, "idle", "k8");
+      if (!faulted && streak >= config.number("faults.provider_down_consecutive")) {
+        this.faultSet(db, "provider_down", errorMessage ?? "provider error");
+      }
+    });
+    this.run = undefined;
+  }
+
+  /** K5 (01 §2.1): a rotation; not a failure. An open dispatch is settled as `rotate` (nothing counted). */
+  private async k5(child: Child, why: string): Promise<void> {
+    const run = this.run;
+    this.d.txns.tx("run_end", (db) => {
+      if (run !== undefined) this.settle(db, run.dispatchId, "rotate");
+      this.markOwned(db, child, `k5:${why}`);
+    });
+    this.run = undefined;
+    await this.endChild(child, `k5_${why}`, { clean: true });
+    return this.step();
+  }
+
+  /**
+   * K6: a coordinator failure. Kill, record the failure (the one counter of 01 §2.2, which also puts K3 in one-event
+   * mode, D62), settle the run so only its unacked ids are queued again, post the retry notice once per operator
+   * event (D63), then rotate (K1 on the next step).
+   */
+  private async k6(cause: string, opts: { missed?: boolean; rung?: string } = {}): Promise<void> {
+    const child = this.child;
+    if (child === undefined || child.owned) return;
+    const run = this.run;
+    this.d.txns.tx("run_end", (db) => {
+      if (opts.rung !== undefined) {
+        auditRung(db, this.d.clock, {
+          rung: opts.rung,
+          subject: "coordinator",
+          runGen: run?.runGen ?? 0,
+          successor: "recover",
+        });
+      }
+      let requeued: string[] = [];
+      if (run !== undefined)
+        requeued = this.settle(db, run.dispatchId, opts.missed === true ? "run_end_miss" : "coord_failure").requeued;
+      db.prepare("INSERT INTO coord_failures (at, cause, dispatch_id) VALUES (?, ?, ?)").run(
+        this.d.clock.wallMs(),
+        cause,
+        run?.dispatchId ?? null,
+      );
+      db.prepare("UPDATE project SET coord_miss_streak = 0 WHERE id = 1").run();
+      this.retryNotices(db, requeued);
+      this.markOwned(db, child, "recover");
+    });
+    this.run = undefined;
+    await this.endChild(child, cause, { clean: false });
+    return this.step();
+  }
+
+  /** 01 K6: "Your message (T) did not get an answer; retrying", once per operator event (`retry_notice_at`, D63). */
+  private retryNotices(db: Db, requeued: readonly string[]): void {
+    const now = this.d.clock.wallMs();
+    const pick = db.prepare(
+      `SELECT e.id, m.created_at FROM events e JOIN messages m ON m.id = e.message_id
+       WHERE e.id = ? AND e.origin = 'operator' AND e.retry_notice_at IS NULL`,
+    );
+    for (const id of requeued) {
+      const row = pick.get(id) as { id: string; created_at: number } | undefined;
+      if (row === undefined) continue;
+      postOperator(this.postCtx(db), {
+        kind: "notice",
+        eventId: row.id,
+        text: `Your message (${stamp(row.created_at)}) did not get an answer; retrying.`,
+      });
+      db.prepare("UPDATE events SET retry_notice_at = ? WHERE id = ?").run(now, row.id);
+    }
+  }
+
+  // ---- ticks: rungs (01 §3.3, coordinator column) ----
+
+  private onTick(): Promise<void> | void {
+    const child = this.child;
+    const run = this.run;
+    const now = this.d.clock.monotonicMs();
+    const s = this.state();
+    const startWindow = this.d.config.durationMs("limits.coordinator.start_window");
+    if (child !== undefined && !child.owned) {
+      // R0 while launching: aborting the handshake resolves it as `no_hello`/`no_ready`, which is K6.
+      if (s === "launching" && now - child.spawnedMono > startWindow) child.handshake.abort();
+      if (run !== undefined && now >= run.graceUntil) {
+        if (s === "dispatching" && now - run.dispatchedMono > startWindow) return this.k6("wd.R0", { rung: "R0" });
+        if (s === "streaming") {
+          const rung = this.rung(run, now);
+          if (rung !== null) return this.k6(`wd.${rung}`, { rung });
+        }
+      }
+      // R8 ignores the grace: the run deadline is gap-adjusted already (monotonic time, D73).
+      if (run !== undefined && (s === "dispatching" || s === "streaming")) {
+        if (now - run.dispatchedMono >= this.d.config.durationMs("limits.coordinator.run_deadline")) {
+          return this.k6("wd.R8", { rung: "R8" });
+        }
+      }
+    }
+    return this.step();
+  }
+
+  /** R2, R6, R4 in 01 §3.3 order (R1 is `rpc.exit`; R7 is checked at `turn_end`). */
+  private rung(run: Run, now: number): "R2" | "R6" | "R4" | null {
+    const { config } = this.d;
+    const tool = run.signals.oldestOpenTool();
+    if (tool !== undefined && now - tool.startedAt > config.durationMs("limits.coordinator.per_tool")) return "R2";
+    const span = run.signals.openSpan;
+    if (span !== null && now - span.startedAt > config.durationMs("limits.coordinator.span")) return "R6";
+    if (span === null && tool === undefined && now - run.signals.lastEventAt > this.idleLimitMs()) return "R4";
+    return null;
+  }
+
+  private idleLimitMs(): number {
+    const { config } = this.d;
+    const factors = config.get("limits.idle_factor") as Record<string, number | undefined>;
+    const factor = factors[config.string("models.thinking.coordinator")] ?? 1;
+    return config.durationMs("limits.coordinator.idle_base") * factor;
+  }
+
+  private limitsSnapshot(): Record<string, string | number> {
+    const { config } = this.d;
+    const out: Record<string, string | number> = {};
+    for (const k of ["start_window", "idle_base", "per_tool", "span", "run_deadline"]) {
+      out[k] = config.string(`limits.coordinator.${k}`);
+    }
+    out["turns"] = config.number("limits.coordinator.turns");
+    return out;
+  }
+
+  // ---- process end (01 §3.5 step 4, 03 §4.2) ----
+
+  /** Takes the child out of the actor's hands in the same transaction as the decision that ends it. */
+  private markOwned(db: Db, child: Child, action: string): void {
+    child.owned = true;
+    child.handshake.abort();
+    db.prepare("UPDATE thread_runs SET pending_action = ? WHERE id = ?").run(action, child.runId);
+    this.setState(db, "stopping", action);
+  }
+
+  /**
+   * Ends the child and commits T-reap. A clean end closes stdin first and waits up to `stop.stdin_close` (03 §4.2);
+   * then `killTree` and a confirmed reap. A reap that cannot be confirmed still ends the run row (the coordinator
+   * holds no slot, and a new coordinator run needs it ended), as `unkillable` with an operator notice (02 §3).
+   */
+  private async endChild(child: Child, cause: string, o: { clean: boolean }): Promise<void> {
+    const { config, host, txns, clock } = this.d;
+    if (child === this.child) this.child = undefined;
+    if (o.clean) {
+      child.backend.closeStdin();
+      await Promise.race([child.exited, (this.d.sleep ?? realSleep)(config.durationMs("stop.stdin_close"))]);
+    }
+    child.channel.close();
+    await host.killTree(child.identity, [], { graceMs: config.durationMs("stop.term_grace") });
+    const reap = await host.reap(child.identity, [], { timeoutMs: config.durationMs("stop.reap_confirm") });
+    const exit = await Promise.race([child.exited, Promise.resolve(undefined)]);
+    txns.tx("reap", (db) => {
+      db.prepare(
+        `UPDATE thread_runs SET run_state = 'ended', proc_status = ?, pending_action = NULL, end_cause = ?, ended_at = ?,
+           exit_code = ?, exit_signal = ? WHERE id = ?`,
+      ).run(
+        reap.confirmed ? "reaped" : "unkillable",
+        cause,
+        clock.wallMs(),
+        exit?.code ?? null,
+        exit?.signal ?? null,
+        child.runId,
+      );
+      auditStateChange(db, clock, { machine: "run", subject: child.runId, from: "ending", to: "ended", cause });
+      if (!reap.confirmed) {
+        postOperator(this.postCtx(db), {
+          kind: "notice",
+          text: `The coordinator process (pgid ${child.identity.pgid}) survived SIGKILL; see \`pp doctor\`.`,
+        });
+      }
+      this.setState(db, "down", cause);
+    });
+  }
+
+  // ---- project faults (01 §2.3) ----
+
+  private faultClass(): string | null {
+    const r = this.d.db.prepare("SELECT fault_class FROM project WHERE id = 1").get() as
+      { fault_class: string | null } | undefined;
+    return r?.fault_class ?? null;
+  }
+
+  /** Under a fault, one probe per backoff step (1, 2, 5, 10 min, then every 10 min). */
+  private probeAllows(): boolean {
+    return this.faultClass() === null || this.d.clock.wallMs() >= this.nextProbeAt;
+  }
+
+  private takeProbe(): void {
+    const steps = (this.d.config.get("faults.probe_backoff") as string[]).map(parseDuration);
+    this.nextProbeAt = this.d.clock.wallMs() + (steps[Math.min(this.probeStep, steps.length - 1)] ?? 600_000);
+    this.probeStep++;
+  }
+
+  /** `int.fault_set`: one operator post on set; a failed probe only moves the next probe on. */
+  private faultSet(db: Db, cls: string, detail: string): void {
+    const cur = (db.prepare("SELECT fault_class FROM project WHERE id = 1").get() as { fault_class: string | null })
+      .fault_class;
+    if (cur !== null) {
+      this.takeProbe();
+      return;
+    }
+    db.prepare("UPDATE project SET fault_class = ? WHERE id = 1").run(cls);
+    writeAudit(db, this.d.clock, {
+      actor: "projectd",
+      action: "fault_set",
+      subject: "project",
+      detail: { class: cls, detail },
+    });
+    postOperator(this.postCtx(db), {
+      kind: "notice",
+      text: `Pi cannot start: ${cls}: ${detail.slice(0, 300)}; fix it (see \`pp status\`); projectd retries on its own.`,
+    });
+    this.probeStep = 0;
+    this.takeProbe();
+  }
+
+  /** A probe succeeded: a `turn_end` with usage or a `message_end` without error (01 §2.3). */
+  private faultClearOnProgress(): void {
+    const cls = this.faultClass();
+    if (cls === null) return;
+    this.d.txns.tx("turn_end", (db) => {
+      db.prepare("UPDATE project SET fault_class = NULL, coord_provider_error_streak = 0 WHERE id = 1").run();
+      writeAudit(db, this.d.clock, {
+        actor: "projectd",
+        action: "fault_clear",
+        subject: "project",
+        detail: { class: cls },
+      });
+      postOperator(this.postCtx(db), { kind: "notice", text: `Pi works again: the ${cls} problem is resolved.` });
+    });
+    this.nextProbeAt = 0;
+    this.probeStep = 0;
+  }
+
+  // ---- store helpers ----
+
+  private ctx(db: Db): InboxContext {
+    return { db, clock: this.d.clock, ids: this.d.ids, onOutbound: this.d.onOutbound };
+  }
+
+  private postCtx(db: Db): InboxContext {
+    return { ...this.ctx(db), push: this.d.config.boolean("channels.ntfy.enabled") };
+  }
+
+  private settle(db: Db, dispatchId: string, cause: SettleCause, availableAt?: number) {
+    return settleDispatch(this.postCtx(db), {
+      dispatchId,
+      cause,
+      deadAfterAttempts: this.d.config.number("events.dead_after_attempts"),
+      ...(availableAt === undefined ? {} : { availableAt }),
+    });
+  }
+
+  /** `project.coord_state` with its `state.coordinator` audit (D84); a same-state write is not a transition. */
+  private setState(db: Db, to: CoordState, cause: string): void {
+    const from = (db.prepare("SELECT coord_state FROM project WHERE id = 1").get() as { coord_state: CoordState })
+      .coord_state;
+    if (from === to) return;
+    db.prepare("UPDATE project SET coord_state = ? WHERE id = 1").run(to);
+    const runGen = (db.prepare("SELECT coord_run_gen AS g FROM project WHERE id = 1").get() as { g: number }).g;
+    auditStateChange(db, this.d.clock, { machine: "coordinator", subject: "coordinator", from, to, cause, runGen });
+  }
+
+  /** `thread_runs.run_state` with its `state.run` audit; `from` null means whatever it is. */
+  private setRunState(db: Db, runId: string, from: string | null, to: string, cause: string): void {
+    const cur = db.prepare("SELECT run_state FROM thread_runs WHERE id = ?").get(runId) as
+      { run_state: string } | undefined;
+    if (cur === undefined || cur.run_state === to || (from !== null && cur.run_state !== from)) return;
+    db.prepare("UPDATE thread_runs SET run_state = ? WHERE id = ?").run(to, runId);
+    auditStateChange(db, this.d.clock, { machine: "run", subject: runId, from: cur.run_state, to, cause });
+  }
+}
+
+function staleRun() {
+  return {
+    ok: false as const,
+    e: { code: "E_STALE_RUN" as const, message: "this child has been replaced", retryable: false },
+  };
+}
+
+function stamp(ms: number): string {
+  return `${new Date(ms).toISOString().slice(0, 16).replace("T", " ")} UTC`;
+}
