@@ -332,7 +332,7 @@ alternating order), so its planner and report code can be borrowed as patterns.
 | Trigger | Runs | Gate |
 |---|---|---|
 | Every commit | T1 + T2 (Linux; macOS nightly) | Required check |
-| PR touching `package/prompts/**`, tool schemas, `limits` defaults, model map | T3 smoke (8 scenarios × 2 repeats) vs stored nightly baseline; posts a table to the PR with the MDE | Must-metrics block; others are not evidence (D57) |
+| PR touching `projectd/prompts/**`, tool schemas, `limits` defaults, model map | T3 smoke (8 scenarios × 2 repeats) vs stored nightly baseline; posts a table to the PR with the MDE | Must-metrics block; others are not evidence (D57) |
 | PR labelled `eval:compare` | Full paired experiment (§5) on affected categories | Decision rule §5.3 |
 | Nightly | T3 full dev + the core T4 set (5, D56) on the default model; stores the baseline | Alert on Must miss or > 2σ drift |
 | pi pin change | S9 resume of sessions written by the previous pin (Fable FB28) | Required check |

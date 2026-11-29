@@ -40,6 +40,8 @@ export interface SpawnPiOptions {
   script?: Script;
   /** More test extensions (absolute paths) after pp-faux, via `PP_TEST_EXTENSIONS`. */
   extensions?: readonly string[];
+  /** Called before the spawn (e.g. to write repo files pi must not load itself). */
+  beforeSpawn?: (project: TestProject) => void;
   /** Called right after spawn, before any frame is read (e.g. to pause the agent stream). */
   beforeRead?: (res: SpawnResult) => void;
   /** A `code` thread `t1` (`sessions/threads/th1`) instead of the coordinator (same as `thread: "code"`). */
@@ -57,6 +59,7 @@ export async function spawnPi(o: SpawnPiOptions = {}): Promise<PiChild> {
   const project = createTestProject(tempDir("pp-t2-"));
   const threadType = o.thread ?? (o.codeThread === true ? "code" : undefined);
   if (o.script !== undefined) project.writeScript(threadType === undefined ? "coordinator" : "t1", o.script);
+  o.beforeSpawn?.(project);
   const env = { ...project.env, PP_TEST_EXTENSIONS: ["pp-faux", ...(o.extensions ?? [])].join(",") };
   const runId = `01AGENTCH${++runSeq}`;
   const role =

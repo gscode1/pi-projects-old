@@ -29,3 +29,4 @@ export * from "./inbox/settle.ts";
 export * from "./ops/canonical.ts";
 export * from "./ops/identity.ts";
 export * from "./ops/operations.ts";
+export * from "./prompts/index.ts";
