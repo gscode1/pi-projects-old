@@ -38,11 +38,19 @@ export interface RepliesPullResult {
   unseen: number;
 }
 
+export const DaemonStopParams = Type.Object({});
+export type DaemonStopParams = Static<typeof DaemonStopParams>;
+
+export interface DaemonStopResult {
+  stopping: true;
+}
+
 /** Params and result per typed method, for `pp/client`'s typed calls. */
 export interface OpMethods {
   status: { params: StatusParams; result: StatusView };
   "message.send": { params: MessageSendParams; result: MessageSendResult };
   "replies.pull": { params: RepliesPullParams; result: RepliesPullResult };
+  "daemon.stop": { params: DaemonStopParams; result: DaemonStopResult };
 }
 export type OpMethodName = keyof OpMethods;
 

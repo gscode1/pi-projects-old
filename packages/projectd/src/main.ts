@@ -5,7 +5,7 @@
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { operatorSocketPath } from "@pp/protocol";
+import { DaemonStopParams, operatorSocketPath } from "@pp/protocol";
 import { ShellRegistry } from "./agent/shells.ts";
 import { type Clock, realClock } from "./clock/index.ts";
 import { gapWatcher, intervalTicks, type TickSource } from "./clock/tick.ts";
@@ -23,6 +23,7 @@ import { FileSink, StderrSink, writeCrashFile } from "./log/sinks.ts";
 import { createIdGen } from "./ids.ts";
 import {
   coreMethods,
+  defineMethod,
   liveChildren,
   type MethodTable,
   OperatorSocket,
@@ -219,8 +220,10 @@ export async function main(argv: readonly string[], env: Env): Promise<number> {
   installCrashHandlers(logger);
 
   // Listen before the boot row is visible, so a SIGTERM right after `started` is a clean stop, never the default
-  // signal action.
-  const stopSignal = new Promise<NodeJS.Signals>((resolve) => {
+  // signal action. `daemon.stop` (04 §3) takes the same path.
+  let requestStop: (cause: string) => void = () => undefined;
+  const stopSignal = new Promise<string>((resolve) => {
+    requestStop = resolve;
     process.once("SIGTERM", resolve);
     process.once("SIGINT", resolve);
   });
@@ -286,7 +289,10 @@ export async function main(argv: readonly string[], env: Env): Promise<number> {
         ids,
         projectId: args.project,
       },
-      methods: withCoordinatorKick(coreMethods(), () => coordinator?.kick()),
+      methods: withDaemonStop(
+        withCoordinatorKick(coreMethods(), () => coordinator?.kick()),
+        (cause) => requestStop(cause),
+      ),
       server: { root: projectRow?.root ?? "", pkgVersion: PKG_VERSION, piVersion: PI_PIN, build: BUILD },
       procs: systemProcessTable,
       liveChildren: () => liveChildren(db),
@@ -390,6 +396,22 @@ function withCoordinatorKick(methods: MethodTable, kick: () => void): MethodTabl
       },
     });
   }
+  return methods;
+}
+
+/** `daemon.stop` (04 §3, ancestry): answers first, then stops as on SIGTERM (§7.4 clean shutdown). */
+function withDaemonStop(methods: MethodTable, stop: (cause: string) => void): MethodTable {
+  methods.set(
+    "daemon.stop",
+    defineMethod({
+      gate: "ancestry",
+      params: DaemonStopParams,
+      handle: () => {
+        setImmediate(() => stop("daemon.stop"));
+        return { stopping: true };
+      },
+    }),
+  );
   return methods;
 }
 
