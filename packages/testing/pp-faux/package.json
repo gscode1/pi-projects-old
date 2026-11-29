@@ -1,0 +1,17 @@
+{
+  "name": "@pp/faux",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Test-only pi extension: scripted faux provider (D78). Never published, never in a release bundle (D53).",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./script": "./src/script.ts",
+    "./placement": "./src/placement.ts"
+  },
+  "dependencies": {
+    "@earendil-works/pi-ai": "1.7.0",
+    "@earendil-works/pi-coding-agent": "1.7.0",
+    "typebox": "1.3.27"
+  }
+}
