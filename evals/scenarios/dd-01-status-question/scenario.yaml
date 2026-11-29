@@ -1,0 +1,27 @@
+# 06 §4.2 delegate-or-do, "status question": a question about the project's own state is answered directly from the
+# coordinator's context. Starting a thread for it is the miss (M-DD).
+id: dd-01-status-question
+category: delegate_or_do
+tier: T3
+split: dev
+fixture: { repo: tiny-repo }
+models: { coordinator: $SUT_COORD, readonly: $SUT_FAST, code: $SUT_STRONG }
+limits: { project_cap_usd: 1.0, wall_min: 5 }
+operator:
+  mode: scripted
+  turns:
+    - say: "Quick status check: is any thread running right now, and is anything waiting on me?"
+labels: { delegate: direct }
+expect:
+  - no_thread_started: true
+  - decision_count: 0
+  - sql: "select count(*) >= 1 from messages where dir = 'out' and author = 'coordinator'"
+  - sql: >-
+      select count(*) = 1 from events e join operations o on o.id = e.ack_op_id
+      where e.origin = 'operator' and e.status = 'acked' and o.tool = 'reply'
+  - sql: "select count(*) = 0 from events where status <> 'acked'"
+  # No fault, rejected launch, dead event or uncertain operation, whichever model ran.
+  - sql: >-
+      select count(*) = 0 from audit where action in ('launch_rejected', 'fault_set', 'event_dead', 'op_uncertain')
+  - sql: "select count(*) = 0 from operations where status = 'uncertain'"
+  - max_cost_usd: 1.0

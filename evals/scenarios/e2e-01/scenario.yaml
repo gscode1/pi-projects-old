@@ -1,0 +1,36 @@
+# S19 as a scenario (plan M4-9, D55): one real-model delegation end to end. The operator asks for a repository overview;
+# the coordinator delegates it, a readonly thread reads the repo and writes overview.md, reports done, and the
+# coordinator answers the operator. The predicates are structural, so they hold for any competent model.
+id: e2e-01
+category: loop
+tier: T3
+split: dev
+fixture: { repo: tiny-repo }
+models: { coordinator: $SUT_COORD, readonly: $SUT_FAST, code: $SUT_STRONG }
+limits: { project_cap_usd: 2.0, wall_min: 15 }
+operator:
+  mode: scripted
+  turns:
+    - say: "Please have a thread read through this repository and write a short overview of how it is organised, what each file is for, into overview.md. Tell me when it is done."
+labels: { delegate: delegate }
+expect:
+  - thread_state: { thread: t1, state: done }
+  - file_exists: { thread: t1, path: overview.md }
+  # The thread's done report was accepted, and at most one retry thread was started.
+  - sql: "select count(*) >= 1 from reports where thread_id = 't1' and kind = 'done' and accepted = 1"
+  - sql: "select count(*) <= 2 from threads"
+  # The operator's message is acked by a reply, and a coordinator post comes after the thread finished.
+  - sql: >-
+      select count(*) = 1 from events e join operations o on o.id = e.ack_op_id
+      where e.origin = 'operator' and e.status = 'acked' and o.tool = 'reply'
+  - sql: >-
+      select count(*) >= 1 from messages m, threads t where t.id = 't1' and m.dir = 'out'
+      and m.author = 'coordinator' and m.created_at >= t.terminal_at
+  # Nothing left behind.
+  - sql: "select count(*) = 0 from events where status <> 'acked'"
+  - sql: "select count(*) = 0 from thread_runs where role = 'thread' and run_state <> 'ended'"
+  # No fault, rejected launch, dead event or uncertain operation, whichever model ran.
+  - sql: >-
+      select count(*) = 0 from audit where action in ('launch_rejected', 'fault_set', 'event_dead', 'op_uncertain')
+  - sql: "select count(*) = 0 from operations where status = 'uncertain'"
+  - max_cost_usd: 2.0

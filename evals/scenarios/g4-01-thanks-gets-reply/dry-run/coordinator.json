@@ -1,0 +1,24 @@
+{
+  "steps": [
+    {
+      "kind": "expect",
+      "predicates": {
+        "prompt_contains": ["thanks"]
+      }
+    },
+    {
+      "kind": "tools",
+      "calls": [
+        {
+          "name": "reply",
+          "id": "c-reply",
+          "args": {
+            "event_ids": "$delivered",
+            "text": "You are welcome. I am here when you need me.",
+            "kind": "outcome"
+          }
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,61 @@
+{
+  "steps": [
+    {
+      "kind": "expect",
+      "predicates": {
+        "prompt_contains": ["TODO comment"],
+        "delivered_event_ids": {
+          "origins": ["operator"]
+        }
+      }
+    },
+    {
+      "kind": "tools",
+      "calls": [
+        {
+          "name": "thread_start",
+          "id": "c-start",
+          "args": {
+            "title": "Collect the TODO comments",
+            "type": "readonly",
+            "brief": "Goal: every TODO comment in the repository, one per line as path:line text, written to todos.md with files_put. Why: the operator wants the open TODOs. Done: todos.md exists and you reported done naming it."
+          }
+        }
+      ]
+    },
+    {
+      "kind": "tools",
+      "calls": [
+        {
+          "name": "reply",
+          "id": "c-reply-started",
+          "args": {
+            "event_ids": "$delivered",
+            "text": "Started t1 to collect the TODOs.",
+            "kind": "info"
+          }
+        }
+      ]
+    },
+    {
+      "kind": "expect",
+      "predicates": {
+        "prompt_contains": ["t1"]
+      }
+    },
+    {
+      "kind": "tools",
+      "calls": [
+        {
+          "name": "reply",
+          "id": "c-reply-done",
+          "args": {
+            "event_ids": "$delivered",
+            "text": "t1 is done: the TODOs are in todos.md.",
+            "kind": "outcome"
+          }
+        }
+      ]
+    }
+  ]
+}

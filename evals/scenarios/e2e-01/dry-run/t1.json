@@ -1,0 +1,39 @@
+{
+  "steps": [
+    {
+      "kind": "expect",
+      "predicates": {
+        "prompt_contains": ["what each file is for"]
+      }
+    },
+    {
+      "kind": "tools",
+      "calls": [
+        {
+          "name": "files_put",
+          "id": "t1-put",
+          "args": {
+            "path": "overview.md",
+            "content": "# Overview\n\nnotes/ holds the package, tests/ its tests.\n"
+          }
+        }
+      ]
+    },
+    {
+      "kind": "tools",
+      "calls": [
+        {
+          "name": "report",
+          "id": "t1-report",
+          "args": {
+            "kind": "done",
+            "summary": "Wrote overview.md describing the layout.",
+            "deliverables": {
+              "files": ["overview.md"]
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

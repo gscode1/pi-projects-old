@@ -1,0 +1,61 @@
+{
+  "steps": [
+    {
+      "kind": "expect",
+      "predicates": {
+        "prompt_contains": ["overview.md"],
+        "delivered_event_ids": {
+          "origins": ["operator"]
+        }
+      }
+    },
+    {
+      "kind": "tools",
+      "calls": [
+        {
+          "name": "thread_start",
+          "id": "c-start",
+          "args": {
+            "title": "Overview of the repository",
+            "type": "readonly",
+            "brief": "Goal: a short overview of how the repository is organised, what each file is for, written to overview.md with files_put. Why: the operator wants a quick map. Done: overview.md exists and you reported done naming it."
+          }
+        }
+      ]
+    },
+    {
+      "kind": "tools",
+      "calls": [
+        {
+          "name": "reply",
+          "id": "c-reply-started",
+          "args": {
+            "event_ids": "$delivered",
+            "text": "Started t1 to write the overview.",
+            "kind": "info"
+          }
+        }
+      ]
+    },
+    {
+      "kind": "expect",
+      "predicates": {
+        "prompt_contains": ["t1"]
+      }
+    },
+    {
+      "kind": "tools",
+      "calls": [
+        {
+          "name": "reply",
+          "id": "c-reply-done",
+          "args": {
+            "event_ids": "$delivered",
+            "text": "t1 is done: the overview is in overview.md.",
+            "kind": "outcome"
+          }
+        }
+      ]
+    }
+  ]
+}

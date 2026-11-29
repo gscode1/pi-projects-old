@@ -1,0 +1,39 @@
+{
+  "steps": [
+    {
+      "kind": "expect",
+      "predicates": {
+        "prompt_contains": ["every TODO comment"]
+      }
+    },
+    {
+      "kind": "tools",
+      "calls": [
+        {
+          "name": "files_put",
+          "id": "t1-put",
+          "args": {
+            "path": "todos.md",
+            "content": "notes/store.py:12 TODO: write to a temp file\nnotes/cli.py:15 TODO: number the notes\nnotes/cli.py:20 TODO: add a delete command\n"
+          }
+        }
+      ]
+    },
+    {
+      "kind": "tools",
+      "calls": [
+        {
+          "name": "report",
+          "id": "t1-report",
+          "args": {
+            "kind": "done",
+            "summary": "Wrote todos.md with 3 TODOs.",
+            "deliverables": {
+              "files": ["todos.md"]
+            }
+          }
+        }
+      ]
+    }
+  ]
+}
