@@ -13,9 +13,9 @@ import { join } from "node:path";
 import { parseDuration, type Payload, ROLE_TOOLS } from "@pp/protocol";
 import { AgentChannel } from "../agent/channel.ts";
 import { isOverflowStop, rotationFor } from "../agent/compaction.ts";
-import { type HandshakeExpect, type HandshakeResult, runHandshake, type WelcomeBody } from "../agent/handshake.ts";
+import type { HandshakeExpect, HandshakeResult, WelcomeBody } from "../agent/handshake.ts";
+import { type LaunchContract, launchContract, launchHandshake } from "../agent/launch-check.ts";
 import { recordLabel } from "../agent/labels.ts";
-import type { ReadyCheck } from "../agent/ready-check.ts";
 import { promptCoordinator } from "../agent/run-start.ts";
 import { welcomeLimits } from "../agent/welcome.ts";
 import { writeAudit } from "../audit/audit.ts";
@@ -73,8 +73,6 @@ export interface CoordinatorDeps {
   };
   /** `RpcBackend` over the spawned child (T1 passes a fake). */
   makeBackend: (res: SpawnResult, runId: string) => ChildBackend;
-  /** 03 §1.6 checks 3-5 (M3-5's seam). */
-  checkReady: ReadyCheck;
   expect: HandshakeExpect;
   /** `OperatorSocket.notifyOutbound`. */
   onOutbound: () => void;
@@ -86,7 +84,6 @@ export interface CoordinatorDeps {
 interface Child {
   runId: string;
   identity: ChildIdentity;
-  sessionDir: string;
   backend: ChildBackend;
   channel: AgentChannel;
   exited: Promise<ExitInfo>;
@@ -253,7 +250,7 @@ export class CoordinatorActor {
     });
 
     let res: SpawnResult;
-    let sessionDir: string;
+    let contract: LaunchContract;
     try {
       const spec = await prepareSpawn(
         {
@@ -270,7 +267,7 @@ export class CoordinatorActor {
         },
         this.d.spawn.test,
       );
-      sessionDir = spec.sessionDir;
+      contract = launchContract(spec, model);
       res = await this.d.host.spawn(spec);
     } catch (err) {
       // 02 §3 step 4: the run never started; 01 T4: a launch that cannot start is a project fault (config).
@@ -325,7 +322,6 @@ export class CoordinatorActor {
     const child: Child = {
       runId,
       identity: res.identity,
-      sessionDir,
       backend,
       channel: new AgentChannel(res.agent),
       exited: res.exited,
@@ -353,27 +349,19 @@ export class CoordinatorActor {
       }),
       tool_names: [...ROLE_TOOLS.coordinator],
     };
-    void runHandshake(child.channel, this.d.expect, welcome, { signal: child.handshake.signal }).then((r) =>
-      this.enqueue("handshake", () => this.onHandshake(child, r)),
-    );
+    // 03 §1.6 checks 1-5 in one call (M3-5): only an ok result lets K2 make the coordinator idle.
+    void launchHandshake(child.channel, backend, this.d.expect, welcome, contract, {
+      signal: child.handshake.signal,
+    }).then((r) => this.enqueue("handshake", () => this.onHandshake(child, r)));
   }
 
-  private async onHandshake(child: Child, r: HandshakeResult): Promise<void> {
+  private onHandshake(child: Child, r: HandshakeResult): Promise<void> | void {
     if (child !== this.child || child.owned) return;
     if (!r.ok) {
       // A start window that ran out is R0 (K6); every other rejection is 03 §1.6 → T4, a config fault.
       if (r.reason === "no_hello" || r.reason === "no_ready") return this.k6("wd.R0", { rung: "R0" });
       return this.launchRejected(child, r.reason, r.detail);
     }
-    const rejected = await this.d.checkReady({
-      role: "coordinator",
-      ready: r.ready,
-      backend: child.backend,
-      model: this.d.config.string("models.default.coordinator"),
-      sessionDir: child.sessionDir,
-    });
-    if (child !== this.child || child.owned) return;
-    if (rejected !== null) return this.launchRejected(child, rejected.reason, rejected.detail);
     this.d.txns.tx("admit", (db) => this.setState(db, "idle", "k2"));
     return this.step();
   }

@@ -693,7 +693,7 @@ the same PR. † = no writer yet: the `detail` shown is the target shape, and th
 | `version_change` | — | `{key, from, to}` (`pkg_version` \| `pi_version`) | startup (§6.4) |
 | `clock_gap` | — | `{kind: skew \| stall, dm_ms, dw_ms}` | `int.gap` (01 §6) |
 | `fenced` | the write's subject | `{at, …}`: `dispatch` `{thread_run_id}`, `settle` `{dispatch_id, cause}`; other writers `{table, expected_run_gen}` | a 0-row fenced update (§7) |
-| `launch_rejected` | run id | `{reason, detail}`; `reason` is a handshake reason (03 §1.6), a ready-check reason or `spawn` | launch contract check (03 §1.6); a failed spawn (§3 step 4) |
+| `launch_rejected` | run id | `{reason, detail}`; `reason` is a handshake reason (03 §1.6), a launch-check reason (D92) or `spawn` | launch contract check (03 §1.6); a failed spawn (§3 step 4) |
 | `fault_set`, `fault_clear` | `project` | `{class, detail?}` (`class`: `config`, `auth`, `provider_down`, …) | `int.fault_set` / `int.fault_clear` (01 §2.3), each with its operator post |
 | `project_row` | — | `{project_id, root}` | first start of a registered project: the `project` row from the `index.db` registry (D93) |
 | `stale_pgid`, `pgid_reused`, `leaked_pgid` † | run id | `{pgid, kind}` | reap and startup (§3, 03 §4) |

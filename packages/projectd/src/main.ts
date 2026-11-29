@@ -6,7 +6,6 @@ import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { operatorSocketPath } from "@pp/protocol";
-import { checkReady } from "./agent/ready-check.ts";
 import { ShellRegistry } from "./agent/shells.ts";
 import { type Clock, realClock } from "./clock/index.ts";
 import { gapWatcher, intervalTicks, type TickSource } from "./clock/tick.ts";
@@ -350,7 +349,6 @@ export async function main(argv: readonly string[], env: Env): Promise<number> {
             maxBytes: config.sizeBytes("log.child_max_bytes"),
           },
         }),
-      checkReady,
       expect: { pkgVersion: PKG_VERSION, piVersion: PI_PIN, build: BUILD },
       onOutbound: () => opsock.notifyOutbound(),
       log: logger.child("coordinator"),

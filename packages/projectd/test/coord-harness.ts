@@ -6,7 +6,6 @@
 import { join } from "node:path";
 import type { Script } from "@pp/faux/script";
 import { inject, onTestFinished } from "vitest";
-import { checkReady } from "../src/agent/ready-check.ts";
 import { realClock } from "../src/clock/index.ts";
 import { loadConfig } from "../src/config/load.ts";
 import { PI_CATALOG_PRICES } from "../src/config/pi-catalog.ts";
@@ -88,7 +87,6 @@ export async function startCoordinator(script: Script, toml = ""): Promise<Coord
         rpcLog: join(project.paths.logs, `rpc-${runId}.jsonl`),
         stderrLog: { path: join(project.paths.logs, `child-${runId}.stderr`), maxBytes: 1 << 20 },
       }),
-    checkReady,
     expect: { pkgVersion: PKG_VERSION, piVersion: PI_PIN, build: BUILD },
     onOutbound: () => undefined,
     log,
