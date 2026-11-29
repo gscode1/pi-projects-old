@@ -226,7 +226,7 @@ authoritative; a remote host would add partition handling, D24).
 - **Transport:** the Unix socket of 02 §6.1 / 03 §3.3, same framing and body as §2 (one codec). It carries no fds,
   credentials or path-dependent semantics, so `ssh -L local.sock:remote op.sock` works unchanged (D23). Every path
   in a response is a server-side path, labelled `server_path`.
-- **Handshake:** client `req hello{proto: "1.0", client: "pp/<ver>", pid}` →
+- **Handshake:** client `req hello{proto: "1.0", client: "pp/<ver>" (the operator pi extension sends `pp-pi/<ver>`, D129), pid}` →
   `res {proto, project_id, root, pkg_version, pi_version, build, server_time, caps: string[]}`. projectd runs the
   ancestry check (03 §3.3) on `pid` once per connection; a pid that does not exist on this host is rejected
   `E_ANCESTRY` and the connection closes (D41 deferred, Fable FB23). A pid inside a live child keeps the connection,
@@ -344,7 +344,6 @@ Grammar: `pp [global flags] <command> [args]`. Global flags: `--project <id|path
 | Command | Args / flags | Notes |
 |---|---|---|
 | `pp init` | `[path] [--model-map type=model …] [--token-cap project=N,thread=N] [--push-remote <r>] [--no-watchdog]` | registers in `index.db`, creates state dir, `instructions.md`, `config.toml`, ntfy topic; runs `pi auth check` per provider (03 §1.3); requires the token caps when a mapped model has no price (D7); warns: non-git, threat model (03 §5), no irreversible gate (D3); installs the watchdog unless `--no-watchdog` |
-| `pp chat` | `[--since <cursor>]` | interactive: input line pinned at the bottom (readline), replies/notices printed above it via `replies.pull` long-poll; non-TTY stdin: each line is a message, output JSON lines |
 | `pp send` | `<text…> [--wait <dur>]` | one message; `--wait` blocks until the first `MessageView` with `dir='out'` whose `acks` contains the message's event, or whose `event_id` is it (a degraded, capped or dead template, D61, D63) |
 | `pp inbox` | `[--all] [--no-mark]` | pull unseen posts once |
 | `pp attach` | `<thread>` | live sanitized output; typed lines → `attach.input` (D12); refuses terminal threads with the state |
@@ -365,6 +364,17 @@ Grammar: `pp [global flags] <command> [args]`. Global flags: `--project <id|path
 | `pp trace export` | `[--run <r> \| --thread <t> \| --since <dur>] [--format jsonl] [-o file]` (ro) | §8.3 |
 | `pp stats` | `[--since <dur>] [--until <ts>]` (ro) | R-E12 metrics (06 §3.1) |
 | `pp eval` | `run \| compare \| report \| export` | test builds only (§8.6); release: exit 2 "test build required" |
+
+**Operator pi extension (D129).** There is no `pp chat`; the operator chats from the pi they already have open. The
+`pi-projects` package ships `dist/pi-operator.js` (the only `pi.extensions` manifest entry; `pi install`), which
+registers two slash commands and nothing else: `/pp [@<project>] <text>` sends one `message.send` (bare `/pp` pulls
+unseen posts once) and `/pp-decide <card> <option> [text]` sends `decision.answer`. It registers no tool and never
+calls `sendMessage` or `sendUserMessage`, so the model cannot message the coordinator. Posts (replies, notices, cards)
+arrive by a `replies.pull` long-poll that starts on the session's first `/pp` and ends on `session_shutdown`; each is
+written with `pi.appendEntry` and drawn by `registerEntryRenderer`, so it stays out of the model context. The project
+is resolved from pi's cwd by the D115 rule; `/pp @<project>` rebinds the session. It shares `pp`'s cursor file and
+on-demand start (`pp/client`), says `pp-pi/<ver>` and pi's pid in `hello`, and is never loaded into children (03 §3.3).
+`pp send --wait` and `pp inbox` are the headless path.
 
 **`projectd` CLI** (started by `pp`, the service unit or a test harness; not an operator command):
 `projectd --project <id>` runs the daemon (02 §4 startup order; also takes `--log-level` and `--socket`, §6);
