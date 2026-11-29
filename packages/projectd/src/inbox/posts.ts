@@ -7,14 +7,15 @@ import type { IdGen } from "../ids.ts";
 import type { Db } from "../store/db.ts";
 
 export type ProjectdPostKind = "notice" | "catch_up" | "ack" | "card";
+/** The coordinator's `reply` kinds (04 §1.3); its posts take the same path as projectd's own (D26). */
+export type ReplyPostKind = "outcome" | "info" | "question" | "ack";
 
-export interface ProjectdPost {
+export type ProjectdPost = {
   text: string;
-  kind: ProjectdPostKind;
   eventId?: string;
   opId?: string;
   decisionId?: string;
-}
+} & ({ kind: ProjectdPostKind; author?: "projectd" } | { kind: ReplyPostKind; author: "coordinator" });
 
 export interface PostContext {
   db: Db;
@@ -37,8 +38,17 @@ export function postOperator(ctx: PostContext, post: ProjectdPost): string {
   const now = clock.wallMs();
   db.prepare(
     `INSERT INTO messages (id, dir, channel, author, kind, text, event_id, op_id, decision_id, created_at)
-     VALUES (?, 'out', 'cli', 'projectd', ?, ?, ?, ?, ?, ?)`,
-  ).run(id, post.kind, post.text, post.eventId ?? null, post.opId ?? null, post.decisionId ?? null, now);
+     VALUES (?, 'out', 'cli', ?, ?, ?, ?, ?, ?, ?)`,
+  ).run(
+    id,
+    post.author ?? "projectd",
+    post.kind,
+    post.text,
+    post.eventId ?? null,
+    post.opId ?? null,
+    post.decisionId ?? null,
+    now,
+  );
   if (ctx.push === true) {
     // The payload is exactly "N items need you": no titles, ids or text leave the machine (03 §5).
     const unseen = db.prepare(`SELECT count(*) AS n FROM messages WHERE dir = 'out' AND seen_at IS NULL`).get() as {

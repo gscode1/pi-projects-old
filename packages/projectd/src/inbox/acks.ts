@@ -30,9 +30,15 @@ interface Delivered {
   status: string;
 }
 
-/** Validates every id first, then acks; call inside the tool's operation transaction. */
-export function ackEvents(ctx: InboxContext, req: AckRequest): AckResult {
-  const { db } = ctx;
+/**
+ * The checks of `ackEvents` without the writes: throws `E_NOT_DELIVERED` or `E_NEEDS_REPLY` (04 §1.1). A tool whose
+ * handler is not built yet (M4) still runs it, so the ack rule holds for every ack-taking tool from M3 (FS-14).
+ */
+export function validateAcks(db: Db, req: Omit<AckRequest, "opId">): void {
+  checkAcks(db, req);
+}
+
+function checkAcks(db: Db, req: Omit<AckRequest, "opId">): Delivered[] {
   if (!(ACK_TOOLS as readonly string[]).includes(req.tool)) throw new RangeError(`${req.tool} takes no acks`);
   const lookup = db.prepare(
     `SELECT e.id, e.origin, e.kind, e.status FROM deliveries d JOIN events e ON e.id = d.event_id
@@ -58,7 +64,13 @@ export function ackEvents(ctx: InboxContext, req: AckRequest): AckResult {
       { event_ids: operatorIds },
     );
   }
+  return rows;
+}
 
+/** Validates every id first, then acks; call inside the tool's operation transaction. */
+export function ackEvents(ctx: InboxContext, req: AckRequest): AckResult {
+  const { db } = ctx;
+  const rows = checkAcks(db, req);
   const targets: string[] = [];
   const membersOf = db.prepare(
     `SELECT d.event_id AS id FROM deliveries d JOIN digest_members m ON m.event_id = d.event_id
