@@ -8,7 +8,8 @@ store and its event trace. Tiers 1-2 are deterministic and gate every commit. Ti
 **paired** baseline-vs-candidate trials with repeats, and gate on a pre-registered decision rule (§5).
 
 Sources are listed in §9. The pi facts below were checked against pi-mono at `fb0fe82` (coding-agent 1.7.0).
-Rev 3.1: Fable rulings D56, D57 and the operator directive D59 are folded in (`reviews/07-fable.md`).
+Rev 3.1: Fable rulings D56, D57 and the operator directive D59 are folded in (`reviews/07-fable.md`). Rev 3.2: the
+issue-hunt choices D60-D81 (`reviews/09-hunt-*.md`), mainly D78 (test harness).
 
 ## 1. Principles
 
@@ -16,7 +17,7 @@ Rev 3.1: Fable rulings D56, D57 and the operator directive D59 are folded in (`r
    §4-5). Most quality signals are SQL over `messages`, `events`, `deliveries`, `operations`, `thread_runs`,
    `usage`, `decisions` and `audit`. An LLM judge is used only where no store fact exists (brief and reply quality).
 2. **Outcome over path.** Score what the operator would see and what the repo contains, not the exact tool sequence.
-   Path checks are kept only for rules the prompt states (one event per run, terminal tool alone, never poll).
+   Path checks are kept only for rules the prompt states (one event per thread run, terminal tool alone, never poll).
 3. **Reliability, not luck.** An orchestrator that works 3 times out of 4 fails the operator daily. Report pass^k
    (all k trials pass) next to pass@1; gate on pass^k for the G3/G4 metrics.
 4. **Paired comparisons.** Same scenarios, same seeds and repeat index, baseline and candidate interleaved. Analyse
@@ -29,7 +30,7 @@ Rev 3.1: Fable rulings D56, D57 and the operator directive D59 are folded in (`r
 | Tier | What it tests | Provider | Grading | When | Wall / cost |
 |---|---|---|---|---|---|
 | **T1 unit + trace** | projectd logic: transition table, watchdog rungs, acks, idempotency, caps, clocks | `FakeBackend` (no pi) + fake clock | Exact trace assertions | Every commit | < 2 min, $0 |
-| **T2 faux e2e** | Real pi 1.7.0 children, launch contract, RPC, fault suite (consolidated §4.3), §14 loop | Faux provider extension (§2.1) + fake clock where possible | Event-type sequence + store invariants | Every commit (Linux), nightly (macOS) | < 10 min, $0 |
+| **T2 faux e2e** | Real pi 1.7.0 children, launch contract, RPC, fault suite (§2.2), §14 loop | Faux provider extension (§2.1) + fake clock where possible | Event-type sequence + store invariants | Every commit (Linux), nightly (macOS) | < 10 min, $0 |
 | **T3 behavioural** | Coordinator and thread *prompts* against real models: delegate-or-do, G4 acks, decisions once, briefs, reports | Pinned real model(s) | Store metrics + calibrated judge (§3.2) | Smoke per PR touching prompts/tools/model; full nightly | Smoke ≤ 15 min, ≤ $5 |
 | **T4 scenario e2e** | Whole tasks: code thread delivers a branch, decision flow, stall recovery with real models | Pinned real model(s) | Checkable outcomes (tests pass on branch, rows exist) | Nightly subset, full pre-release and per experiment | ≤ 2 h, ≤ $60 per full run |
 | **T5 production** | Live projects | Whatever the operator runs | `pp stats` over the store, weekly | Continuous | $0 extra |
@@ -39,30 +40,60 @@ and feeds new scenarios into T3-T4. T1 and T2 never measure model quality; a T2 
 
 ### 2.1 Faux provider (T2)
 
-pi-ai ships one: `registerFauxProvider()` with `fauxAssistantMessage`, `fauxToolCall`, `fauxText`, scripted
+pi-ai ships a faux core: `fauxProvider()` with `fauxAssistantMessage`, `fauxToolCall`, `fauxText`, scripted
 `setResponses([...])`, response *factories* `(context, options, state, model) => AssistantMessage` that can inspect
-the prompt, `tokensPerSecond` streaming, and a `deferred` mode for slow first bytes
-(`packages/ai/src/providers/faux.ts`; used by `coding-agent/test/suite/regressions/10470-rpc-*.test.ts` with
-`runRpcMode`). pi-projects adds a **test-only extension** `pp-faux` (spike S1) loaded with `-e` in a child that
-registers this provider and reads a **script file** from the child's agent dir (not an env var: S10 forbids `PP_*`
-in bash env). Script steps:
+the prompt, and `tokensPerSecond` streaming (`packages/ai/src/providers/faux.ts`). pi's own faux tests run it
+in-process (`coding-agent/test/suite/regressions/10470-rpc-*.test.ts` call `runRpcMode` in the test process), and
+`registerFauxProvider` (`ai/compat.ts`) only fills pi-ai's API registry, which a CLI child's model runtime does not
+see. pi-projects therefore adds a **test-only extension** `pp-faux` (spike S1; D78; mechanism in 04 §8.2) loaded with
+`-e` in each child: it registers a provider through `pi.registerProvider` with its **own** `streamSimple`, and reads
+its **script and cursor** from the child's agent dir (not an env var: S10 forbids `PP_*` in bash env; projectd copies
+them in before each spawn, so a respawned child continues the script). Script steps, each with its pi-side effect
+confirmed by S1:
 
-- `tool(name, args)`, `text(s)`, `terminal(report|reply, args)`, `batch([...])` (for D21 sibling tests);
-- `hang()` (no bytes until abort), `hang_after(n_tokens)`, `malformed()`, `error(status)`, `slow(tps)`;
-- `expect(predicate)` factories that fail loudly if the prompt is not what projectd should have sent (e.g. resume
-  prompt lists completed calls; redelivery prompt lists "actions already taken").
+- `tool(name, args, id)`, `text(s)`, `terminal(report|reply, args)`, `batch([...])` (for D21 sibling tests); ids are
+  always explicit (pi's faux draws them from `Math.random`);
+- `hang()` (no bytes until abort; rejects on `options.signal`), `hang_after(n)` (n text deltas, then nothing until
+  abort), `malformed()` (an event sequence pi rejects), `error(status)` (an `errorMessage` that pi-ai's
+  `isRetryableAssistantError` classifies as that status), `slow(tps)`;
+- `usage({input, output, cache, cost})` on a message: pp-faux writes it onto the final message, because pi's faux
+  replaces usage with an estimate and zero cost (`faux.ts:246-287, 513-524`);
+- `expect(predicate)` steps, a declarative JSON predicate set (`prompt_contains`, `prompt_lists_completed_calls`,
+  `delivered_event_ids`), that fail loudly if the prompt is not what projectd should have sent (e.g. resume prompt
+  lists completed calls; redelivery prompt lists "actions already taken").
 
-`usage` per faux message is set by the script, so cost-cap paths (D7, D18) are testable at $0.
+Because scripted usage and cost reach `turn_end` unchanged (S1 checks it), cost-cap paths (D7, D18) are testable at $0.
 
 ### 2.2 Fake clock and fault hook (T1, T2)
 
 The clock interface (monotonic, wall, active time, 01-runtime §6) is injected from the first commit (readiness R13).
-T1 drives it directly; T2 runs projectd with `PP_CLOCK=file:<path>` so the harness advances time by writing deltas
-(pi children keep real time; pi-side timeouts are short in faux scripts). The fault hook
-`PP_FAULT=<point>:<tool>` (consolidated §4.3) exists only in a test build: it is compiled in under `__PP_TEST__` and
-stripped from the release bundle (04 §8.6); nothing is gated on an env var alone, and there is no `PP_TEST` variable.
+T1 drives it directly; T2 runs projectd with `PP_CLOCK=file:<path>` so the harness advances time by writing lockstep
+tick lines (04 §8.1: one line per tick of ≤ 30 s, so a long jump never looks like a suspend; a line with unequal
+deltas simulates one). pi children and the package keep real time: T2 shortens the package's timers through
+`welcome.limits` and pi's retries through short `retry.*` values in the per-child `settings.json`. The fault hook
+`PP_FAULT` (syntax and actions in 04 §8.2, the only definition) and `PP_BOOT_ID` exist only in a test build: compiled
+in under `__PP_TEST__` and stripped from the release bundle (04 §8.6); nothing is gated on an env var alone, and
+there is no `PP_TEST` variable.
 
-**Fault cases added in rev 3.1** (T2, gate with the consolidated §4.3 suite): **FS-11** `kill -9` projectd with two
+**Fault suite FS-1..10** (from `reviews/00-consolidated.md` §4.3, normative here; each 10/10 with the M-INV
+invariants):
+
+1. abort → `agent_settled` → exactly one successor prompt (01 §3.5);
+2. a send between `clear_queue` and `abort`; two ticks on one condition → one action (01 §3.4);
+3. `kill -9` projectd between effect and commit for `reply`, `thread_start`, `files_put` (`PP_FAULT=…:kill`) → no
+   duplicate send, no orphan (02 §7.1);
+4. a redelivery that replays tools in a different order and with changed args → no wrong cached result (02 §2);
+5. an `ask_coordinator` answer and a `wake_me` timer landing before `report(waiting)` (01 §1.5);
+6. report missing twice; report with no open obligation (01 O7, `E_NO_OBLIGATION`);
+7. stale pgid and stale lock after a simulated reboot (`PP_BOOT_ID`) (03 §4.1, 02 §3);
+8. degraded entry, operator messages pending at entry and sent while degraded, exit (01 §2.2, D63);
+9. suspend: an injected wall/monotonic gap → one grace window, wall timers coalesced (01 §6);
+10. hung provider on every request → restart budget reached → `failed` + operator post (01 §3.6, T12).
+
+Gates (D77): FS-1..7, FS-9..11, FS-15 and FS-16 gate M5; FS-8, FS-12 and FS-18 gate M8; FS-13 and FS-14 are M3
+acceptance; FS-17 is M6 acceptance.
+
+**Fault cases added in rev 3.1** (T2, gates per the list above): **FS-11** `kill -9` projectd with two
 live children and nothing restarting it → every pi process and shell group is gone within 30 s (03 §2.1 step 4,
 Fable FB5); **FS-12** a project fault set by a single child's two consecutive provider-error stops (D20); **FS-13**
 the coordinator's in-place re-prompt after a first run-end miss, and rotation after the second (D16); **FS-14**
@@ -80,7 +111,7 @@ Every metric has an id, a source and a direction. "Code" = SQL/TS over the store
 
 | Id | Metric | Goal / rule | Grader | Gate |
 |---|---|---|---|---|
-| M-G4a | Operator messages with a persisted visible `reply`/`decision_request` acking them, per run | G4, D17 | Code: `messages(dir=in, origin=operator)` ⋈ acks | **Must = 100 %** (pass^k) |
+| M-G4a | Operator messages with a persisted visible response: a `reply`/`decision_request` acking them, or a projectd template (degraded, capped, dead; D61, D63) | G4, D17 | Code: `messages(dir='in', author='operator')` ⋈ acks or template rows | **Must = 100 %** (pass^k) |
 | M-G4a1 | Operator messages answered on the **first attempt**: no nudge, no K4b re-prompt, no rotation before the acking `reply`/`decision_request` | G4, D57 | Code: `deliveries.mode` + `run_label` + `coord_failures` | **Primary for prompt changes** |
 | M-G4b | Latency operator message → first visible response (p50, p95) | G2, G4 | Code: `messages.created_at` deltas | Non-inferior +20 % |
 | M-G4c | Decisions asked once: duplicate open cards for the same question / thread; question re-asked in a `reply` after a card answer | G4 §3.7 | Code (dup cards, same `thread_id`+open) + Judge (semantic duplicate in replies) | Must = 0 dup cards |
@@ -214,12 +245,12 @@ target 60 scenarios by v1.1.
 | Pin | How |
 |---|---|
 | pi | Exact `1.7.0` from the lockfile; harness refuses to run on mismatch; `meta` table records it per run |
-| pi-projects | Git sha of package + role prompt version hashes, recorded in every run's `eval_runs` row |
+| pi-projects | Git sha of package + role prompt version hashes, recorded in the trial store's `meta` tags (`eval_run_id`, `scenario_id`, `repeat`, 04 §8.1) and in each run's `run_stamp` audit row (04 §7.3) |
 | Models | Exact model ids (no aliases), thinking level, temperature; provider + region in the record |
 | Fixtures | Fixture repos as git bundles with a pinned sha; worktrees created by projectd from the bundle |
 | Seeds | Seed per `(scenario, repeat)` passed to providers that support it and to the persona; repeat order alternates baseline/candidate (as pi-mono `packages/evals` does) |
 | Clock | Wall clock real for T3-T4 except scripted jumps through `PP_CLOCK` |
-| Recordings | Every trial exports its store + session files as an artefact (`pp eval export`); any failed trial is replayable through `pp-faux` with the recorded responses (record → faux script) to debug projectd behaviour at $0 |
+| Recordings | Every trial exports its store + session files as an artefact (`pp eval export`); any failed trial is replayable through `pp-faux` (record → faux script: assistant messages and their tool calls come from the pi session files, timing from `logs/rpc-<run>.jsonl`, which holds no content) to debug projectd behaviour at $0 |
 
 Real models are not fully deterministic even at temperature 0; repeats (§5) handle that, recordings make failures
 debuggable. Provider-response caches are **not** used for scoring (they hide prompt effects).
@@ -317,8 +348,8 @@ Secrets for real-model runs live only in the CI runner's `auth.json` (D33); fork
 | R-E3 | **Trace export** `pp trace export [--run|--thread|--since] --format jsonl` : one ordered, versioned event schema (`schema_version`) merging RPC events, operations, state transitions, watchdog rungs, outbox sends and usage; OTLP-compatible field names. |
 | R-E4 | **Event schema doc** (`design/02-store.md` appendix): every audit/event kind with fields, so graders are written against a contract, not internals. |
 | R-E5 | **Usage rows** per `turn_end` with model id, tokens (in/out/cache), $ (01-runtime §7); cost attributable to run, thread, operator message. |
-| R-E6 | **Faux and chaos hooks:** launch contract accepts extra `-e` extensions in test builds only (`pp-faux`, `pp-chaos`); script path via agent dir; refused in release builds. |
-| R-E7 | **Fault points** `PP_FAULT=<point>:<tool>` at effect/commit boundaries (consolidated §4.3), compiled into test builds only (`__PP_TEST__`, 04 §8.6). |
+| R-E6 | **Faux and chaos hooks:** launch contract accepts extra `-e` extensions in test builds only (`pp-faux`, `pp-chaos`); script and cursor copied into the agent dir before each spawn (04 §8.2, D78); refused in release builds. |
+| R-E7 | **Fault points** `PP_FAULT` at effect/commit boundaries with the `kill`, `sqlite_full`, `enospc`, `eio` actions, and `PP_BOOT_ID` (04 §8.2, D78), compiled into test builds only (`__PP_TEST__`, 04 §8.6). |
 | R-E8 | **Headless operator client:** the operator socket protocol is a documented API (send message, answer card, list replies by cursor, cancel thread) usable by the harness without a TTY; the same API in release and test builds (D32 reversed). |
 | R-E9 | **`pp eval`** command: `run <scenario>`, `compare --base --cand`, `report`, `export`; creates a throwaway project + state dir per trial, tears it down, keeps the artefact bundle. |
 | R-E10 | **Version stamping:** each run records pi version, package sha, role-prompt hashes, instructions hash, model ids, limits snapshot. |
@@ -332,14 +363,14 @@ Mapped to plan.md's milestones (D2 scope, D54-D59). Effort is not estimated (D59
 
 | Milestone | Eval work landing there |
 |---|---|
-| Spike (stage A) | S1 `pp-faux` prototype on pi-ai `registerFauxProvider` |
+| Spike (stage A) | S1 `pp-faux` prototype: pi-ai `fauxProvider` via `pi.registerProvider` with its own stream (D78) |
 | M1 Foundations | R-E1 clock, `FakeBackend`, R-E2 ids, T1 runner in CI |
-| M2 RpcBackend | `pp-faux` hardened + script DSL, R-E6, T2 runner, record→faux replay |
-| M3 Coordinator loop | R-E3 trace export, R-E4 schema doc, R-E5 usage, R-E8 operator API; T2 trace tests for acks (FS-13, FS-14); minimal `pp send/inbox/status` (D55) |
-| M4 Threads | §14 loop as T2 scenario; `expect` grader library; scenario format; S19 becomes scenario `e2e-01`; **exit gate (D55):** `e2e-01` plus three T3 scenarios run by hand on the default model, recorded in the milestone issue; tool-schema freeze |
-| M5 Watchdog | R-E7 fault points; consolidated §4.3 fault suite plus FS-11, FS-15 and FS-16 in T2 (gate) |
+| M2 RpcBackend | `pp-faux` hardened + script DSL with usage, script/cursor placement and `createTestProject` (D78), R-E6, T2 runner, lockstep `PP_CLOCK`, record→faux replay from session files |
+| M3 Coordinator loop | R-E3 trace export, R-E4 schema doc, R-E5 usage, R-E8 operator API; T2 trace tests for acks (FS-13, FS-14); minimal `pp init/send/inbox/status` (D55, D77) |
+| M4 Threads | §14 loop as T2 scenario; `expect` grader library; scenario format; S19 becomes scenario `e2e-01`; **exit gate (D55):** `e2e-01` plus three T3 scenarios run by hand on the default model, recorded in the milestone issue; tool-schema freeze over all 23 handlers (D77) |
+| M5 Watchdog | R-E7 fault points (before the recovery issue, D77); FS-1..7, FS-9..11, FS-15 and FS-16 in T2 (gate) |
 | M6 Operator surface | `pp eval run` + scripted operator; first 10 T3 scenarios; PR smoke job; FS-17 |
-| M8 Caps/supervision | `pp-chaos`; stall/limit T4 scenarios; cost-budget enforcement by projectd's cap; FS-12, FS-18 |
+| M8 Caps/supervision | `pp-chaos`; stall/limit T4 scenarios and the two core code-delivery T4 scenarios with the `branch_tests_pass` grader, completing the core T4 set (D56, D77); cost-budget enforcement by projectd's cap; FS-8, FS-12, FS-18 (gate) |
 | M9 Ship (readiness R17) | All 32 scenarios, persona operator, judge + calibration labelling (operator), holdout split, stats/report, `compare`, nightly, pre-release and pi-pin jobs, R-E12 `pp stats`; first baseline on two model families; manual macOS suspend/resume check (Fable FB28) |
 
 T1-T4 are all v1 (D59). Model spend for nightly runs and experiments is an operating cost, tracked by M-COST.

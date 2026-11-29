@@ -102,5 +102,8 @@ comes back into v1 (D59).
 - Fable fold-in done (27/28; FB16 not adopted because of D59). Counts: 23 role tools, 69 issues, 29 probes (14 stage A + 15 stage B), 32 scenarios,
   FS-1..18. No time estimates anymore (D59). Next: 3 Opus hunters → docs/reviews/09-hunt-*.md → fixer → PR.
 
+- Hunts done: A 29 (2B), B 27 (1B), C 21 (3 HIGH; faux cost=0, faux scripting across respawn, fake-clock gap detection). Opus fixer is applying them
+  → 09-hunt-applied.md. Then CRITICAL new decisions go to Fable, then commit, PR, merge, M0.
+
 ## Decisions (operator)
 - Delegated to orchestrator ("find best solution"); see design/00-decisions.md.

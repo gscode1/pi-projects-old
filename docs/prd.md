@@ -1,9 +1,10 @@
 # pi-projects: requirements and design
 
-Status: **rev 3.1**, 2026-11-29. **Design complete; implementation not started.** Rev 3 applied the consolidated
+Status: **rev 3.2**, 2026-11-29. **Design complete; implementation not started.** Rev 3 applied the consolidated
 review ([reviews/00-consolidated.md](reviews/00-consolidated.md), issues P1-P67). Rev 3.1 applies the independent
 review [reviews/07-fable.md](reviews/07-fable.md) (FB1-FB28, binding rulings) and the operator's directive D59 (no
-time or effort content; nothing deferred only to save time). The binding decisions are D1-D59 in
+time or effort content; nothing deferred only to save time). Rev 3.2 applies three issue hunts
+([reviews/09-hunt-applied.md](reviews/09-hunt-applied.md), D60-D81). The binding decisions are D1-D81 in
 [design/00-decisions.md](design/00-decisions.md). D23 is still pending the operator's OK and appears here as a
 proposed v1.1 item. See [§16 Change log](#16-change-log).
 
@@ -13,7 +14,7 @@ owns it.
 
 | Doc | Owns |
 |---|---|
-| [design/00-decisions.md](design/00-decisions.md) | Every decision D1-D59 with its rationale |
+| [design/00-decisions.md](design/00-decisions.md) | Every decision D1-D81 with its rationale |
 | [design/01-runtime.md](design/01-runtime.md) | Every state enum and event name, the transition table, watchdog, run-end contract, G3/G4, clocks, cost |
 | [design/02-store.md](design/02-store.md) | Tables and DDL, crash consistency, idempotency, startup recovery, workspaces, layout |
 | [design/03-process-security.md](design/03-process-security.md) | Launch contract, the `pi-projects` package, agent channel, process control, threat model, decisions and memory rules, role prompts |
@@ -111,11 +112,13 @@ boundaries: [02 §6-§7](design/02-store.md).
 
 1. The operator writes in a channel. projectd stores the message, dedupes it by `(channel, external_id)` and queues
    an event with `origin=operator`.
-2. projectd delivers **one event per coordinator run**, by priority: operator > decision answers and card events >
-   digest. Further events wait in the store, never inside pi.
+2. projectd delivers events to the coordinator by priority: operator > decision answers and card events > digest.
+   All queued operator messages go together in one run (D62); any other event goes one per run. Further events wait
+   in the store, never inside pi.
 3. The coordinator answers, or calls `thread_start(title, type, brief, model?, follows?)`. The brief has five parts:
    goal, why it matters, constraints, what is known or ruled out, and the definition of done.
-4. projectd creates the thread (`queued`) and its workspace, admits it when a slot and budget are free, spawns a
+4. projectd creates the thread (`queued`) and starts its workspace (`thread_start` returns at once; the worktree is
+   created by projectd afterwards, D68), admits it when the workspace, a slot and budget are ready, spawns a
    child with the launch contract for its type (§7.2) and prompts it with the brief.
 5. A thread run ends with `report(kind, summary, next?)`. Inter-agent tools return at once; a thread never waits
    inside a tool.
@@ -515,7 +518,8 @@ Owned by [03 §1](design/03-process-security.md):
   `PP_*`, channel tokens, `XDG_RUNTIME_DIR` or `SSH_AUTH_SOCK`. Env-var provider keys are an opt-in (D33); with no
   MCP servers, pi's env reaches no third-party process.
 - **Registration check** before the first prompt: the package's `hello` arrives in the start window with matching
-  versions, the active tool set equals the expected list exactly, and `bash` is the package's. Any mismatch kills the
+  versions, and after projectd's `welcome` its `ready` reports an active tool set equal to the expected list, with
+  `bash` the package's (D60). Any mismatch kills the
   child and sets a config fault.
 
 ### 7.3 Tool sets
@@ -541,7 +545,8 @@ Owned by [02](design/02-store.md):
   `operations` row with a deterministic intent *before* the effect and its outcome after; a per-kind reconciler
   decides at startup. An effect that cannot be decided is `uncertain`: never retried automatically, posted to the
   operator, resolved with `pp op resolve`.
-- **Events** `queued → delivered → acked`, or `dead` after 5 failed dispatches with a notice (D43). Push outbox retries
+- **Events** `queued → delivered → acked`, or `dead` after 5 failed dispatches with a notice (D43); a failed dispatch
+  is a model miss, never a provider error, abort or restart, and a dead operator message gets a template reply (D61). Push outbox retries
   30 s, 2, 10, 30 min, then hourly; `dead` after 24 h. **Startup recovery** runs in a fixed order: lock, migrations,
   crash-loop check, reap by identity, close interrupted runs, reconcile operations, resume ([02 §4](design/02-store.md)).
 
@@ -549,8 +554,8 @@ Owned by [02](design/02-store.md):
 
 All in [04](design/04-interfaces.md):
 
-- **Agent channel (D5):** a socketpair on the child's fd 3 with length-prefixed JSON frames and a `hello`/`welcome`
-  handshake. The stream is the identity: no token, no peer-credential call. The framing does not depend on fd
+- **Agent channel (D5):** a socketpair on the child's fd 3 with length-prefixed JSON frames and a
+  `hello`/`welcome`/`ready` handshake (D60). The stream is the identity: no token, no peer-credential call. The framing does not depend on fd
   semantics, so it can later run over ssh (D24).
 - **Operator socket:** the same framing in a 0700 dir owned by the uid (D31, D49); usable over a forwarded socket and
   headless (`ssh host pp decide …` needs no `-t`): release and test builds expose the same API (D32 reversed).
@@ -567,8 +572,10 @@ All in [04](design/04-interfaces.md):
 
 Owned by [03 §5](design/03-process-security.md); the README and `pp init` repeat it.
 
-- **Covered:** a confused or misled agent; prompt injection through fetched content, files, memory, repo context,
-  thread output or trigger payloads; a coordinator drifting from its rules.
+- **Covered (in scope):** a confused or misled agent; prompt injection through fetched content, files, memory, repo
+  context, thread output or trigger payloads; a coordinator drifting from its rules. For a `code` thread, injection
+  through repo context or a brief that quotes it is stopped by guidance only; a best-effort check refuses
+  pipe-to-shell commands (D74).
 - **Not covered:** a hostile thread, or code a `code` thread runs (`postinstall`, tests), acting as the same OS user.
   It can read `~/.pi/agent/auth.json` and any user file, lie to the operator socket about its pid, signal processes,
   escape its group on macOS and use the network.
@@ -647,7 +654,7 @@ These live in [plan.md](plan.md) and are not repeated here. v1 scope is D2 (the 
 or effort estimates (D59); milestones end on quality gates. The spike is the binary probe list of
 [05 §4](design/05-reconciliation.md) (29 probes) against pinned pi 1.7.0 on Linux and macOS, staged (D54): the 14
 stage-A probes gate M2 and end with an ADR, M1 runs alongside, and each stage-B probe is the first test of its owning
-issue. M4 exits on a recorded real-model run and freezes the tool schemas (D55). The fault suite gates M5. Risks and
+issue. M4 exits on a recorded real-model run and freezes the tool schemas (D55). The fault suite gates M5 and M8 (FS-8, FS-12, FS-18). Risks and
 mitigations (pi churn, detached bash, auth refresh, resume fidelity, memory per child, an operator away for hours)
 are in the plan.
 
@@ -711,6 +718,25 @@ Rev 1 → rev 2 changes are in the git history of this file. Rev 3 rewrote the d
 applies the independent review. "P" ids are [reviews/00-consolidated.md](reviews/00-consolidated.md); "FB" ids are
 [reviews/07-fable.md](reviews/07-fable.md); "D" ids are [design/00-decisions.md](design/00-decisions.md). The full
 FB → file map is [reviews/07-fable-applied.md](reviews/07-fable-applied.md).
+
+### Rev 3.2
+
+The issue hunts ([reviews/09-hunt-applied.md](reviews/09-hunt-applied.md)) changed the design in place; the new
+choices are D60-D81, and those marked CRITICAL await Fable's review.
+
+| Change in rev 3.2 | Why | Ids |
+|---|---|---|
+| Three-frame handshake `hello`/`welcome`/`ready` | The tool set cannot be reported before registration, which waits for `welcome` | D60 |
+| Thread reports ack their dispatch's events; `attempts` counts only model misses; a dead operator message gets a template reply | Every thread brief would have gone `dead`; outages and crash loops killed operator messages | D61 |
+| Operator messages coalesced per coordinator run; degraded templates also for messages pending at entry | Corrections were handled after the action they corrected; pending messages got no answer | D62, D63 |
+| Provider errors are classified first: never a coordinator failure or a counted restart; waits free the slot | An outage drove the coordinator into degraded mode and held slots | D64 |
+| Cards link tickets, are posted to the operator stream, and projectd card options have defined actions | Questions were asked twice; cards were invisible in `pp chat`; "extend" did nothing | D65, D66 |
+| Snapshot after reap, in the terminal transaction; worktree creation owned by projectd; no push at startup | Lost uncommitted work after a crash; partial checkouts; D39 contradiction | D67-D69 |
+| Live leaderless shell groups are killable; cancel wins over a pending successor; late events superseded | `nohup` daemons held slots; cancelled threads could resume | D70, D71 |
+| Coordinator overshoot at the cap ≤ one turn; D22 also while capped or under a fault | The coordinator could run 30 more turns past the cap | D72 |
+| Repo-context injection in `code` threads restated as guidance-only, plus a pipe-to-shell check | The threat model overstated the protection | D74 |
+| Test harness: faux provider via `pi.registerProvider`, script cursor, lockstep fake clock, fault actions; `typebox` = pi's; `--offline` children | The faux API, usage and clock assumptions did not hold in pi 1.7.0 | D78-D80 |
+| Milestone order: all handlers by the M4 freeze, fault points before recovery, FS-8 at M8, core T4 set built by M8-5 | Issues depended on later milestones | D77 |
 
 ### Rev 3.1
 

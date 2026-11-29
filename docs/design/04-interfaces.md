@@ -1,6 +1,6 @@
 # Design 04: interfaces, wire protocols, CLI, config, errors, operations (normative)
 
-Status: rev 3 design, 2026-11-29. Binding: `design/00-decisions.md` D1-D59 (D23 pending; Fable rulings folded in as rev 3.1), reconciled by
+Status: rev 3 design, 2026-11-29. Binding: `design/00-decisions.md` D1-D81 (D23 pending; Fable rulings folded in as rev 3.1, issue-hunt choices D60-D81 as rev 3.2), reconciled by
 `design/05-reconciliation.md`. Owns theme L of `reviews/00-consolidated.md` (P52, P53, P55-P60, P66) and the watchdog part
 of P23. State enums and event names are `01-runtime.md`'s; tables, operation identity and transactions are
 `02-store.md`'s; launch contract, agent-channel transport, authorization matrix and `ChildHost` semantics are
@@ -16,8 +16,8 @@ requirements come from `06-evals.md` §7 (R-E1..R-E13). "MUST" items are testabl
 
 | Term | Means | Table / lifecycle |
 |---|---|---|
-| event | anything that prompts a child (inbox) | `events` (02 §1.1), `queued → delivered → acked`, `dead` after 5 attempts (D43) |
-| hint | projectd note about a thread, never its own event | a `digest_members` row of the digest |
+| event | anything that prompts a child (inbox); kinds in 01 §5.4 | `events` (02 §1.1), `queued → delivered → acked`, `dead` after 5 model misses (D43, D61) |
+| hint | projectd note about a thread, never delivered alone | an `events` row (`kind='hint'`) that is a `digest_members` member of the digest (D75) |
 | digest | the one coordinator event batching hints | `events(kind='digest')` + `digest_members` |
 | ticket | a thread's question to the coordinator (`ask_coordinator`) | `tickets`, obligation |
 | timer | a `wake_me` | `timers`, obligation |
@@ -28,8 +28,9 @@ requirements come from `06-evals.md` §7 (R-E1..R-E13). "MUST" items are testabl
 | run / child run | one pi prompt / one pi process | `dispatches` / `thread_runs` (01 §0, 02 header) |
 | context compaction | pi shrinking a session | spans (`rpc.span_*`); never "memory compaction", which does not exist in v1 |
 
-`messages.kind` values (02 leaves them to 04): inbound `chat | command`; outbound coordinator `outcome | info |
-question | ack` (= `reply.kind`, R-E11), projectd `notice | catch_up | ack`.
+`messages.kind` values (02's CHECK copies them): inbound `chat | command`; outbound coordinator `outcome | info |
+question | ack` (= `reply.kind`, R-E11), projectd `notice | catch_up | ack | card` (`card`: a card's creation or
+reminder, with `decision_id`, D65). `author` tells the coordinator's `ack` from projectd's.
 
 ## 1. Role tools (P53)
 
@@ -51,7 +52,9 @@ question | ack` (= `reply.kind`, R-E11), projectd `notice | catch_up | ack`.
 - Every ack-taking tool's result carries `unacked: string[]`, the ids delivered in this run and still unacked; with
   the `run_start{delivered}` frame (§2) this drives the package nudge (03 §2.2).
 - Terminal tools return `terminate: true`, must be alone in their batch (coordinator terminals may share one; D21).
-  Watchdog: every role tool is exempt from the per-tool rung (01 §3.1).
+  Watchdog: every role tool is exempt from the per-tool rung (01 §3.1, D81).
+- Limits a schema cannot express (byte lengths: `report.summary` ≤ 1024 bytes) are checked by the handler before the
+  transaction (`E_TOO_LARGE`); a store constraint error is `E_INTERNAL` (02 §1.4, D81).
 
 ### 1.2 Tool table (23 tools)
 
@@ -61,9 +64,9 @@ C = coordinator, R = thread `readonly`, K = thread `code`. Identity fields are 0
 |---|---|---|---|---|---|
 | `reply` | C | yes | all args | `reply` | `E_NOT_DELIVERED`, `E_TOO_LARGE` |
 | `no_reply_needed` | C | yes | none (one per scope) | DB tool call | `E_NEEDS_REPLY`, `E_NOT_DELIVERED` |
-| `decision_request` | C | yes | `question` | DB tool call (+ T22/T23 obligation when `thread_id` is set) | `E_NOT_FOUND` (thread), `E_STATE` (terminal thread), `E_SCHEMA` (option bounds), `E_NOT_DELIVERED` |
+| `decision_request` | C | yes | `question` | Card created (+ T22/T23 obligation when `thread_id` is set; ticket link, D65) | `E_NOT_FOUND` (thread), `E_STATE` (terminal thread), `E_SCHEMA` (option bounds), `E_NO_TICKET` (`ticket_id` not an open ticket of that thread), `E_NOT_DELIVERED` |
 | `decision_close` | C | no | `decision_id` | T-decision | `E_NOT_ALLOWED` (projectd card), `E_INVALID_SOURCE`, `E_STATE` (not open) |
-| `thread_start` | C | no | normalised `title` | `thread_start` | `E_NEEDS_REPLY`, `E_OVER_LIMIT` (`starts_per_24h`), `E_NOT_ALLOWED` (model), `E_STATE` (`follows` not `done`/`failed`) |
+| `thread_start` | C | no | normalised `title` | `thread_start` (DB; the worktree is created by projectd afterwards, D68) | `E_NEEDS_REPLY`, `E_OVER_LIMIT` (`starts_per_24h`), `E_NOT_ALLOWED` (model), `E_STATE` (`follows` not `done`/`failed`) |
 | `thread_send` | C | no | all args | DB tool call + T-satisfy | `E_NEEDS_REPLY`, `E_STATE` (D11, T28), `E_OVER_LIMIT` (T29), `E_NO_TICKET` |
 | `thread_read` | C | no | — (read) | — | `E_NOT_FOUND` |
 | `thread_list` | C | no | — (read) | — | — |
@@ -75,8 +78,8 @@ C = coordinator, R = thread `readonly`, K = thread `code`. Identity fields are 0
 | `memory_delete` | C | no | `key`, `expected_revision` | DB tool call | `E_RESERVED`, `E_STALE_REVISION`, `E_NOT_FOUND` |
 | `files_list` | C R K | no | — (read) | — | `E_PATH` |
 | `files_read` | C R K | no | — (read) | — | `E_PATH`, `E_NOT_FOUND`, `E_TOO_LARGE` |
-| `files_put` | R K | no | `path` + content sha256 | `files_put` | `E_PATH`, `E_TOO_LARGE`, `E_CAP` (dir quota) |
-| `wake_me` | C R K | no | `target` or `"none"` | DB tool call | `E_SCHEMA` (> 24 h) |
+| `files_put` | R K | no | `path` + content sha256 | `files_put` | `E_PATH`, `E_TOO_LARGE`, `E_CAP` (`files.quota_bytes` per thread dir) |
+| `wake_me` | C R K | no | `target` or `"none"` (an open timer with that target is re-armed, D76) | DB tool call | `E_SCHEMA` (> 24 h) |
 | `checklist_set` | C R K | no | all args | DB tool call | `E_CAP` |
 | `report` | R K | yes | none (one per scope) | T-report (outcome at T-run-end) | `E_NO_OBLIGATION`, `E_TOO_LARGE` |
 | `ask_coordinator` | R K | no | `question` | DB tool call (ticket; digest flush) | — |
@@ -87,7 +90,7 @@ Common errors for every tool: `E_SCHEMA`, `E_NOT_ALLOWED`, `E_STALE_RUN`, `E_CON
 `E_UNAVAILABLE` (package side). `thread_close` (01 T27, D47) is in 03 §2.3's coordinator row. `react` and
 `thread_retitle` are cut (D47, Fable FB21); `web_fetch` is added for `readonly` threads (D58).
 
-### 1.3 Schemas (TypeBox; `T` = `@sinclair/typebox` `Type`; `Str(n)` = `T.String({minLength:1, maxLength:n})`)
+### 1.3 Schemas (TypeBox; `T` = `Type` from `typebox` 1.3.27, pi's exact version, D79; `Str(n)` = `T.String({minLength:1, maxLength:n})`)
 
 ```ts
 const Ids = T.Array(T.String({ pattern: "^[0-9A-HJKMNP-TV-Z]{26}$" }), { minItems: 1, maxItems: 50 });
@@ -99,18 +102,20 @@ reply            { event_ids: Ids, text: Str(4000), kind: Union("outcome","info"
                    refs?: { thread_ids?: Tid[], decision_ids?: string[] } }            → { message_id, unacked }
 no_reply_needed  { event_ids: Ids, reason: Str(200) }  /* no origin=operator ids */    → { acked: string[], unacked }
 decision_request { event_ids: Ids, question: Str(500), options: Str(120)[2..4], recommended: Int(0..3),
-                   reason: Str(200), thread_id?: Tid /* set: blocks that thread; absent: blocks nothing (D10) */ }
+                   reason: Str(200), thread_id?: Tid /* set: blocks that thread; absent: blocks nothing (D10) */,
+                   ticket_id?: string /* links that ticket; with thread_id alone, every open ticket (D65) */ }
                                                                                        → { decision_id, unacked }
 // ---- coordinator, non-terminal ----
 decision_close   { decision_id, option: Int(0..3), operator_message_id }               → { decision_id, status: "resolved" }
 // thread_* event_ids: thread/projectd/timer ids only; an origin=operator id → E_NEEDS_REPLY (§1.1)
 thread_start     { event_ids?: Ids, title: Title, type: Union("readonly","code"), brief: Str(8000),
                    model?: string, follows?: Tid, base?: Str(200) }
-                   → { thread_id, state: "queued", unacked, workspace: { kind: "worktree"|"shared"|"none", branch?,
+                   → { thread_id, state: "queued", unacked, workspace: { kind: "worktree"|"shared"|"none",
+                       status: "creating"|"active" /* worktree: created by projectd after the call, D68 */, branch?,
                        base_sha?, base_dirty: boolean, dirty_count: number, includes_uncommitted: false } }  // D27
 thread_send      { thread_id: Tid, text: Str(8000), ticket_id?: string, event_ids?: Ids } → { event_id, thread_state, unacked }
 thread_read      { thread_id: Tid, reports?: Int(0..10) /* 3 */, include_brief?: boolean }
-                   → { thread: ThreadView, reports: ReportView[], obligations: ObligationView[], workspace }
+                   → { thread: ThreadView, reports: ReportView[], obligations: ObligationView[], workspace: WorkspaceView }
 thread_list      { states?: ThreadState[], limit?: Int(1..100) /* 30 */ }              → { threads: ThreadView[] }
 thread_restart   { thread_id: Tid, reason: Str(300), event_ids?: Ids }                → { thread_id, state, decision_id?, unacked }
 thread_cancel    { thread_id: Tid, reason: Str(300), event_ids?: Ids }                → { thread_id, state: "cancelled", unacked }
@@ -126,10 +131,11 @@ files_read       { path: RelPath, offset?: Int(≥0), max_bytes?: Int(1..262144)
                    → { path, content, encoding: "utf8"|"base64", eof: boolean, size }
 files_put        { path: RelPath, content: Str(524288), encoding?: Union("utf8","base64") }  → { path, size, sha256 }
 wake_me          { in_minutes: Int(1..1440), target?: Str(120), reason: Str(200) }
-                   → { timer_id, fire_at, floored: boolean /* raised to the per-thread backoff floor, 01 P46 */ }
+                   → { timer_id, fire_at, floored: boolean /* raised to the per-thread backoff floor, 01 P46 */,
+                       replaced: boolean /* an open timer with this target was re-armed, D76 */ }
 checklist_set    { items: { text: Str(200), done: boolean }[≤30] }                     → { revision }
 // ---- thread ----
-report           { kind: Union("waiting","done","failed","checkpoint"), summary: Str(1024 bytes), next?: Str(500),
+report           { kind: Union("waiting","done","failed","checkpoint"), summary: Str(1024) /* ≤ 1024 bytes: handler, E_TOO_LARGE */, next?: Str(500),
                    deliverables?: { files?: RelPath[], commands?: Str(200)[≤20] } }
                    → { report_id, accepted: true }                                      // head_sha recorded by projectd
 ask_coordinator  { question: Str(1000), options?: Str(120)[2..4], context?: Str(2000) } → { ticket_id }
@@ -137,6 +143,25 @@ propose_fact     { key: KeyPat, value: Str(300), evidence: Str(500) }           
 // ---- thread readonly (D58) ----
 web_fetch        { url: Str(2000) /* http(s) only */, max_bytes?: Int(1..262144) /* 262144 */ }
                    → { url, final_url, status, content_type, content /* inside <fetched-content>, 03 §2.3 */, truncated }
+```
+
+**Views** (in `@pp/protocol` with the tool schemas; the socket results of §3 and the `--json` output of §5 use them):
+
+```ts
+ThreadView     { thread_id: Tid, seq, title, type, state: ThreadState, state_cause?, state_since, parent_thread_id?,
+                 active_ms, deadline_ms, restarts_used, extensions, cap_raises, cost_usd, created_at, terminal_at? }
+ReportView     { report_id, kind, summary, next?, head_sha?, created_at }
+ObligationView { kind: "ticket"|"timer"|"decision", id, status, question?, fire_at?, decision_id?, created_at }
+WorkspaceView  { kind: "worktree"|"shared"|"none", status, branch?, base_sha?, base_dirty, head_sha?, snapshot_sha?,
+                 pushed_sha?, snapshot_skipped?: { files, bytes } }
+MessageView    { message_id, dir: "in"|"out", author: "operator"|"coordinator"|"projectd", kind, text, created_at,
+                 seen_at?, event_id? /* inbound: its event */, decision_id?,
+                 acks: string[] /* event ids this post acked, via events.ack_op_id = its op */,
+                 in_reply_to_message_ids: string[] /* the operator messages of those events */ }
+DecisionView   { decision_id, thread_id?, origin, question, options, recommended, reason, status, answer?,
+                 resolved_by?, ticket_ids: string[], created_at }
+StatusView     { project_id, mode: { coord_mode, capped, safe, fault_class? }, coordinator: CoordState, threads: { [state]: number },
+                 open_cards, unseen, cost_24h_usd, reserve_24h_usd, push_failing, uncertain_ops, unkillable_runs }
 ```
 
 `KeyPat = ^[a-z0-9][a-z0-9_./-]{0,63}$`. `RelPath` is relative, NFC, no `..`, no leading `/`, ≤ 200 chars; it resolves
@@ -153,22 +178,33 @@ otherwise). Summary: 1 KiB is the code limit, "five lines" is guidance (P66). `t
 - **Body:** `{v: 1, id: u32, t: "req"|"res"|"evt", m?: string, p?: object}`; responses `{v, id, t: "res", ok: true,
   r}` or `{v, id, t: "res", ok: false, e: {code, message, retryable, details?}}`. `id` is per sender, monotonic; a
   `res` echoes the `req` id. `v` is the protocol **major**; frames with another `v` → close.
-- **Handshake.** Child first frame `evt hello{proto: "1.0", pkg_version, pi_version, build: "release"|"test",
-  active_tools, tools: [{name, source}]}`; projectd replies `evt welcome{proto, role, thread_type, run_id, run_gen,
-  limits, sections: {role_prompt, project_instructions, project_memory, repo_context}, tool_names}` (03 §3.2). Minor
-  versions are additive (unknown fields ignored, unknown `evt` ignored with a log line). Major mismatch, `pkg_version`
-  or `pi_version` mismatch, or `build` ≠ projectd's build → `launch_rejected` (03 §1.6, 01 T4). The package waits 5 s
-  for `welcome` (03 §2).
+- **Handshake (three frames, D60; this section is canonical, 03 §3.2 lists the frames).**
+  1. The package factory installs its EOF handler, then sends `evt hello{proto: "1.0", pkg_version, pi_version,
+     build: "release"|"test"}` (versions only; no tool is registered yet, and `getActiveTools` throws while the
+     factory runs).
+  2. projectd checks it (03 §1.6 check 2: major mismatch, `pkg_version` or `pi_version` mismatch, or `build` ≠
+     projectd's build → `launch_rejected`, 01 T4) and replies `evt welcome{proto, role, thread_type, run_id, run_gen,
+     limits, sections: {role_prompt, project_instructions, project_memory, repo_context}, tool_names}`. The package
+     waits 5 s for it (fixed; 03 §2).
+  3. The package registers the tools in `tool_names` and, from its `session_start` handler, sends `evt ready{
+     active_tools, tools: [{name, source}]}` (03 §1.6 checks 3-4). Only a valid `ready` lets projectd dispatch
+     (01 T3/K2).
+
+  `welcome.limits` keys (from §6, so tests can shorten them): `req_timeout_ms` (30 000), `req_timeout_ms_by_method`
+  (`{web_fetch: web_fetch.timeout + 10 s}`), `gate_ack_timeout_ms` (`bash.gate_ack_timeout`), `bash_default_timeout_s`
+  and `bash_max_timeout_s` (03 §2.1), `shell_kill_grace_ms` (2 000), `log_max_per_run` (64), `log_max_bytes` (4096),
+  `repo_context_max_bytes` (`threads.repo_context_max`), `summary_max_bytes` (1024). Minor versions are additive
+  (unknown fields ignored, unknown `evt` ignored with a log line).
 
 | Frame | Dir | t | Payload | Reply / rule |
 |---|---|---|---|---|
-| `hello`, `welcome` | c→p, p→c | evt | above | once each |
+| `hello`, `welcome`, `ready` | c→p, p→c, c→p | evt | above | once each, in this order |
 | `run_start` | p→c | evt | `{run_gen, delivered: [{event_id, origin}]}` | coordinator only, before every stdin prompt write (01 §4); the package tracks unacked ids from it and the `unacked` results |
-| role tool `m=<tool>` | c→p | req | `{tool_call_id, args}` | `res` with §1 result; package timeout 30 s → `E_UNAVAILABLE` (retryable; identity makes the retry safe) |
-| `shell_start` | c→p | req | `{tool_call_id, pgid}` | `res ok` after the `child_pgids` commit; none within `bash.gate_ack_timeout` (10 s) → the package SIGKILLs the group (03 §2.1, D35) |
+| role tool `m=<tool>` | c→p | req | `{tool_call_id, args, raw_args?}` (`raw_args` from the cached `message_end`, S21 fallback) | `res` with §1 result; package timeout `welcome.limits.req_timeout_ms` (30 s; `web_fetch` 40 s) → `E_UNAVAILABLE` (retryable; identity makes the retry safe) |
+| `shell_start` | c→p | req | `{tool_call_id, pgid}` | `res ok` after the `child_pgids` commit; `E_STATE` while the run's `pending_action` is set (D70); none within `bash.gate_ack_timeout` (10 s) → the package SIGKILLs the group (03 §2.1, D35) |
 | `shell_exit` | c→p | evt | `{pgid, code, signal?}` | no reply; row ends only on `ESRCH` (02 §3) |
 | `compaction_blocked` | c→p | evt | `{reason}` | 01 K5 |
-| `run_label` | c→p | evt | `{kind: "nudge_fired"\|"terminal_reject", tool_call_id?}` | audit (R-E11) |
+| `run_label` | c→p | evt | `{kind: "nudge_fired"\|"terminal_reject"\|"pipe_to_shell", tool_call_id?}` | audit (R-E11); `pipe_to_shell` also posts to the operator (D74) |
 | `log` | c→p | evt | `{level, msg, attrs}` | ≤ 64 per run_gen, ≤ 4 KiB each; excess dropped with one count line |
 
 Errors: a `req` with an unknown `m` → `E_UNKNOWN_METHOD`; a `req` from a stale run → `E_STALE_RUN`; projectd in
@@ -190,20 +226,20 @@ authoritative; a remote host would add partition handling, D24).
 
 | Method | Params | Result | Gate |
 |---|---|---|---|
-| `status` | `{}` | project mode/state, coordinator state, threads by state, open cards, unseen count, cost 24 h, faults, push lag, `uncertain` ops, unkillable runs | — |
+| `status` | `{}` | `StatusView` (§1.3): project mode/state, coordinator state, threads by state, open cards, unseen count, cost 24 h, faults, failing push, `uncertain` ops, unkillable runs | — |
 | `message.send` | `{text ≤ 8000, client_msg_id}` | `{message_id, event_id, duplicate}`; stored as `messages(channel='cli', external_id=client_msg_id)` (02 §1.1 dedupe) | ancestry |
 | `replies.pull` | `{cursor?, limit ≤ 200, wait_ms ≤ 25000, mark_seen}` | `{items: MessageView[], cursor, unseen}` | — |
-| `threads.list` / `thread.get` | `{states?, limit}` / `{thread_id, reports?}` | views | — |
+| `threads.list` / `thread.get` | `{states?, limit}` / `{thread_id, reports?}` | `{threads: ThreadView[]}` / `{thread: ThreadView, reports: ReportView[], obligations: ObligationView[], workspace: WorkspaceView}` | — |
 | `thread.cancel` / `.close` / `.restart` | `{thread_id, delete_branch?}` | `{state}` (`op.thread_*`) | ancestry |
 | `attach.open` | `{thread_id}` | streams `evt attach.output{text}` (sanitized in projectd, 03 §5); `res` on detach | — |
 | `attach.input` | `{thread_id, text}` | `{event_id}` (`op.attach_input`, D12); terminal thread → `E_STATE` | ancestry |
-| `decisions.list` / `decision.answer` | `{status?}` / `{decision_id, option}` | `{status, note}` ("answered at T" etc., 01 §5.2) | answer: ancestry |
+| `decisions.list` / `decision.answer` | `{status?}` / `{decision_id, option, text?}` (`text` for a re-brief option, 01 §1.6) | `{decisions: DecisionView[]}` / `{status, note}` ("answered at T" etc., 01 §5.2) | answer: ancestry |
 | `memory.get` / `.set` / `.delete` | `{keys?}` / `{key, value, expected_revision, expires_at?}` / `{key, expected_revision}` | rows / `{revision}` | set/delete: ancestry (any key; reserved prefixes only here, D3) |
 | `instructions.show` / `.confirm` | `{}` / `{hash}` | text + hashes / `{confirmed_at}` (`messages(kind='command')` row referenced by `instruction_versions`) | confirm: ancestry |
 | `config.get` / `.set` / `.reload` | `{key?, defaults?}` / `{key, value, expected_revision}` / `{}` | effective values with source / `{revision, reload}` | set: ancestry |
 | `op.resolve` | `{op_id, outcome: "done"\|"not_done"}` | `{status}` (02 §1.5) | ancestry |
 | `run.forget` | `{run_id, reason}` | `{run_state: "ended"}` (D40, §5) | ancestry (`pp` confirms interactively first, D32) |
-| `deliver.preview` / `deliver` | `{thread_id}` / `{thread_id, remote?, snapshot_sha}` | `{branch, diff_stat, snapshot_sha}` / `{branch, pushed_sha}` (D39, §5) | ancestry |
+| `deliver.preview` / `deliver` | `{thread_id}` / `{thread_id, remote?, snapshot_sha}` | `{branch, diff_stat, snapshot_sha, snapshot_skipped?}` / `{branch, pushed_sha}` (D39, §5; `done` or `closed` code threads whose branch exists) | ancestry |
 | `logs.tail` | `{since?, level?, follow, filter?}` | streams `evt log` | — |
 | `doctor` | `{}` | checks (§5) | — |
 | `trace.export` / `stats` | §8.3 / `{since, until}` | streams `evt trace` / metrics object | — |
@@ -277,26 +313,31 @@ marked (ro) fall back to opening `project.db` read-only when the socket is unrea
 |---|---|---|
 | `pp init` | `[path] [--model-map type=model …] [--token-cap project=N,thread=N] [--push-remote <r>] [--no-watchdog]` | registers in `index.db`, creates state dir, `instructions.md`, `config.toml`, ntfy topic; runs `pi auth check` per provider (03 §1.3); requires the token caps when a mapped model has no price (D7); warns: non-git, threat model (03 §5), no irreversible gate (D3); installs the watchdog unless `--no-watchdog` |
 | `pp chat` | `[--since <cursor>]` | interactive: input line pinned at the bottom (readline), replies/notices printed above it via `replies.pull` long-poll; non-TTY stdin: each line is a message, output JSON lines |
-| `pp send` | `<text…> [--wait <dur>]` | one message; `--wait` blocks for the first reply acking it |
+| `pp send` | `<text…> [--wait <dur>]` | one message; `--wait` blocks until the first `MessageView` with `dir='out'` whose `acks` contains the message's event, or whose `event_id` is it (a degraded, capped or dead template, D61, D63) |
 | `pp inbox` | `[--all] [--no-mark]` | pull unseen posts once |
 | `pp attach` | `<thread>` | live sanitized output; typed lines → `attach.input` (D12); refuses terminal threads with the state |
 | `pp status` | `[--unseen]` (ro) | `--unseen` prints only the count (shell-prompt hook) |
 | `pp threads` | `[--state <s>…] [--all]` (ro) | default: non-closed |
 | `pp thread` | `show <t> \| cancel <t> \| close <t> [--delete-branch] \| restart <t>` | `restart` per T26 |
-| `pp decide` | `[<card> <option>]` | no args: list open cards; option = index or label |
+| `pp decide` | `[<card> <option>] [--text <t>]` | no args: list open cards; option = index or label; `--text` carries the re-brief text of a projectd card (01 §1.6, D66) |
 | `pp memory` | `get [<key>…] \| list \| set <key> <value> [--expires <dur>] \| delete <key>` | `expected_revision` fetched and sent by `pp` |
 | `pp instructions` | `show \| edit \| confirm` | `edit` opens `$EDITOR` on a temp copy, then writes and confirms |
-| `pp deliver` | `<thread> [--remote <r>] [--yes]` | D39: prints the diff stat of `pp/<id>-<slug>` against its base and asks before a plain push of a `done` code thread (`--yes` skips the question); scope `sys:deliver:<tid>:<sha>`; the only retry path for a failed push (Fable FB25) |
+| `pp deliver` | `<thread> [--remote <r>] [--yes]` | D39: prints the diff stat of `pp/<id>-<slug>` against its base, warns "snapshot skipped: N uncommitted files not included" when the cap skipped it, and asks before a plain push of a `done` code thread, or a `closed` one whose branch exists (`--yes` skips the question); scope `sys:deliver:<tid>:<sha>`; the only retry path for a failed push (Fable FB25) |
 | `pp run forget` | `<run> --reason <text> [--yes]` | D40: only `run_state=ending` + `proc_status=unkillable`; asks to confirm (D32 as reversed; `--yes` skips); one txn: `run_state='ended'` (slot), audit `run_forget`; `child_pgids` rows stay `unkillable` for `pp doctor` |
 | `pp op resolve` | `<op> --done \| --not-done` | 02 §1.5 |
 | `pp logs` | `[-f] [--level <l>] [--thread <t>] [--run <r>] [--since <dur>] [--child <run>]` (ro) | §7.2 |
-| `pp doctor` | `[--fix-perms]` (ro) | node/pi pin/git/rg versions, build info, `pi auth check`, socket + dir modes, lock holder, watchdog unit, outbox lag, `uncertain` ops, `stale`/`unkillable`/`leaked_pgid`, orphaned worktrees, `containment=pgid_only`, `threads.ssh_agent`, notional dollars under a subscription login (D7), unpriced models without token caps, version skew |
+| `pp doctor` | `[--fix-perms]` (ro) | node/pi pin/git versions, `rg`/`fd` resolve from the agent `bin` link or `PATH` (children run `--offline`, D80), build info, `pi auth check`, socket + dir modes, lock holder, watchdog unit, outbox lag, `uncertain` ops, `stale`/`unkillable`/`leaked_pgid`, orphaned worktrees, `containment=pgid_only`, `threads.ssh_agent`, notional dollars under a subscription login (D7), unpriced models without token caps, version skew |
 | `pp config` | `show [--defaults] [--source] \| get <key> \| set <key> <value> \| validate [file] \| reload \| path` | §6 |
 | `pp watchdog` | `install \| uninstall \| status \| check` | §7.4; `check` is what the timer/LaunchAgent runs |
 | `pp daemon` | `start \| stop \| restart \| status` | `stop` = clean shutdown (§7.4) |
 | `pp trace export` | `[--run <r> \| --thread <t> \| --since <dur>] [--format jsonl] [-o file]` (ro) | §8.3 |
 | `pp stats` | `[--since <dur>] [--until <ts>]` (ro) | R-E12 metrics (06 §3.1) |
 | `pp eval` | `run \| compare \| report \| export` | test builds only (§8.6); release: exit 2 "test build required" |
+
+**`projectd` CLI** (started by `pp`, the service unit or a test harness; not an operator command):
+`projectd --project <id>` runs the daemon (02 §4 startup order); `projectd --print-defaults` prints the §6 defaults
+table as JSON and exits 0 (`pp config show --defaults` prints the same values); `projectd --build-info` prints
+`{"build", "test_hooks", "pkg_version", "pi_version"}` and exits 0 (§8.6). Unknown flags → exit 78.
 
 **Exit codes:** 0 ok; 1 error (generic, `E_INTERNAL`); 2 usage error, not in a project, or unavailable in this build;
 3 projectd unreachable or did not start in 10 s; 4 not found; 5 rejected by state or conflict (`E_STATE`,
@@ -348,6 +389,8 @@ cost.project_cap`; `bash.default_timeout ≤ per_tool − 1m`. Reload column: `l
 | `threads.ssh_agent` | `false` | spawn | D34 |
 | `threads.bash_env_passthrough` | `[]` | spawn | 03 §2.1 |
 | `threads.repo_context_max` | `32KiB` | spawn | 03 §1.5 |
+| `files.quota_bytes` | `100MiB` per thread dir (`files_put` → `E_CAP`) | live | 04 §1.2 |
+| `memory.proposal_ttl` | `7d` | live | 03 §6.4 |
 | `models.default.{coordinator,readonly,code}` | set by `pp init` (required) | spawn | 03 §1.3 |
 | `models.allowed.{readonly,code}` | `[<default>]` | live | P66 |
 | `models.thinking.{coordinator,readonly,code}` | `medium` | spawn | 01 §3.2 |
@@ -367,7 +410,7 @@ cost.project_cap`; `bash.default_timeout ≤ per_tool − 1m`. Reload column: `l
 | `digest.window` / `digest.max_hints` | `5m` / `10` | live | 01 §5.3 |
 | `catch_up.silence` | `1h` | live | 01 §5.1 |
 | `events.dead_after_attempts` | `5` | live | D43 |
-| `faults.provider_down_children` / `.window` / `.probe_backoff` | `2` / `10m` / `["1m","2m","5m","10m"]` | live | D20, 01 §2.3 |
+| `faults.provider_down_children` / `.window` / `.probe_backoff` | `2` / `10m` / `["1m","2m","5m","10m"]` (the last step repeats, D64) | live | D20, 01 §2.3 |
 | `faults.provider_down_consecutive` | `2` (one child, consecutive provider-error stops without progress) | live | D20, 01 §2.3 |
 | `safe.crash_starts` / `safe.crash_window` | `3` / `30m` | restart | 02 §4 |
 | `stop.clear_queue` / `.abort` / `.term_grace` / `.reap_confirm` / `.unkillable_after` / `.stdin_close` | `5s` / `30s` / `10s` / `5s` / `60s` / `10s` | live | 01 §3.5, D38 |
@@ -378,10 +421,13 @@ cost.project_cap`; `bash.default_timeout ≤ per_tool − 1m`. Reload column: `l
 | `deliver.push` | `false` | live | D39 |
 | `channels.ntfy.enabled` / `.url` / `.topic` / `.token_file` | `false` / `""` / generated 128-bit / `""` | live | D2, 03 §5 |
 | `log.level` / `log.max_bytes` / `log.keep` / `log.child_max_bytes` / `log.rpc_retention_days` | `info` / `10MiB` / `5` / `1MiB` / `7` | live | §7.2 |
+| `log.failed_agent_dir_days` | `7` (agent dir of a `failed` run kept for `pp doctor`) | live | 03 §1.3 |
 | `watchdog.interval` / `watchdog.hang_after` | `60s` / `3m` | restart | §7.4 |
 
 Fixed in code (not config): memory caps (50 rows, 300 chars), frame size 1 MiB, push `outbox`
-retry ladder (02 §1.3), reserved prefixes, secret-shape filter, run-forget preconditions.
+retry ladder (02 §1.3), reserved prefixes, secret-shape filter, run-forget preconditions, the package's 5 s `welcome`
+wait and 5 s EOF exit, the agent-channel request timeout (30 s) and the shell kill grace (2 s) (both sent in
+`welcome.limits`).
 
 ## 7. Errors, logging, supervision, packaging
 
@@ -394,7 +440,7 @@ Shape everywhere: `{code, message, retryable, details?}`. "Retry" = may the same
 | `E_SCHEMA` | no | args fail the schema or raw-args check (03 §2.4) |
 | `E_NOT_ALLOWED` | no | role/type matrix, disallowed model, projectd card for `decision_close` |
 | `E_STALE_RUN` | no | wrong `run_gen` or after an accepted terminal tool (01 §3.4) |
-| `E_TERMINAL_BATCH` | no | hook block reason: sibling of a terminal tool (D21) |
+| `E_TERMINAL_BATCH` | no | prefix of the package's hook block reason for a sibling of a terminal tool; projectd sees it only as `run_label{terminal_reject}` (D21, D81) |
 | `E_NOT_DELIVERED` / `E_NEEDS_REPLY` | no | ack outside this dispatch / an `origin=operator` id listed by a tool other than `reply` or `decision_request` (01 §4, D17) |
 | `E_NO_OBLIGATION` / `E_NO_TICKET` | no | `report(waiting)` without obligation / bad `ticket_id` (01 §1.4-1.5) |
 | `E_STATE` | no | transition not allowed in the current state (D11, T28, terminal) |
@@ -413,7 +459,7 @@ Shape everywhere: `{code, message, retryable, details?}`. "Retry" = may the same
 | `E_PROTO` / `E_UNKNOWN_METHOD` | no | protocol major mismatch / unknown method |
 | `E_ANCESTRY` | no | 03 §3.3 ancestry check |
 | `E_CONFIG` | no | invalid config value or test hook in a release build |
-| `E_INTERNAL` | yes | bug; logged with stack and correlation ids |
+| `E_INTERNAL` | yes | bug (incl. a store constraint violation, 02 §1.4); logged with stack and correlation ids |
 
 ### 7.2 Logging and observability
 
@@ -467,8 +513,12 @@ model per usage row (R-E5) without a new column (each child has one model).
 
 - **Install:** `npm i -g pi-projects`. Binaries `pp`, `projectd`. Node ≥ 22 (`engines`, checked again by `pp doctor`).
   Dependencies: `@earendil-works/pi-coding-agent` pinned **exactly** to `1.7.0` (checked at start, 03 §1.1),
-  `better-sqlite3` (prebuilt binaries; the only native dependency), `smol-toml`, `@sinclair/typebox`, `ulid`. The pi
-  package (`-e <pp_pkg>`) ships inside at `dist/package/`. System: git ≥ 2.30, `systemd-run` (Linux,
+  `better-sqlite3` (prebuilt binaries; the only native dependency), `smol-toml`, `typebox` pinned to pi's exact
+  version (1.3.27, D79), `ulid`. The pi package (`-e <pp_pkg>`) ships inside at `dist/package/` with its own
+  `package.json` `{"type": "module", "pi": {"extensions": ["./index.js"]}}`; its esbuild bundle keeps
+  `@earendil-works/*` and `typebox` external, so they resolve to pi's own modules (pi's loader maps them,
+  `loader.ts:44-48, 597-604`) and the package never carries a second pi API registry or `getAgentDir` (D79; CI greps
+  the bundle for a pi-only symbol). projectd's bundle inlines `typebox`. System: git ≥ 2.30, `systemd-run` (Linux,
   optional), the search binaries pi's `grep`/`find` need (checked by `pp doctor`).
 - **Isolation from the user's pi:** the bundled pi never reads `~/.pi/agent/settings.json`, extensions or skills; it
   shares only `auth.json` (and `models.json`) by symlink (03 §1.3). A user pi upgrade does not affect projectd.
@@ -487,21 +537,49 @@ model per usage row (R-E5) without a new column (each child has one model).
 
 ### 8.1 Injectable clock (R-E1) and stable ids (R-E2)
 
-All time reads go through one `Clock {monotonicMs(), wallMs()}` from M1; no direct `Date.now`/`performance.now` outside
-it (lint rule). Test builds accept `PP_CLOCK=file:<path>`: the harness appends `{"mono_ms":Δ,"wall_ms":Δ}` lines;
-projectd applies them on read and the tick is driven by them. Ids: every log record, trace item and socket view
+All projectd time reads go through one `Clock {monotonicMs(), wallMs()}` from M1; no direct `Date.now`/`performance.now`
+in `packages/projectd/**` outside it (lint rule; the pi package and the CLI use the real clock and take their
+durations from `welcome.limits` and config). Test builds accept `PP_CLOCK=file:<path>`: the harness appends
+`{"mono_ms":Δ,"wall_ms":Δ}` lines; projectd runs **one tick per line**. A line is one tick: Δ ≤ `clock.tick` and
+`mono_ms = wall_ms` (lockstep), so it never trips gap detection (01 §6); a longer jump is a harness loop
+(`advance("4h")` writes 480 lines). A line with unequal deltas is the way to simulate a suspend or an NTP step
+(D78). T1 test: a 4 h lockstep advance fires the 1 h and 4 h reminders and no `int.gap`. `PP_CLOCK` reaches projectd
+only; pi children and the package keep real time, so T2 shortens their timers through `welcome.limits` and short
+`retry.*` values in the per-child `settings.json` (03 §1.3). Ids: every log record, trace item and socket view
 carries the stable ids of §7.2; `pp eval` writes `eval_run_id`, `scenario_id`, `repeat` into `meta`.
 
 ### 8.2 Faux, chaos and fault points (R-E6, R-E7)
 
-- `pp-faux` (wraps pi-ai `registerFauxProvider`: scripted text, tool calls, hang, malformed stream, `usage` per message)
-  and `pp-chaos` (wraps the real provider, injects `hang`/`error` on the Nth request) are private workspace packages,
-  never published. A test build adds them with `-e` when `PP_TEST_EXTENSIONS` names them; the script is
-  `agents/<run>/faux-script.json`, written by the harness through `pp eval`.
-- `PP_FAULT=<op>:<boundary>[@<n>]`, comma-separated. `<op>` = an 02 §7.1 row kind (`dispatch`, `reply`, `thread_start`,
-  `admit`, `shell_start`, `report`, `run_end`, `reap`, `files_put`, `push_send`, `snapshot`, `branch_push`,
-  `decision`, `turn_end`); `<boundary>` ∈ `before_txn1 | after_txn1 | after_effect | after_txn2`; `@n` = the n-th
-  occurrence (default 1). Action: `process.kill(process.pid, "SIGKILL")` (models kill -9; fault suite FS-3/4/7).
+- **`pp-faux`** (D78) is a pi extension that calls `fauxProvider({provider, models: [{id, contextWindow, cost}]})`
+  from pi-ai and registers it with `pi.registerProvider(id, {api, baseUrl, apiKey, models, streamSimple})` (the
+  pattern of pi's regression test 8964), so the per-child `settings.json` default model resolves to it and
+  `get_state.model` is set. `registerFauxProvider` alone is not used: it puts a stream into pi-ai's API registry
+  only. Its `streamSimple` is pp-faux's own, built on `createAssistantMessageEventStream`: it delegates normal steps to
+  the faux core but writes the scripted `usage` and `cost` onto the final `done`/`error` message (pi's faux replaces
+  usage with an estimate and zero cost, `faux.ts:246-287, 513-524`), and implements `hang()` (rejects on
+  `options.signal` abort), `hang_after(n)` (n text deltas, then no bytes until abort), `malformed()` (an event
+  sequence pi rejects; its classification is an S1 result) and `error(status)` (an `errorMessage` text that pi-ai's
+  `isRetryableAssistantError` classifies as that status; S20a relies on it). Every `tool(...)` step passes an
+  explicit `id`, so ids are stable for record → replay and `expect`.
+- **`pp-chaos`** wraps the real provider the same way and injects `hang`/`error` on the Nth request. Both are private
+  workspace packages, never published; a test build adds them with `-e` when `PP_TEST_EXTENSIONS` names them.
+- **Script placement (D78, test builds only; a test-only exception to D24).** `PP_TEST_FAUX_DIR=<dir>` holds one
+  script per owner: `coordinator.json`, `t<seq>.json` (registered by the harness, or by `pp eval` from a scenario).
+  Before every spawn projectd copies the owner's script to `agents/<run>/faux-script.json` and links
+  `agents/<run>/faux-cursor` to the per-owner cursor file `<state>/testing/faux/<owner>/cursor`. pp-faux reads the
+  script lazily from `getAgentDir()` and advances the cursor after each provider call, so a respawn, resume or
+  rotation continues the script where the dead child stopped. `expect(...)` steps are a declarative JSON predicate
+  DSL (`prompt_contains`, `prompt_lists_completed_calls`, `delivered_event_ids`), never JS functions.
+- **Fault points (D78; the only definition: 02 §10 and 06 §2.2 cite this).** `PP_FAULT=<op>:<boundary>[@<n>][:<action>]`,
+  comma-separated. `<op>` = an 02 §7.1 row kind (`dispatch`, `reply`, `thread_start`, `worktree_create`, `admit`,
+  `shell_start`, `report`, `run_end`, `reap`, `files_put`, `push_send`, `snapshot`, `branch_push`, `decision`,
+  `turn_end`); `<boundary>` ∈ `before_txn1 | after_txn1 | after_effect | after_txn2`; `@n` = the
+  n-th occurrence (default 1). `<action>`: `kill` (default: `process.kill(process.pid, "SIGKILL")`, models kill -9;
+  FS-3/4/7), `sqlite_full` (the next store write throws `SQLITE_FULL`, FS-16 and the M5 safe-mode test), `enospc` /
+  `eio` (the effect at that boundary throws `ENOSPC` / `EIO`: `admit:after_txn1` covers agent- and session-dir creation,
+  `worktree_create`, `snapshot` and `files_put` the rest; FS-16).
+- **`PP_BOOT_ID=<str>`** (test builds) overrides the boot-id helper, so T2 can simulate a reboot for FS-7 and S17
+  with `LocalChildHost`.
 
 ### 8.3 Trace export (R-E3)
 
@@ -527,16 +605,20 @@ run's ops. Determinism (R-E13): every limit, `threads.max_running` and `digest.w
 `pp stats` (release) computes 06 §3.1 code metrics over a window, text or `--json`. `pp eval run <scenario|--suite s>
 [--repeats k]`, `compare --base <sha> --cand <sha> --suite <s> --repeats k`, `report`, `export <trial>` (test build):
 a throwaway project and state dir per trial, torn down after, artefact bundle (store, session files, trace) kept.
+Before `pp eval` exists (M2-M5), T2 tests create projects with the test-build helper
+`createTestProject(dir, config)` (`projectd/src/testing`): registry row, state dir, `config.toml` with a faux model
+map.
 
 ### 8.6 Test hooks are impossible in a release install
 
 - One compile-time constant `__PP_TEST__`, set by the bundler (`esbuild --define:__PP_TEST__=false` for release).
-  Every hook (`PP_CLOCK` file driver, `PP_FAULT`, `PP_TEST_EXTENSIONS`, `pp eval`) lives under
+  Every hook (`PP_CLOCK` file driver, `PP_FAULT`, `PP_TEST_EXTENSIONS`, `PP_TEST_FAUX_DIR`, `PP_BOOT_ID`, `pp eval`) lives under
   `src/testing/**` and is imported only inside `if (__PP_TEST__)`, so dead-code elimination removes it from the
   release bundle. Nothing is gated on an env var alone.
 - The published package is built only by the release job; `src/`, `testing/`, `pp-faux`, `pp-chaos` are not in
   `files`. The release build reports `build: "release"` in `hello`, `welcome`, `projectd --build-info` and `pp doctor`.
-- In release, projectd still checks for `PP_CLOCK`, `PP_FAULT`, `PP_TEST_EXTENSIONS` in its env and exits 78
+- In release, projectd still checks for `PP_CLOCK`, `PP_FAULT`, `PP_TEST_EXTENSIONS`, `PP_TEST_FAUX_DIR`, `PP_BOOT_ID`
+  in its env and exits 78
   (`E_CONFIG` "test hook set in a release build") instead of silently ignoring them.
 - **Proof, run on the packed tarball in CI (release blocker):** (1) the file list from `npm pack --dry-run` contains no
   `testing/`, `pp-faux`, `pp-chaos`; (2) the bundle contains 0 occurrences of the sentinel `__pp_test_sentinel__`

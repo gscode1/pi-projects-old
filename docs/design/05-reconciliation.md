@@ -104,15 +104,15 @@ does not go to 04.
 
 ## 4. Merged spike probe list
 
-Fault suite FS-1..10 (consolidated §4.3) is separate: FS-1, 2, 5, 6, 8, 9, 10 → 01; FS-3, 4, 7 → 02 (FS-7 shares the
-reap identity with 03). PRD requirement IDs S1-S5 collide with these probe IDs. prd rev 3 should rename them
+Fault suite FS-1..18 is separate; its normative list is 06 §2.2 (rev 3.2): FS-1, 2, 5, 6, 8, 9, 10 → 01; FS-3, 4, 7 → 02
+(FS-7 shares the reap identity with 03). PRD requirement IDs S1-S5 collide with these probe IDs. prd rev 3 should rename them
 (e.g. `SEC-1..5`).
 
 | ID | Stage (D54) | What | Pass (binary) | Owner doc |
 |---|---|---|---|---|
-| S1 | A | Faux provider: scripted tool calls, hang, malformed stream | 20/20 replay with identical event-type sequence | plan (harness) |
+| S1 | A | Faux provider (pp-faux via `pi.registerProvider` with its own stream, D78): scripted tool calls, usage, hang, `hang_after`, malformed stream, `error(status)` | 20/20 replay with identical event-type sequence; scripted usage and cost appear unchanged in `turn_end` and `get_session_stats` | plan (harness) |
 | S2 | A | `prompt`/`steer`/`clear_queue`/`abort`/`agent_before_settle` appended `custom_message`, prompt to idle child | each behaviour confirmed by script; nudge continues once | 01 §3.5, §4 (03 §2.2 uses) |
-| S3 | A | Terminating batch: sibling blocked with `terminate:true`; batch visible in `tool_call` | run ends after batch 20/20; no side effect after terminal tool | 03 §2.2 (01 §4 rule) |
+| S3 | A | Terminating batch: sibling blocked with `terminate:true`; batch visible in `tool_call`; variants with an invalid-args and an unknown-tool sibling | run ends after batch 20/20 (variants: at settle, report accepted once); no side effect after terminal tool | 03 §2.2 (01 §4 rule) |
 | S4 | B | Concurrent tools, one hung | `open_tools` flags the hung call at the limit 10/10 | 01 §3.1 |
 | S5 | A | Prompt preflight failure (no model, no auth, extension throw) | `success:false`, no `agent_start`, class correct 5/5 | 01 T5/T6 |
 | S6 | B | Hung provider: `clear_queue` + `abort` | settles or killed within 30 s 10/10 | 01 §3.5 |
@@ -137,8 +137,8 @@ reap identity with 03). PRD requirement IDs S1-S5 collide with these probe IDs. 
 | S18 | B | 3 concurrent children for 30 min | 0 protocol errors; 0 leaked pgids; RSS under ADR budget; spawn → `agent_start` p95 < 3 s | 01 §3.2 (start window); plan (budget) |
 | S19 | B | One real-model smoke: message → thread → report → reply | completes once | plan |
 | S20 | B | Span event names for retry/compaction; does hidden thinking emit events (D19) | names identified in 5/5 forced spans; thinking-event cadence recorded | 01 §3.2 |
-| S21 | B | Raw `toolCall.arguments` in `message_end` differ from coerced params and arrive before the agent-stream `req` | 10/10 observable first | 03 §2.4 |
-| S22 | A | Async extension factory blocks session start until `welcome` | no prompt accepted before `welcome`, 10/10 | 03 §2 |
+| S21 | B | Raw `toolCall.arguments` in `message_end` differ from coerced params and arrive before the agent-stream `req` | 10/10 observable first (fallback: the package forwards raw args from its cached `message_end`, D81) | 03 §2.4 |
+| S22 | A | Async extension factory blocks session start until `welcome`; `ready` from `session_start` carries the active tools (D60); projectd killed before `welcome` → child gone in 5 s | no prompt accepted before `welcome`, `ready` set equals `--tools`, 10/10 | 03 §2 |
 
 Rev 3.1 (Fable, D54): **29 probes**, 14 in stage A (the gate for M2: the probes that can change the architecture)
 and 15 in stage B (each is the first test of its owning issue in plan.md). S10c, S10d and S10e are dropped with the
