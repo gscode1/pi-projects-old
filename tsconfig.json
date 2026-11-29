@@ -1,0 +1,10 @@
+{
+  "files": [],
+  "references": [
+    { "path": "packages/protocol" },
+    { "path": "packages/projectd" },
+    { "path": "packages/pi-package" },
+    { "path": "packages/cli" },
+    { "path": "tsconfig.tools.json" }
+  ]
+}

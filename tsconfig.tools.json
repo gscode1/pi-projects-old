@@ -1,0 +1,7 @@
+{
+  "extends": "./tsconfig.base.json",
+  "compilerOptions": {
+    "tsBuildInfoFile": "node_modules/.cache/tsbuildinfo-tools"
+  },
+  "include": ["vitest.config.ts", "test", "types"]
+}

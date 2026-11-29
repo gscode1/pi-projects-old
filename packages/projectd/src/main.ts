@@ -1,0 +1,212 @@
+// `projectd` entry point (04 §5 `projectd` CLI; 02 §4 startup order). Exit codes: 0 clean, 70 internal fatal,
+// 75 already running, 78 config invalid, unknown project, downgrade refused, or a test hook in a release build.
+
+import { existsSync } from "node:fs";
+import { realClock } from "./clock/index.ts";
+import { ConfigError, defaultsSnapshot, type EffectiveConfig, loadConfig } from "./config/load.ts";
+import { NO_PRICES } from "./config/prices.ts";
+import { installCrashHandlers } from "./log/crash.ts";
+import { type Level, Logger, safe, type LogSink } from "./log/logger.ts";
+import { FileSink, StderrSink, writeCrashFile } from "./log/sinks.ts";
+import { osBootId, processStartMs } from "./os/proc.ts";
+import { type Db, openProjectDb, StoreOpenError } from "./store/db.ts";
+import { dataRoot, ensureStateDirs, type Env, globalConfigFile, isProjectId, statePaths } from "./store/layout.ts";
+import { acquireInstanceLock, releaseInstanceLock } from "./store/lock.ts";
+import { readLockHolder, recordBoot, recordCleanStop } from "./startup.ts";
+import { BUILD, PI_PIN, PKG_VERSION } from "./version.ts";
+
+export const EXIT = { ok: 0, internal: 70, running: 75, config: 78 } as const;
+
+/** Test hooks that a release build refuses instead of ignoring (04 §8.6, D53). */
+export const TEST_HOOK_ENV = ["PP_CLOCK", "PP_FAULT", "PP_TEST_EXTENSIONS", "PP_TEST_FAUX_DIR", "PP_BOOT_ID"] as const;
+
+interface Args {
+  project?: string;
+  printDefaults: boolean;
+  buildInfo: boolean;
+  logLevel?: string;
+  socket?: string;
+}
+
+function parseArgs(argv: readonly string[]): Args | string {
+  const args: Args = { printDefaults: false, buildInfo: false };
+  for (let i = 0; i < argv.length; i++) {
+    const a = argv[i] ?? "";
+    const [flag, inline] =
+      a.startsWith("--") && a.includes("=")
+        ? [a.slice(0, a.indexOf("=")), a.slice(a.indexOf("=") + 1)]
+        : [a, undefined];
+    const value = (): string | undefined => inline ?? argv[++i];
+    switch (flag) {
+      case "--print-defaults":
+        args.printDefaults = true;
+        break;
+      case "--build-info":
+        args.buildInfo = true;
+        break;
+      case "--project":
+      case "--log-level":
+      case "--socket": {
+        const v = value();
+        if (v === undefined || v === "") return `${flag} needs a value`;
+        if (flag === "--project") args.project = v;
+        else if (flag === "--log-level") args.logLevel = v;
+        else args.socket = v;
+        break;
+      }
+      default:
+        return `unknown argument ${JSON.stringify(a)}`;
+    }
+  }
+  return args;
+}
+
+const out = (text: string) => process.stdout.write(text + "\n");
+const err = (text: string) => process.stderr.write(`projectd: ${text}\n`);
+
+export async function main(argv: readonly string[], env: Env): Promise<number> {
+  if (!__PP_TEST__) {
+    const set = TEST_HOOK_ENV.filter((k) => env[k] !== undefined);
+    if (set.length > 0) {
+      err(`E_CONFIG: test hook set in a release build: ${set.join(", ")}`);
+      return EXIT.config;
+    }
+  }
+  let bootIdOverride: string | undefined;
+  if (__PP_TEST__) {
+    const { readTestHooks } = await import("./testing/hooks.ts");
+    bootIdOverride = readTestHooks(env).bootId;
+  }
+
+  const args = parseArgs(argv);
+  if (typeof args === "string") {
+    err(`${args}; usage: projectd --project <id> | --print-defaults | --build-info`);
+    return EXIT.config;
+  }
+  if (args.buildInfo) {
+    out(JSON.stringify({ build: BUILD, test_hooks: __PP_TEST__, pkg_version: PKG_VERSION, pi_version: PI_PIN }));
+    return EXIT.ok;
+  }
+  if (args.printDefaults) {
+    out(JSON.stringify(defaultsSnapshot(), null, 2));
+    return EXIT.ok;
+  }
+  if (args.project === undefined || !isProjectId(args.project)) {
+    err("--project <id> is required");
+    return EXIT.config;
+  }
+
+  const clock = realClock;
+  const paths = statePaths(dataRoot(env), args.project);
+  if (!existsSync(paths.stateDir)) {
+    err(`unknown project ${args.project}: no state dir ${paths.stateDir} (run pp init)`);
+    return EXIT.config;
+  }
+  ensureStateDirs(paths);
+
+  // Step 1: instance lock (02 §6.2).
+  if (!acquireInstanceLock(paths.stateDir).ok) {
+    const holder = readLockHolder(paths.projectDb);
+    err(holder ? `already running (pid ${holder.pid}, started ${holder.startedAt})` : "already running");
+    return EXIT.running;
+  }
+
+  // Step 2: open the store, migrate (backup first), refuse a downgrade.
+  let db: Db;
+  try {
+    db = openProjectDb(paths.projectDb, paths.backups, clock).db;
+  } catch (e) {
+    if (e instanceof StoreOpenError) {
+      err(`store: ${e.message}`);
+      return e.kind === "downgrade" ? EXIT.config : EXIT.internal;
+    }
+    throw e;
+  }
+
+  let config: EffectiveConfig;
+  try {
+    const settings = db.prepare("SELECT key, value FROM settings").all() as { key: string; value: string }[];
+    const flags = args.logLevel === undefined ? undefined : { "log.level": args.logLevel };
+    config = loadConfig({
+      globalFile: globalConfigFile(env),
+      projectFile: paths.configToml,
+      settings,
+      env,
+      ...(flags ? { flags } : {}),
+      // pi's catalog is wired in with LocalChildHost (M2-1); until then every model needs token caps (fail closed).
+      prices: NO_PRICES,
+    });
+  } catch (e) {
+    if (e instanceof ConfigError) {
+      for (const i of e.issues) err(`invalid config: ${i.where}: ${i.key}: ${i.reason}`);
+      db.close();
+      return EXIT.config;
+    }
+    throw e;
+  }
+
+  const bootId = bootIdOverride ?? osBootId();
+  const sinks: LogSink[] = [
+    new FileSink(paths.projectdLog, {
+      maxBytes: config.sizeBytes("log.max_bytes"),
+      keep: config.number("log.keep"),
+    }),
+  ];
+  if (!process.stderr.isTTY) sinks.push(new StderrSink());
+  const logger: Logger = new Logger({
+    clock,
+    level: config.string("log.level") as Level,
+    sinks,
+    pid: process.pid,
+    bootId,
+    component: "projectd",
+    correlation: { project_id: args.project },
+    onFatal: () => writeCrashFile(paths.logs, clock.wallMs(), logger.ring),
+  });
+  installCrashHandlers(logger);
+
+  // Listen before the boot row is visible, so a SIGTERM right after `started` is a clean stop, never the default
+  // signal action.
+  const stopSignal = new Promise<NodeJS.Signals>((resolve) => {
+    process.once("SIGTERM", resolve);
+    process.once("SIGINT", resolve);
+  });
+  // Nothing else holds the event loop open until the tick and sockets exist (later milestones).
+  const keepAlive = setInterval(() => undefined, 1 << 30);
+
+  // Step 3: boot row; a crash start counts toward safe mode.
+  const boot = recordBoot(
+    db,
+    clock,
+    {
+      pid: process.pid,
+      pidStart: processStartMs(process.pid) ?? clock.wallMs(),
+      osBootId: bootId,
+      pkgVersion: PKG_VERSION,
+      piVersion: PI_PIN,
+    },
+    { crashStarts: config.number("safe.crash_starts"), crashWindowMs: config.durationMs("safe.crash_window") },
+  );
+  logger.info("started", {
+    boot: boot.bootId,
+    crash_start: boot.crashStart,
+    enter_safe: boot.enterSafe,
+    build: safe(BUILD),
+  });
+
+  const signal = await stopSignal;
+  clearInterval(keepAlive);
+  logger.info("stopping", { signal: safe(signal) });
+  recordCleanStop(db, clock, boot.bootId);
+  db.close();
+  releaseInstanceLock(); // last (04 §7.4)
+  return EXIT.ok;
+}
+
+main(process.argv.slice(2), process.env).then(
+  (code) => process.exit(code),
+  (e: unknown) => {
+    err(`fatal: ${e instanceof Error ? (e.stack ?? e.message) : String(e)}`);
+    process.exit(EXIT.internal);
+  },
+);

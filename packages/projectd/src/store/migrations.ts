@@ -1,0 +1,19 @@
+// Forward-only migrations (02 §6.4, 04 §7.5): `migrations/NNNN-<name>.sql`, optionally with a synchronous `up(db)`
+// for data fixes that runs in the same transaction. The SQL is embedded at build time.
+
+import type Database from "better-sqlite3";
+import projectV1 from "../../migrations/0001-init.sql?raw";
+import indexV1 from "../../migrations/index/0001-init.sql?raw";
+
+export interface Migration {
+  version: number;
+  name: string;
+  sql: string;
+  up?: (db: Database.Database) => void;
+}
+
+/** project.db, in version order; version N sets `user_version = N`. */
+export const PROJECT_MIGRATIONS: readonly Migration[] = [{ version: 1, name: "init", sql: projectV1 }];
+
+/** index.db (02 §6.1 registry), versioned the same way. */
+export const INDEX_MIGRATIONS: readonly Migration[] = [{ version: 1, name: "init", sql: indexV1 }];

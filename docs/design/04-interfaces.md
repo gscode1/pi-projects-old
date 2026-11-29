@@ -10,7 +10,7 @@ requirements come from `06-evals.md` §7 (R-E1..R-E13). "MUST" items are testabl
 ## 0. Conventions and glossary (P60)
 
 - Wire names are `snake_case` everywhere (`source_event_id`, never `sourceEventId`). Times on the wire are UTC epoch ms
-  (`*_at`); durations in config are strings `^\d+(ms|s|m|h|d)$`; money in config is USD (float), stored as micros.
+  (`*_at`); durations in config are strings `^\d+(ms|s|m|h|d)$`, sizes `^\d+(B|KiB|MiB|GiB)$`; money in config is USD (float), stored as micros.
 - Ids: ULIDs (`events`, `messages`, `operations`, `decisions`, `thread_runs` = `run_id` = run token), thread ids `t<seq>`.
   The CLI accepts any unique prefix of ≥ 6 characters of a ULID, and `t<seq>` or `<seq>` for threads.
 
@@ -335,9 +335,12 @@ marked (ro) fall back to opening `project.db` read-only when the socket is unrea
 | `pp eval` | `run \| compare \| report \| export` | test builds only (§8.6); release: exit 2 "test build required" |
 
 **`projectd` CLI** (started by `pp`, the service unit or a test harness; not an operator command):
-`projectd --project <id>` runs the daemon (02 §4 startup order); `projectd --print-defaults` prints the §6 defaults
-table as JSON and exits 0 (`pp config show --defaults` prints the same values); `projectd --build-info` prints
-`{"build", "test_hooks", "pkg_version", "pi_version"}` and exits 0 (§8.6). Unknown flags → exit 78.
+`projectd --project <id>` runs the daemon (02 §4 startup order; also takes `--log-level` and `--socket`, §6);
+`projectd --print-defaults` prints the §6 defaults table as one flat JSON object `{"<dotted key>": default}`, sorted by
+key, with `null` for a key that has no static default (required, unset or derived at load), and exits 0
+(`pp config show --defaults` prints the same values); `projectd --build-info` prints
+`{"build", "test_hooks", "pkg_version", "pi_version"}` and exits 0 (§8.6). Unknown flags, a missing `--project` and a
+project without a state dir → exit 78.
 
 **Exit codes:** 0 ok; 1 error (generic, `E_INTERNAL`); 2 usage error, not in a project, or unavailable in this build;
 3 projectd unreachable or did not start in 10 s; 4 not found; 5 rejected by state or conflict (`E_STATE`,
@@ -364,9 +367,11 @@ Test-only env (`PP_CLOCK`, `PP_FAULT`) is §8.
 
 **Validation:** one TypeBox schema with these defaults, checked at projectd start (invalid → exit 78 naming file, key and
 reason), on `reload` (invalid → keep the old config, `E_CONFIG`), and by `pp config validate`. Unknown keys are errors
-(with a did-you-mean). Cross-field rules: a mapped model with no price requires `cost.project_token_cap` and
-`cost.thread_token_cap` (D7); `cost.operator_reserve_tokens` is required whenever `cost.project_token_cap` is set (D72); `limits.<t>.checkpoint_lead < deadline`; `cost.thread_cap ≤
-cost.project_cap`; `bash.default_timeout ≤ per_tool − 1m`. Reload column: `live` = next use, `spawn` = next child,
+(with a did-you-mean). Cross-field rules: a mapped or allowed model (`models.default.*`,
+`models.allowed.*`) with no price or a $0 price requires `cost.project_token_cap` and `cost.thread_token_cap` (D7); `cost.operator_reserve_tokens` is required whenever `cost.project_token_cap` is set (D72), and
+defaults to 5 % of it (rounded down, at least 1); `limits.<t>.checkpoint_lead < deadline`; `cost.thread_cap ≤
+cost.project_cap`; `bash.default_timeout ≤ limits.code.per_tool − 1m` (only `code` threads run bash, 03 §2.3). A
+`[limits.idle_factor]` table merges over the default field by field. Reload column: `live` = next use, `spawn` = next child,
 `restart` = projectd restart. `pp config show --defaults` prints this table.
 
 | Key | Default | Reload | Source |
