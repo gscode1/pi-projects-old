@@ -2,7 +2,7 @@
 // Only the methods M3 serves are typed here; later milestones add theirs next to them (additive minors, 04 §2).
 
 import Type, { type Static } from "typebox";
-import type { MessageView, StatusView } from "./tools/views.ts";
+import { DecisionStatus, type DecisionView, type MessageView, type StatusView } from "./tools/views.ts";
 
 /** `"m:<message ULID>"`, opaque to clients (D26). */
 export const CURSOR_PATTERN = "^m:[0-9A-HJKMNP-TV-Z]{26}$";
@@ -45,12 +45,37 @@ export interface DaemonStopResult {
   stopping: true;
 }
 
+export const DecisionsListParams = Type.Object({ status: Type.Optional(DecisionStatus) });
+export type DecisionsListParams = Static<typeof DecisionsListParams>;
+
+export interface DecisionsListResult {
+  decisions: DecisionView[];
+}
+
+export const DecisionAnswerParams = Type.Object({
+  decision_id: Type.String({ pattern: "^[0-9A-HJKMNP-TV-Z]{26}$" }),
+  /** Index into the card's options (0-based). */
+  option: Type.Integer({ minimum: 0, maximum: 4 }),
+  /** The re-brief or answer text a projectd card option needs (01 §1.6, D66); kept as a note on other options. */
+  text: Type.Optional(Type.String({ minLength: 1, maxLength: 8000 })),
+});
+export type DecisionAnswerParams = Static<typeof DecisionAnswerParams>;
+
+export interface DecisionAnswerResult {
+  /** `resolved`: this call answered the card. The others lost the CAS and change nothing (01 §1.5, P4; D121). */
+  status: "resolved" | "already_resolved" | "cancelled";
+  /** "answered: <option>", "already answered at <time>: <option>", "thread cancelled at <time>". */
+  note: string;
+}
+
 /** Params and result per typed method, for `pp/client`'s typed calls. */
 export interface OpMethods {
   status: { params: StatusParams; result: StatusView };
   "message.send": { params: MessageSendParams; result: MessageSendResult };
   "replies.pull": { params: RepliesPullParams; result: RepliesPullResult };
   "daemon.stop": { params: DaemonStopParams; result: DaemonStopResult };
+  "decisions.list": { params: DecisionsListParams; result: DecisionsListResult };
+  "decision.answer": { params: DecisionAnswerParams; result: DecisionAnswerResult };
 }
 export type OpMethodName = keyof OpMethods;
 
