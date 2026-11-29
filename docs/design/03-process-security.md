@@ -354,15 +354,23 @@ still has `leader_start`. If the leader is gone (same boot), the check "every re
 projectd a leaderless group may be signalled by `killTree` (run end, cancel or ladder step) only when all of these hold
 at signal time (D70): (a) the row was registered by this daemon boot and every tick poll since (`kill(-pgid,0)`, time
 stored as `child_pgids.last_seen_at`) found it non-empty, with no `int.gap` in between; (b) no process with
-`pid == pgid` exists, or it has the recorded `leader_start`; (c) every member has `sid == pgid`; (d) at least one member
-started at or before `last_seen_at`. (a)-(d) prove the group is the registered one (a session holds only descendants
-of its creator, so a reused pgid has no member older than the last poll). If (b), (c) or (d) fails, nothing is
-signalled and the row becomes `exited` with audit `pgid_reused` (the registered group is gone; it does not hold the slot
-and is not `unkillable`). If members cannot be enumerated (macOS `ps` failure), the row is treated as historical:
-`stale`, never signalled. macOS `ps` reports no session id (`sess` is 0), so (c) cannot be shown there and a
-leaderless group is `stale` and never signalled by projectd on macOS (D4 gap; the package's own EOF/exit kill and a
-group whose leader is still alive are unaffected). `ChildHost.signal` returns `identity_mismatch` for (b)-(d)
-failing (→ `exited`, `pgid_reused`) and `unverifiable` for a historical or non-enumerable group (→ `stale`). For
+`pid == pgid` exists, or it has the recorded `leader_start`; (c) every member has sid == pgid; on macOS, where `ps`
+reports no session id, (c-mac) instead: at least one current member is a *trusted member*, i.e. its (pid, start time)
+was recorded in this boot by a tick poll of this pgid that was itself verified (the leader was alive with the recorded
+start time, or that poll contained a trusted member), and that poll's wall-clock second was strictly later than the
+member's start second; (d) at least one member started at or before `last_seen_at`. (a)-(d) prove the group is the
+registered one (a session holds only descendants of its creator, so a reused pgid has no member older than the last
+poll). (c-mac) holds for the same reason: a process alive in the group at a verified poll and still in it now means the
+group never emptied, so the pgid was not reused; a member that called `setsid` has pid == pgid and (b) rejects it. The
+strict-second rule covers pid reuse within `ps -o lstart`'s 1 s resolution. The tick poll is
+`ChildHost.pollGroup` for shell rows and `ChildHost.isAlive` for the pi group; the trusted-member set is in memory
+only, per boot (no store change), dropped when a poll finds the group empty or cannot verify it, and cleared on
+`int.gap` (`ChildHost.forgetObservations`). If (b), (c) or (d) fails, nothing is signalled and the row becomes
+`exited` with audit `pgid_reused` (the registered group is gone; it does not hold the slot and is not `unkillable`).
+If members cannot be enumerated (macOS `ps` failure) or (c-mac) cannot be shown (no trusted member survives), the
+proof is missing, not failed: the row is treated as historical, `stale`, never signalled, with the operator notice.
+`ChildHost.signal` returns `identity_mismatch` for (b)-(d) failing (→ `exited`, `pgid_reused`) and `unverifiable`
+for a historical or non-enumerable group or a missing (c-mac) (→ `stale`). For
 the pi group itself, (a) is the host's own observation: it saw the leader exit and uses that time as `last_seen_at`. For a **historical** leaderless group (found at startup, or after a gap in observation) projectd never
 signals it: the row becomes `stale`, audit `stale_pgid`, and one operator notice per startup lists all such groups
 [S17]. On Linux the cgroup scope (§4.3) is the real containment: killing the scope needs no pgid proof.

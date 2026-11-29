@@ -275,7 +275,9 @@ interface ChildHost {
   killTree(id: ChildIdentity, shells: ShellGroup[], opts: { graceMs: number }): Promise<void>;  // D38, 03 §4.2 4a-4c
   reap(id: ChildIdentity, shells: ShellGroup[], opts: { timeoutMs: number }): Promise<{ confirmed: boolean;
     survivors: number[] }>;                                // resolves confirmed only per 02 §3 "confirmed reap"
-  isAlive(id: ChildIdentity): Promise<boolean>;
+  isAlive(id: ChildIdentity): Promise<boolean>;            // each tick; on macOS also a D70 (c-mac) poll
+  pollGroup(group: ShellGroup): Promise<boolean>;         // tick poll of an alive shell row: non-empty; (c-mac) record
+  forgetObservations(): void;                             // int.gap: drop every D70 (c-mac) trusted member
   describeGroup(pid: number): Promise<ShellGroup | null>; // leader start + boot id, used at shell_start
   scanOrphans(agentsDir: string): Promise<{ runId: string; identity: ChildIdentity }[]>;  // best effort, 03 §1.1
 }
