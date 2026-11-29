@@ -18,6 +18,12 @@ describe("createTestProject", () => {
       });
     });
     expect(paths[0]).not.toBe(paths[1]);
-    for (const p of paths) expect(p.startsWith("/tmp/pp-")).toBe(false); // not the shared fallback
+    const shared = operatorSocketPath({
+      platform: process.platform,
+      env: {},
+      uid: process.getuid?.() ?? 0,
+      projectId: "t2",
+    });
+    for (const p of paths) expect(p).not.toBe(shared); // not the shared fallback
   });
 });
