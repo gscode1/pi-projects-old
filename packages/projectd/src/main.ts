@@ -15,8 +15,12 @@ import { PI_CATALOG_PRICES } from "./config/pi-catalog.ts";
 import { type EnvInput, operatorPiAgentDir, PiPinError, piEntry, resolvePiRoot } from "./host/launch.ts";
 import { LocalChildHost } from "./host/local.ts";
 import type { TestSpawnHooks } from "./host/spawn-spec.ts";
+import type { SpawnResult } from "./host/types.ts";
 import { CoordinatorActor } from "./coord/actor.ts";
 import { reconcileFilesPuts, sweepFilesTmp } from "./files/recover.ts";
+import { interimRunEnd } from "./thread/run-end.ts";
+import { ThreadScheduler } from "./thread/scheduler.ts";
+import { webFetchLimits } from "./webfetch/handler.ts";
 import { ensureProjectRow, recoverCoordinator } from "./coord/recover.ts";
 import { installCrashHandlers } from "./log/crash.ts";
 import { type Level, Logger, safe, type LogSink } from "./log/logger.ts";
@@ -253,6 +257,7 @@ export async function main(argv: readonly string[], env: Env): Promise<number> {
   const host = new LocalChildHost({ entry: piEntry(piRoot), clock, bootId: () => bootId });
   const shells = new ShellRegistry({ db, txns, clock, host });
   let coordinator: CoordinatorActor | undefined;
+  let threads: ThreadScheduler | undefined;
 
   // The tick (01 §3.1, §6): gap detection, the shell-group poll (D70) and the coordinator's rungs and deliveries. It
   // also holds the event loop open. Under PP_CLOCK the harness's lines drive it instead of real time (04 §8.1).
@@ -332,6 +337,25 @@ export async function main(argv: readonly string[], env: Env): Promise<number> {
       authSource: config.string("auth.source") === "env" ? "env" : "auth.json",
       authEnvKeys: config.get("auth.env_keys") as string[],
     };
+    const spawn = {
+      piAgentDir: operatorPiAgentDir(env),
+      // 04 §7.5: the package ships next to this bundle, at `dist/package/`.
+      ppPackage: fileURLToPath(new URL("./package/index.js", import.meta.url)),
+      processEnv: env,
+      auth,
+      ...(testSpawn === undefined ? {} : { test: testSpawn }),
+    };
+    const makeBackend = (res: SpawnResult, runId: string) =>
+      new RpcBackend({
+        child: res,
+        clock,
+        rpcLog: join(paths.logs, `rpc-${runId}.jsonl`),
+        stderrLog: {
+          path: join(paths.logs, `child-${runId}.stderr`),
+          maxBytes: config.sizeBytes("log.child_max_bytes"),
+        },
+      });
+    const expect = { pkgVersion: PKG_VERSION, piVersion: PI_PIN, build: BUILD } as const;
     coordinator = new CoordinatorActor({
       db,
       txns,
@@ -343,29 +367,34 @@ export async function main(argv: readonly string[], env: Env): Promise<number> {
       paths,
       root: projectRow.root,
       bootId: boot.bootId,
-      spawn: {
-        piAgentDir: operatorPiAgentDir(env),
-        // 04 §7.5: the package ships next to this bundle, at `dist/package/`.
-        ppPackage: fileURLToPath(new URL("./package/index.js", import.meta.url)),
-        processEnv: env,
-        auth,
-        ...(testSpawn === undefined ? {} : { test: testSpawn }),
-      },
-      makeBackend: (res, runId) =>
-        new RpcBackend({
-          child: res,
-          clock,
-          rpcLog: join(paths.logs, `rpc-${runId}.jsonl`),
-          stderrLog: {
-            path: join(paths.logs, `child-${runId}.stderr`),
-            maxBytes: config.sizeBytes("log.child_max_bytes"),
-          },
-        }),
-      expect: { pkgVersion: PKG_VERSION, piVersion: PI_PIN, build: BUILD },
+      spawn,
+      makeBackend,
+      expect,
       onOutbound: () => opsock.notifyOutbound(),
       log: logger.child("coordinator"),
     });
     coordinator.kick();
+    // Threads (01 §1): admitted on each tick and on every reap; tools and outcomes register into these seams (M4).
+    threads = new ThreadScheduler({
+      db,
+      txns,
+      clock,
+      ids,
+      config,
+      host,
+      paths,
+      bootId: boot.bootId,
+      spawn,
+      makeBackend,
+      expect,
+      shells,
+      ops,
+      webFetch: { limits: webFetchLimits(() => config) },
+      runEnd: interimRunEnd,
+      onOutbound: () => opsock.notifyOutbound(),
+      log: logger.child("threads"),
+    });
+    threads.kick();
   } else {
     logger.info("coordinator.disabled", { registered, safe: boot.enterSafe });
   }
@@ -375,12 +404,14 @@ export async function main(argv: readonly string[], env: Env): Promise<number> {
     onTick();
     void shells.poll();
     coordinator?.tick();
+    threads?.tick();
     opsock.notifyOutbound();
   });
 
   const signal = await stopSignal;
   stopTicks();
   logger.info("stopping", { signal: safe(signal) });
+  await threads?.stop();
   await coordinator?.stop();
   await opsock.close();
   recordCleanStop(db, clock, boot.bootId);

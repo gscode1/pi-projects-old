@@ -11,7 +11,7 @@
 // recovery are M5 (D97).
 
 import { existsSync, readFileSync } from "node:fs";
-import { parseDuration, type Payload, ROLE_TOOLS } from "@pp/protocol";
+import { parseDuration, type Payload } from "@pp/protocol";
 import { AgentChannel } from "../agent/channel.ts";
 import type { HandshakeExpect, HandshakeResult, WelcomeBody } from "../agent/handshake.ts";
 import { type LaunchContract, launchContract, launchHandshake } from "../agent/launch-check.ts";
@@ -25,7 +25,7 @@ import type { EffectiveConfig } from "../config/load.ts";
 import { loadMemory } from "../coord/context.ts";
 import { loadPromptEvents } from "../coord/prompt.ts";
 import type { ToolRun } from "../coord/tools.ts";
-import type { EnvInput } from "../host/launch.ts";
+import { type EnvInput, packageToolsFor } from "../host/launch.ts";
 import { prepareSpawn, type TestSpawnHooks } from "../host/spawn-spec.ts";
 import type { ChildHost, ChildIdentity, ExitInfo, SpawnResult } from "../host/types.ts";
 import type { IdGen } from "../ids.ts";
@@ -278,7 +278,7 @@ export class ThreadActor {
         repoContext: readRepoContext(a.cwd, a.cwd, config.sizeBytes("threads.repo_context_max")),
         nowMs: clock.wallMs(),
       }),
-      tool_names: [...ROLE_TOOLS[a.type]],
+      tool_names: packageToolsFor(a.type),
     };
     const handshake = this.d.handshake ?? launchHandshake;
     void handshake(child.channel, backend, this.d.expect, welcome, contract, { signal: child.handshake.signal }).then(
