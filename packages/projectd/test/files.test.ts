@@ -6,7 +6,7 @@ import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, symlinkSync
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { PpError, type ToolArgs } from "@pp/protocol";
-import type { ChildRequest } from "../src/agent/channel.ts";
+import type { ChildRequest, RequestOutcome } from "../src/agent/channel.ts";
 import { sha256Hex } from "../src/canonical.ts";
 import { CoordinatorTools, type ToolRun } from "../src/coord/tools.ts";
 import { checklistSet, readChecklist } from "../src/files/checklist.ts";
@@ -303,7 +303,7 @@ describe("registration per role (03 §2.3)", () => {
     let n = 0;
     const call = (m: string, args: unknown) => {
       const p: ChildRequest["p"] = { tool_call_id: `c${++n}`, args };
-      return tools.handle({ id: n, m, p });
+      return tools.handle({ id: n, m, p }) as RequestOutcome;
     };
     expect(call("files_list", {})).toMatchObject({
       ok: true,

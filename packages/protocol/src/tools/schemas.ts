@@ -89,6 +89,8 @@ export const ThreadReadResult = Result({
   reports: Type.Array(ReportView),
   obligations: Type.Array(ObligationView),
   workspace: WorkspaceView,
+  /** With `include_brief` (D117). */
+  brief: Type.Optional(Type.String()),
 });
 
 export const ThreadListArgs = Args({

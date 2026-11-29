@@ -690,7 +690,7 @@ the same PR. † = no writer yet: the `detail` shown is the target shape, and th
 | Action | Subject | `detail` | Written by |
 |---|---|---|---|
 | `run_stamp` | run id | `{pkg_version, pkg_sha, pi_version, build, role_prompt_hash, prompt_hashes, instructions_hash, model, thinking, limits_snapshot_hash, config_revision}` (04 §7.3); `pkg_sha`, `role_prompt_hash` and `instructions_hash` may be `null`, `prompt_hashes` is `{<prompt file>: sha256}` (empty until M3-9) | T-spawn |
-| `state.thread`, `state.run`, `state.coordinator` | thread id / run id / `coordinator` | `{from, to, cause}` | every transition |
+| `state.thread`, `state.run`, `state.coordinator` | thread id / run id / `coordinator` | `{from, to, cause}`; T1 has `from: "none"` | every transition |
 | `wd.<rung>` | thread id or `coordinator` | `{successor, …rung inputs}` | the actor, when a rung fires |
 | `op_replay` | — | `{scope, tool}` (`op_id`, `run_gen` columns) | an identical repeat answered from the stored result (§2) |
 | `op_uncertain` | — | `{reason}` (`op_id` column) | an operation marked `uncertain`, with its operator notice (§1.5) |
@@ -722,6 +722,11 @@ the same PR. † = no writer yet: the `detail` shown is the target shape, and th
 | `branch_pushed` | thread id | `{remote, branch, sha}` (`op_id` = `branch_push`) | branch push Txn 2, or the reconciler proving it done (§4 step 6, D69) |
 | `workspace_removed` | thread id | — (`op_id` = `worktree_remove`) | remove Txn 2 (§5, T27) |
 | `retention_close` | thread id | — | `tm.retention` closing a thread (01 T27, D102) |
+| `model_override` | thread id | `{model, default}` (`op_id` = `thread_start`) | `thread_start` with a `model` other than the type default (04 §1.3, P66) |
+| `start_budget_posted`, `start_budget_refused` | — | `{count, limit, until}` | a `thread_start` refused by `threads.starts_per_24h`; `_posted` when it also posted the operator notice (01 T1, D118) |
+| `thread_restart` | thread id | `{reason, from, decision_id?}` (`op_id`, `run_gen` columns) | `thread_restart` (01 T17, T25) |
+| `thread_cancel` | thread id | `{reason, from}` (`op_id`, `run_gen` columns) | `thread_cancel` (01 T24, D117) |
+| `thread_close` | thread id | — (`op_id`, `run_gen` columns) | `thread_close` (01 T27, D47) |
 | `run_forget` † | run id | `{reason, message_id}` | `pp run forget` (04 §2) |
 | `compaction_blocked` † | run id | `{reason}` | agent channel (03 §2.2) |
 | `terminal_reject`, `nudge_fired`, `fetch_to_shell` † | run id | `{tool_call_id?}` (`fetch_to_shell`: `{tool_call_id?, command_hash, host}`, `host` null unless a plain host name; the first per thread also posts to the operator, D74) | `run_label` frames (04 §2, R-E11) |
