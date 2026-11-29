@@ -495,8 +495,9 @@ Shape everywhere: `{code, message, retryable, details?}`. "Retry" = may the same
 ### 7.3 Version stamps (R-E10)
 
 At T-spawn projectd writes audit `run_stamp` (subject `run_id`) with `{pkg_version, pkg_sha, pi_version, build,
-role_prompt_hash, instructions_hash, model, thinking, limits_snapshot_hash, config_revision}`; the limits snapshot is
-stored once per hash in `meta` (`limits:<hash>`). `usage` rows join to it via `dispatches → thread_runs`, which gives
+role_prompt_hash, prompt_hashes, instructions_hash, model, thinking, limits_snapshot_hash, config_revision}`
+(`prompt_hashes`: sha256 per prompt file, filled by M3-9; D84); the limits snapshot is stored once per hash in `meta`
+(`limits:<hash>`, canonical JSON with sorted keys). Writer: `writeRunStamp` in `projectd/src/trace/stamp.ts`. `usage` rows join to it via `dispatches → thread_runs`, which gives
 model per usage row (R-E5) without a new column (each child has one model).
 
 ### 7.4 Supervision: one heartbeat watchdog (P23 part, D50)
@@ -610,7 +611,10 @@ op_id?, attributes}`. `name` values: `rpc.<type>` (from `logs/rpc-*.jsonl`), `st
 `state.coordinator` (`{from, to, cause}`), `wd.<rung>`, `op.<tool>` (`{status, class, replayed}`), `event.<status>`,
 `message.out` (`{kind}`), `outbox.<status>`, `usage` (`{input_tokens, output_tokens, cache_tokens, cost_micros,
 model}`), `audit.<action>`. Field names follow OTLP log conventions (`time_unix_nano`, `attributes`). The per-kind
-attribute list is 02's event-schema appendix (R-E4); a breaking change bumps `schema_version`.
+attribute list, the tie order within a millisecond and the audit conventions behind `state.*`, `wd.*` and replayed
+`op.*` are 02's event-schema appendix (02 §12, R-E4, D84); a breaking change bumps `schema_version`. `seq` is the
+record's position in the export and `time_unix_nano` a decimal string (OTLP/JSON 64-bit encoding). Implemented by
+`exportTrace` in `projectd/src/trace/export.ts`; the `pp trace export` verb and the `trace.export` method call it (M6-6).
 
 ### 8.4 Headless operator API (R-E8)
 

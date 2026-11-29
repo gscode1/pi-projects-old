@@ -15,3 +15,7 @@ export * from "./host/records.ts";
 export * from "./agent/channel.ts";
 export * from "./agent/handshake.ts";
 export * from "./agent/run-start.ts";
+export * from "./trace/schema.ts";
+export * from "./trace/stamp.ts";
+export * from "./trace/usage.ts";
+export * from "./trace/export.ts";
