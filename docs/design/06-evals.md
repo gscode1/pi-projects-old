@@ -251,7 +251,7 @@ target 60 scenarios by v1.1.
 | Fixtures | Fixture repos as git bundles with a pinned sha; worktrees created by projectd from the bundle |
 | Seeds | Seed per `(scenario, repeat)` passed to providers that support it and to the persona; repeat order alternates baseline/candidate (as pi-mono `packages/evals` does) |
 | Clock | Wall clock real for T3-T4 except scripted jumps through `PP_CLOCK` |
-| Recordings | Every trial exports its store + session files as an artefact (`pp eval export`); any failed trial is replayable through `pp-faux` (record → faux script: assistant messages and their tool calls come from the pi session files, timing from `logs/rpc-<run>.jsonl`, which holds no content) to debug projectd behaviour at $0 |
+| Recordings | Every trial exports its store + session files as an artefact (`pp eval export`); any failed trial is replayable through `pp-faux` (record → faux script: assistant messages and their tool calls come from the pi session files, timing from `logs/rpc-<run>.jsonl`, which holds no content; `scriptFromRecording` in `@pp/faux/record`: a `stop`/`toolUse` message → a text or tool step with its ids, usage and a `tps` from the message's streaming time, `error` → `error(status)`, `length` → `length()`, `aborted` → `hang()`; the recorded model is not carried over, the replay runs on pp-faux's model; the user prompts are returned to send again) to debug projectd behaviour at $0 |
 
 Real models are not fully deterministic even at temperature 0; repeats (§5) handle that, recordings make failures
 debuggable. Provider-response caches are **not** used for scoring (they hide prompt effects).

@@ -14,7 +14,7 @@
     "lint": "eslint --max-warnings 0 .",
     "typecheck": "tsc -b",
     "test:t1": "node scripts/run-t1.mjs",
-    "test:t2": "vitest run --project t2",
+    "test:t2": "node scripts/run-t2.mjs",
     "build:release": "node scripts/build.mjs --release",
     "check:bundle": "node scripts/check-bundle.mjs"
   },

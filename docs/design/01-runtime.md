@@ -489,6 +489,7 @@ nudges are redeliveries of existing events (02 §1.1), not kinds. `trigger` (v1.
 - Deadlines pause in every state except `running`/`stalled` because active time accrues only there (P49).
 - **Gap detection** each tick: `dw` = wall delta, `dm` = monotonic delta. `|dw − dm| > 30 s` (suspend: monotonic
   pauses on Linux and macOS; or an NTP step), or `dm > tick + 30 s` (event-loop stall) → `int.gap`.
+- `int.gap` is audited (`clock_gap {kind: skew|stall, dm_ms, dw_ms}`), never posted (§5.1).
 - On `int.gap`: reset `last_event_at` and open-tool/span start times to now; no R2/R4/R6/R0 for one idle window;
   active time and the coordinator run time add only `dm` (a suspend never fires R8 on the coordinator, D73). Due
   `wake_me` timers fire once each, coalesced per thread into one dispatch. Wait expiries and reminders that came due
@@ -501,7 +502,8 @@ nudges are redeliveries of existing events (02 §1.1), not kinds. `trigger` (v1.
 ## 7. Cost cap (D7)
 
 - **Accounting:** one `usage` row per `rpc.turn_end` (tokens, $, child, run_gen, wall ts), coordinator included.
-  Retries are runs and count. Source per S14.
+  Retries are runs and count. Source per S14: the `turn_end` usage (Σ equals `get_session_stats` at settle; mid-run
+  the stats may lead by the in-flight turn, ADR 0001 stage B).
 - **Admission (D7, Fable FB4):** `admit` takes the slot (thread only) in **one transaction** guarded by
   `used_24h < project_cap` and, for a thread, `thread_used < thread_cap`, in dollars and, where set, in tokens
   (`cost.project_token_cap`, `cost.thread_token_cap`). There are no reservations and no top-ups.
