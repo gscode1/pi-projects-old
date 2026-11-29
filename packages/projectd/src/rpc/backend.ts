@@ -157,7 +157,15 @@ export class RpcBackend implements ChildBackend {
   }
 
   async clearQueue(): Promise<CommandResult> {
-    return result(await this.send({ type: "clear_queue" }));
+    const r = await this.send({ type: "clear_queue" });
+    const out = result(r);
+    if (!out.ok) return out;
+    // S2: `data = {steering: string[], followUp: string[]}`, the text pi dropped.
+    const d = isObj(r.data) ? r.data : {};
+    const texts = [d["steering"], d["followUp"]].flatMap((v) =>
+      Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : [],
+    );
+    return texts.length === 0 ? out : { ok: true, cleared: texts };
   }
 
   async getState(): Promise<BackendState> {

@@ -1,9 +1,11 @@
 import { Duplex, PassThrough } from "node:stream";
 import type { Clock } from "../clock/index.ts";
+import { noteShell, signalled } from "../host/outcomes.ts";
 import type {
   ChildHost,
   ChildIdentity,
   ExitInfo,
+  KillTreeResult,
   OrphanChild,
   ReapResult,
   ShellGroup,
@@ -164,12 +166,16 @@ export class FakeChildHost implements ChildHost {
   }
 
   /** Fake processes react at once, so the grace never has to elapse. */
-  async killTree(id: ChildIdentity, shells: ShellGroup[]): Promise<void> {
+  async killTree(id: ChildIdentity, shells: ShellGroup[]): Promise<KillTreeResult> {
+    const outcomes = new Map<number, SignalOutcome>();
     await this.signal(id, "SIGTERM", { kind: "leader" });
-    for (const g of shells) await this.signal(id, "SIGTERM", { kind: "shell", group: g });
-    if (this.survivors(id, shells).length === 0) return;
-    await this.signal(id, "SIGKILL", { kind: "group" });
-    for (const g of shells) await this.signal(id, "SIGKILL", { kind: "shell", group: g });
+    for (const g of shells) noteShell(outcomes, g, await this.signal(id, "SIGTERM", { kind: "shell", group: g }));
+    const ours = () => shells.filter((g) => signalled(outcomes.get(g.pgid)));
+    if (this.survivors(id, ours()).length > 0) {
+      await this.signal(id, "SIGKILL", { kind: "group" });
+      for (const g of ours()) noteShell(outcomes, g, await this.signal(id, "SIGKILL", { kind: "shell", group: g }));
+    }
+    return { shells: outcomes };
   }
 
   async reap(id: ChildIdentity, shells: ShellGroup[]): Promise<ReapResult> {

@@ -13,11 +13,13 @@ import {
   type ProcessTable,
   systemProcessTable,
 } from "../os/proc.ts";
+import { noteShell, signalled } from "./outcomes.ts";
 import { killScope, scopeSpawnEnv, scopeUnit, wrapInScope } from "./linux-scope.ts";
 import {
   type ChildHost,
   type ChildIdentity,
   type ExitInfo,
+  type KillTreeResult,
   type OrphanChild,
   type ReapResult,
   type ShellGroup,
@@ -248,21 +250,25 @@ export class LocalChildHost implements ChildHost {
   }
 
   /** 03 §4.2 4a-4c (D38): TERM the pi pid once and every shell group together, wait, then KILL what is left. */
-  async killTree(id: ChildIdentity, shells: ShellGroup[], opts: { graceMs: number }): Promise<void> {
+  async killTree(id: ChildIdentity, shells: ShellGroup[], opts: { graceMs: number }): Promise<KillTreeResult> {
+    const outcomes = new Map<number, SignalOutcome>();
     await this.signal(id, "SIGTERM", { kind: "leader" });
-    for (const g of shells) await this.signal(id, "SIGTERM", { kind: "shell", group: g });
+    for (const g of shells) noteShell(outcomes, g, await this.signal(id, "SIGTERM", { kind: "shell", group: g }));
     const deadline = this.clock.monotonicMs() + opts.graceMs;
-    while (this.clock.monotonicMs() < deadline && this.survivors(id, shells).length > 0) {
+    // A group that failed the D70 proofs was not signalled and is not ours to wait for.
+    const ours = () => shells.filter((g) => signalled(outcomes.get(g.pgid)));
+    while (this.clock.monotonicMs() < deadline && this.survivors(id, ours()).length > 0) {
       await this.sleep(Math.min(this.pollMs, Math.max(1, deadline - this.clock.monotonicMs())));
     }
-    if (this.survivors(id, shells).length > 0) {
+    if (this.survivors(id, ours()).length > 0) {
       await this.signal(id, "SIGKILL", { kind: "group" });
-      for (const g of shells) await this.signal(id, "SIGKILL", { kind: "shell", group: g });
+      for (const g of ours()) noteShell(outcomes, g, await this.signal(id, "SIGKILL", { kind: "shell", group: g }));
     }
     // The scope holds escapees that left every recorded group (setsid, double fork): it is killed in any case.
     if (id.scope !== undefined && this.scope !== undefined && id.osBootId === this.bootId()) {
       await killScope(id.scope, "SIGKILL", this.scope.env);
     }
+    return { shells: outcomes };
   }
 
   /** 02 §3 "confirmed reap": the leader's exit is seen (or it is provably gone) and every group returns ESRCH. */
