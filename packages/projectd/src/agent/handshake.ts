@@ -1,8 +1,8 @@
 // projectd's half of the D60 handshake (04 §2, 03 §1.6 checks 1-2): `hello` → version check → `welcome` → `ready`.
 // 01 `rpc.hello` / `rpc.ready` in `run_state=launching`. A failed check is `launch_rejected{reason}`; the caller then
 // kills (03 §4.2), writes the audit row and takes 01 T4 (`int.fault_set(config)`). The start window (R0) is the
-// caller's: it aborts the returned promise through `signal`. Checks 3-5 on `ready` (tool set, bash source, get_state)
-// are 03 §1.6's launch contract check (M3-5); this module only validates the frame.
+// caller's: it aborts the returned promise through `signal`. Checks 3-5 on `ready` (tool set, bash source, get_state,
+// get_commands) are in launch-check.ts, whose `launchHandshake` runs both halves; this module only validates frames.
 
 import {
   HelloPayload,
@@ -15,6 +15,7 @@ import {
 import { Value } from "typebox/value";
 import type { AuditEntry } from "../audit/audit.ts";
 import type { AgentChannel } from "./channel.ts";
+import type { LaunchCheckReason } from "./launch-check.ts";
 
 export type LaunchRejectReason =
   /** The start window ended before `hello` (the package did not load) or before `ready`. */
@@ -28,7 +29,9 @@ export type LaunchRejectReason =
   | "proto"
   | "pkg_version"
   | "pi_version"
-  | "build";
+  | "build"
+  /** 03 §1.6 checks 3-5 (`launch-check.ts`). */
+  | LaunchCheckReason;
 
 export interface HandshakeExpect {
   /** projectd's bundled package version (`PKG_VERSION`). */

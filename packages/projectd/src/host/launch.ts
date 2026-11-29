@@ -70,6 +70,11 @@ export function toolsFor(role: LaunchRole): string[] {
   return [...BUILTIN_TOOLS[role], ...ROLE_TOOLS[role]];
 }
 
+/** `welcome.tool_names`: what the package registers, the role tools plus the `bash` override in `code` (03 §2.1). */
+export function packageToolsFor(role: LaunchRole): string[] {
+  return role === "code" ? [...ROLE_TOOLS.code, "bash"] : [...ROLE_TOOLS[role]];
+}
+
 export interface ArgvInput {
   role: LaunchRole;
   /** The pi package (`-e`), loaded in every child. */
