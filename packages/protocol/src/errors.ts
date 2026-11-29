@@ -6,6 +6,7 @@ export const ERROR_CODES = {
   E_NOT_ALLOWED: { retryable: false, meaning: "role/type matrix, disallowed model, projectd card for decision_close" },
   E_STALE_RUN: { retryable: false, meaning: "wrong run_gen or after an accepted terminal tool" },
   E_TERMINAL_BATCH: { retryable: false, meaning: "sibling of a terminal tool in one batch" },
+  E_FETCH_TO_SHELL: { retryable: false, meaning: "bash command pipes fetched text into a shell" },
   E_NOT_DELIVERED: { retryable: false, meaning: "ack outside this dispatch" },
   E_NEEDS_REPLY: { retryable: false, meaning: "an origin=operator id listed by a tool other than reply" },
   E_NO_OBLIGATION: { retryable: false, meaning: "report(waiting) without obligation" },

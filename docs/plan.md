@@ -46,7 +46,7 @@ Ship pi-projects v1: one operator, one project, a coordinator chat that delegate
 | Remote `ChildHost` / `WorkspaceProvider` (ssh, k8s), credential broker | future | D24: seams only |
 | Single machine daemon for many projects | v1.1 review | D8 |
 | Windows native; WSL2 | WSL2 best effort, untested in v1 | D4, P64 |
-| MCP for `code` threads via config.toml (stdio only, pinned, env allowlist, declared tools) | v1.1 | D86 (replaces the D45 v1.1 design) |
+| MCP for `code` threads via config.toml (stdio pinned with env allowlist, or remote https without credentials; declared tools) | v1.1 | D86 (replaces the D45 v1.1 design) |
 | Operator extensions per thread type (config.toml, pinned digest, declared tools) | v1.1 | D83 |
 | Operator skills per thread type (config.toml, pinned digest, declared names) | v1.1 | D85 |
 | `react`, `thread_retitle`; card `mode`/advisory and `time_sensitive` expiry; budget reservations and top-ups; TTY gate and `test_token`; `systemd-notify`; thread turn cap; `allow_dirty_base`/`E_DIRTY_BASE`; agent-stream ping/pong and the D41 remote-pid branch | cut | Fable rulings D47, D10, D7, D32, D50, D1, D27, D24/D41 |

@@ -45,6 +45,10 @@ the DB are a small, closed set (§1.4). Each one is bracketed by an **operation 
   `in_digest`. A member belongs to at most one open digest (partial unique index).
 - Delivering the digest writes `deliveries` rows for the digest (`initial`) and for every member (`member`). The
   coordinator acks member ids. An ack of the digest id acks every member delivered in that dispatch.
+- While K3 is in one-event mode (after any K6 failure and in `backoff`, D62), a digest carries exactly one member, the
+  oldest queued hint; a queued digest with more members is first `superseded`, its membership closed and its members
+  set back to `queued`. A one-member digest delivered alone counts as that hint delivered alone for `attempts` and
+  `dead`; the digest row never gains `attempts` (01 §4, D87).
 - At dispatch end, unacked members go back to `queued` and join the next digest. The digest becomes `acked` if all its
   members are acked, else `superseded`. A member is never shown twice in one dispatch. The rotation handoff lists unacked
   ids only, as "will be delivered next" (M-min1).
@@ -110,7 +114,7 @@ Identity fields (provisional; `04-interfaces.md` owns the final schemas):
 
 | Tool | Identity fields | Effect if args differ |
 |---|---|---|
-| `thread_start` (normalised title); `decision_request`, `ask_coordinator` (question); `memory_set`/`_delete` (key, expected_revision); `decision_close` (decision_id); `thread_restart`/`_cancel`/`_close` (thread_id); `wake_me` (target or `"none"`; in another scope, an open timer with that target is re-armed, D76) | as listed | conflict (no second thread, card or write) |
+| `thread_start` (normalised title: NFC, trimmed, inner whitespace collapsed, lower-cased); `decision_request`, `ask_coordinator` (question); `memory_set`/`_delete` (key, expected_revision); `decision_close` (decision_id); `thread_restart`/`_cancel`/`_close` (thread_id); `wake_me` (target or `"none"`; in another scope, an open timer with that target is re-armed, D76) | as listed | conflict (no second thread, card or write) |
 | `report`, `no_reply_needed` | none (one per scope) | conflict |
 | `reply`, `thread_send`, `files_put`, `propose_fact`, `checklist_set` | all args (`files_put`: path + content sha256) | never (different args are a new operation) |
 
@@ -677,14 +681,21 @@ the same PR. † = no writer yet: the `detail` shown is the target shape, and th
 | `run_stamp` | run id | `{pkg_version, pkg_sha, pi_version, build, role_prompt_hash, prompt_hashes, instructions_hash, model, thinking, limits_snapshot_hash, config_revision}` (04 §7.3); `pkg_sha`, `role_prompt_hash` and `instructions_hash` may be `null`, `prompt_hashes` is `{<prompt file>: sha256}` (empty until M3-9) | T-spawn |
 | `state.thread`, `state.run`, `state.coordinator` | thread id / run id / `coordinator` | `{from, to, cause}` | every transition |
 | `wd.<rung>` | thread id or `coordinator` | `{successor, …rung inputs}` | the actor, when a rung fires |
-| `op_replay` | op id | — (`op_id` column) | an identical repeat answered from the stored result (§2) |
+| `op_replay` | — | `{scope, tool}` (`op_id`, `run_gen` columns) | an identical repeat answered from the stored result (§2) |
+| `op_uncertain` | — | `{reason}` (`op_id` column) | an operation marked `uncertain`, with its operator notice (§1.5) |
+| `op_resolved` | — | `{outcome: done \| not_done}` (`op_id` column) | `pp op resolve` (§1.5) |
+| `message_in` | `coordinator` | `{message_id, channel}` (`event_id` column) | "Operator message in" (§7.1) |
+| `dispatch` | owner (`coordinator` or thread id) | `{dispatch_id, mode, delivered}` (`event_id` = scope, `run_gen`) | T-dispatch (§1.1) |
+| `digest_split` | `coordinator` | `{superseded, member}` (`event_id` = the one-member digest) | one-event mode meets a multi-member digest (§1.2, D87) |
+| `events_requeued` | owner | `{dispatch_id, cause, attributable, requeued, dead}` | T-run-end, when unacked events go back to `queued` or `dead` (§1.1, D61) |
+| `event_dead` | target | `{attempts, kind}` (`event_id` column) | an event reaching `dead`, with its operator notice (§1.1, D61) |
 | `daemon_start` | boot id | `{pid, crash_start, crash_starts_in_window, enter_safe}` | startup step 3 |
 | `version_change` | — | `{key, from, to}` (`pkg_version` \| `pi_version`) | startup (§6.4) |
 | `clock_gap` | — | `{kind: skew \| stall, dm_ms, dw_ms}` | `int.gap` (01 §6) |
-| `fenced` † | the write's subject | `{table, expected_run_gen}` | a 0-row fenced update (§7) |
+| `fenced` | the write's subject | `{at, …}`: `dispatch` `{thread_run_id}`, `settle` `{dispatch_id, cause}`; other writers `{table, expected_run_gen}` | a 0-row fenced update (§7) |
 | `launch_rejected` † | run id | `{reason}` | launch contract check (03 §1.6) |
 | `stale_pgid`, `pgid_reused`, `leaked_pgid` † | run id | `{pgid, kind}` | reap and startup (§3, 03 §4) |
 | `orphaned` † | worktree path | — | startup (§4) |
 | `run_forget` † | run id | `{reason, message_id}` | `pp run forget` (04 §2) |
 | `compaction_blocked` † | run id | `{reason}` | agent channel (03 §2.2) |
-| `terminal_reject`, `nudge_fired`, `fetch_to_shell` † | run id | `{tool_call_id?}` (`fetch_to_shell`: `{command_hash, host}`) | `run_label` frames (04 §2, R-E11) |
+| `terminal_reject`, `nudge_fired`, `fetch_to_shell` † | run id | `{tool_call_id?}` (`fetch_to_shell`: `{tool_call_id?, command_hash, host}`, `host` null unless a plain host name; the first per thread also posts to the operator, D74) | `run_label` frames (04 §2, R-E11) |
