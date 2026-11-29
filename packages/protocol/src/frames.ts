@@ -95,6 +95,9 @@ export type CompactionBlockedPayload = Static<typeof CompactionBlockedPayload>;
 export const RunLabelPayload = Type.Object({
   kind: Type.Union([Type.Literal("nudge_fired"), Type.Literal("terminal_reject"), Type.Literal("fetch_to_shell")]),
   tool_call_id: Type.Optional(Str(128)),
+  /** `fetch_to_shell` only (D74): sha256 hex of the blocked command and the first URL host in it (untrusted text). */
+  command_hash: Type.Optional(Type.String({ pattern: "^[0-9a-f]{64}$" })),
+  host: Type.Optional(Str(253)),
 });
 export type RunLabelPayload = Static<typeof RunLabelPayload>;
 

@@ -205,11 +205,11 @@ every provider's JSON-Schema dialect accepts it); NFC and `realpath` are handler
 |---|---|---|---|---|
 | `hello`, `welcome`, `ready` | c→p, p→c, c→p | evt | above | once each, in this order |
 | `run_start` | p→c | evt | `{run_gen, delivered: [{event_id, origin}]}` | coordinator only, before every stdin prompt write (01 §4): projectd writes the prompt only after the transport accepted the frame (`promptCoordinator`); the package tracks unacked ids from it and the `unacked` results |
-| role tool `m=<tool>` | c→p | req | `{tool_call_id, args, raw_args?}` (`raw_args` from the cached `message_end`, S21 fallback) | `res` with §1 result; package timeout `welcome.limits.req_timeout_ms` (30 s; `web_fetch` 40 s) → `E_UNAVAILABLE` (retryable; identity makes the retry safe) |
+| role tool `m=<tool>` | c→p | req | `{tool_call_id, args, raw_args?}` (`raw_args` from the cached `message_end`, S21 fallback; terminal tools only, D87) | `res` with §1 result; package timeout `welcome.limits.req_timeout_ms` (30 s; `web_fetch` 40 s) → `E_UNAVAILABLE` (retryable; identity makes the retry safe) |
 | `shell_start` | c→p | req | `{tool_call_id, pgid}` | `res ok` after the `child_pgids` commit; `E_STATE` while the run's `pending_action` is set (D70); none within `bash.gate_ack_timeout` (10 s) → the package SIGKILLs the group (03 §2.1, D35) |
 | `shell_exit` | c→p | evt | `{pgid, code, signal?}` | no reply; row ends only on `ESRCH` (02 §3) |
 | `compaction_blocked` | c→p | evt | `{reason}` | 01 K5 |
-| `run_label` | c→p | evt | `{kind: "nudge_fired"\|"terminal_reject"\|"fetch_to_shell", tool_call_id?}` | audit (R-E11); the first `fetch_to_shell` of a thread also posts to the operator (D74) |
+| `run_label` | c→p | evt | `{kind: "nudge_fired"\|"terminal_reject"\|"fetch_to_shell", tool_call_id?, command_hash?, host?}` (`command_hash`, `host`: `fetch_to_shell` only) | audit (R-E11); the first `fetch_to_shell` of a thread also posts to the operator (D74); `host` is child text, so projectd posts it only if it is a plain host name, else "an unknown host" |
 | `log` | c→p | evt | `{level, msg, attrs}` | ≤ 64 per run_gen, ≤ 4 KiB each; excess dropped with one count line |
 
 Errors: a `req` with an unknown `m` → `E_UNKNOWN_METHOD`; a `req` from a stale run → `E_STALE_RUN`; projectd in
@@ -454,7 +454,8 @@ Shape everywhere: `{code, message, retryable, details?}`. "Retry" = may the same
 | `E_SCHEMA` | no | args fail the schema or raw-args check (03 §2.4) |
 | `E_NOT_ALLOWED` | no | role/type matrix, disallowed model, projectd card for `decision_close` |
 | `E_STALE_RUN` | no | wrong `run_gen` or after an accepted terminal tool (01 §3.4) |
-| `E_TERMINAL_BATCH` | no | prefix of the package's hook block reason for a sibling of a terminal tool; projectd sees it only as `run_label{terminal_reject}` (D21, D81) |
+| `E_TERMINAL_BATCH` | no | prefix of the package's hook block reason for a sibling of a terminal tool, or for any call after an accepted terminal tool; projectd sees it only as `run_label{terminal_reject}` (D21, D81) |
+| `E_FETCH_TO_SHELL` | no | prefix of the package's hook block reason for a `bash` command that pipes fetched text into a shell; projectd sees it only as `run_label{fetch_to_shell}` (03 §2.2, D74) |
 | `E_NOT_DELIVERED` / `E_NEEDS_REPLY` | no | ack outside this dispatch / an `origin=operator` id listed by a tool other than `reply` or `decision_request` (01 §4, D17) |
 | `E_NO_OBLIGATION` / `E_NO_TICKET` | no | `report(waiting)` without obligation / bad `ticket_id` (01 §1.4-1.5) |
 | `E_STATE` | no | transition not allowed in the current state (D11, T28, terminal) |
