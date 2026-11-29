@@ -199,7 +199,7 @@ otherwise). Summary: 1 KiB is the code limit, "five lines" is guidance (P66). `t
 | Frame | Dir | t | Payload | Reply / rule |
 |---|---|---|---|---|
 | `hello`, `welcome`, `ready` | c→p, p→c, c→p | evt | above | once each, in this order |
-| `run_start` | p→c | evt | `{run_gen, delivered: [{event_id, origin}]}` | coordinator only, before every stdin prompt write (01 §4); the package tracks unacked ids from it and the `unacked` results |
+| `run_start` | p→c | evt | `{run_gen, delivered: [{event_id, origin}]}` | coordinator only, before every stdin prompt write (01 §4): projectd writes the prompt only after the transport accepted the frame (`promptCoordinator`); the package tracks unacked ids from it and the `unacked` results |
 | role tool `m=<tool>` | c→p | req | `{tool_call_id, args, raw_args?}` (`raw_args` from the cached `message_end`, S21 fallback) | `res` with §1 result; package timeout `welcome.limits.req_timeout_ms` (30 s; `web_fetch` 40 s) → `E_UNAVAILABLE` (retryable; identity makes the retry safe) |
 | `shell_start` | c→p | req | `{tool_call_id, pgid}` | `res ok` after the `child_pgids` commit; `E_STATE` while the run's `pending_action` is set (D70); none within `bash.gate_ack_timeout` (10 s) → the package SIGKILLs the group (03 §2.1, D35) |
 | `shell_exit` | c→p | evt | `{pgid, code, signal?}` | no reply; row ends only on `ESRCH` (02 §3) |

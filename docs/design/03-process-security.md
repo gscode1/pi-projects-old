@@ -121,6 +121,11 @@ used) [code]:
    when the configured one is unknown (spike S5); a mismatch is `launch_rejected(model)`. RPC `get_commands` lists no `skill` or `prompt` entries (pi merges extension skills without checking
    `-ns`, reviews/06 §4.2.6).
 
+`launch_rejected.reason` values for checks 1-2 (`projectd/src/agent/handshake.ts`): `no_hello`, `no_ready` (start
+window ended), `channel_closed` (EOF, stream error or invalid frame during the handshake), `protocol` (a frame out of
+order or an invalid payload), `proto`, `pkg_version`, `pi_version`, `build`. A rejected `hello` gets no `welcome`, so
+the child also fails its own load after 5 s.
+
 Only then does projectd `dispatch` (01 T3: `launching` → `dispatching`; coordinator K2).
 
 ## 2. The `pi-projects` package
