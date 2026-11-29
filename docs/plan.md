@@ -200,7 +200,7 @@ the M4 gate; T3 smoke per prompt/tool/limit/model PR from M6; the core T4 set (D
   draft until the M4 gate), registration and error mapping, hooks (03 §2.2: batch rule, post-terminal block, compaction cancel,
   `agent_before_settle` nudge on unacked delivered ids), raw-args check (03 §2.4), bash override with gate,
   `bash.gate_ack_timeout` and `shell_start`/`shell_exit` registry (03 §2.1, D35), channel-EOF exit within 5 s (FB5); launch contract check and invariant tests (03 §1.5-§1.6);
-  role authorization matrix (03 §2.3); role prompts from 03 §7 in `projectd/prompts/` with version hashes (D87); fenced
+  role authorization matrix (03 §2.3); role prompts from 03 §7 in `projectd/prompts/` with version hashes (D88); fenced
   repo-context injection (D36); inbox events, dispatches, deliveries, acks (02 §1.1); operations with per-tool
   identity (02 §2), event kinds (01 §5.4) and `attempts` as attributable failed dispatches (D61); `reply` path with `messages(out)` (D26);
   coordinator K1 with a minimal handoff (unacked ids only), K2-K4b, K6 and K8, operator events coalesced per run
@@ -455,7 +455,7 @@ pi-projects/
                    error codes, trace schema. Imported by every other package; no Node-only deps.
     projectd/      @pp/projectd (private): src/{clock,store,config,log,audit,host,rpc,agentch,opsock,inbox,
                    ops,threads,workspace,watchdog,cost,decisions,memory,files,channels/ntfy,recovery,prompts,
-                   testing/**}, migrations/NNNN-<name>.sql, prompts/ (role prompts, hashed, D87)
+                   testing/**}, migrations/NNNN-<name>.sql, prompts/ (role prompts, hashed, D88)
     pi-package/    @pp/pi-package (private): the pi package run in every child (-e); src/{channel,tools,
                    hooks,bash,prompt}
     cli/           @pp/cli (private): `pp` commands; src/client is `pp/client`, also used by evals
