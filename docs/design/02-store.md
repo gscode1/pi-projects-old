@@ -709,6 +709,9 @@ the same PR. † = no writer yet: the `detail` shown is the target shape, and th
 | `launch_rejected` | run id | `{reason, detail}`; `reason` is a handshake reason (03 §1.6), a launch-check reason (D92) or `spawn` | launch contract check (03 §1.6); a failed spawn (§3 step 4) |
 | `fault_set`, `fault_clear` | `project` | `{class, detail?}` (`class`: `config`, `auth`, `provider_down`, …) | `int.fault_set` / `int.fault_clear` (01 §2.3), each with its operator post |
 | `project_row` | — | `{project_id, root}` | first start of a registered project: the `project` row from the `index.db` registry (D93) |
+| `memory_set`, `memory_delete` | memory key | `{revision, source_kind, source_id}` (`op_id`, `run_gen` columns; never the value) | `memory_set`/`memory_delete` (03 §6.2, D112); `pp memory` from M7 |
+| `memory_expire` | memory key | — | the purge of expired rows inside a memory write (D112) |
+| `proposal_expire` | proposal id | — | an `open` proposal past `memory.proposal_ttl` (03 §6.4, D113) |
 | `stale_pgid`, `pgid_reused`, `leaked_pgid` † | run id | `{pgid, kind}` | reap and startup (§3, 03 §4) |
 | `orphaned` † | worktree path | — | startup (§4) |
 | `workspace_ready` | thread id | — (`op_id` = `worktree_create`) | worktree create Txn 2 (§5, D68) |

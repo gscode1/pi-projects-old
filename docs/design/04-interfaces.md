@@ -461,7 +461,7 @@ cost.project_cap`; `bash.default_timeout ≤ limits.code.per_tool − 1m` (only 
 | `log.failed_agent_dir_days` | `7` (agent dir of a `failed` run kept for `pp doctor`) | live | 03 §1.3 |
 | `watchdog.interval` / `watchdog.hang_after` | `60s` / `3m` | restart | §7.4 |
 
-Fixed in code (not config): memory caps (50 rows, 300 chars), frame size 1 MiB, push `outbox`
+Fixed in code (not config): memory caps (50 rows, 300 chars, 50 open proposals, D113), frame size 1 MiB, push `outbox`
 retry ladder (02 §1.3), reserved prefixes, secret-shape filter, run-forget preconditions, the package's 5 s `welcome`
 wait and 5 s EOF exit, the agent-channel request timeout (30 s) and the shell kill grace (2 s) (both sent in
 `welcome.limits`).
