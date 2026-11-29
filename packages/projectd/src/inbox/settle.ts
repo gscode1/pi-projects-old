@@ -26,6 +26,8 @@ export type SettleCause =
   | "fault"
   | "operator_stop"
   | "gap"
+  /** Coordinator K5: a context rotation (overflow) ended the run; not a failure (01 §2.1). */
+  | "rotate"
   /** `rpc.prompt_failed` while a project fault is set or that sets one (02 §7.1: outcome `rejected`). */
   | "prompt_rejected"
   /** Startup recovery: a dispatch the previous projectd left open. */
@@ -43,6 +45,7 @@ const OUTCOME: Record<SettleCause, DispatchOutcome> = {
   fault: "aborted",
   operator_stop: "aborted",
   gap: "aborted",
+  rotate: "aborted",
   prompt_rejected: "rejected",
   restart: "interrupted",
 };

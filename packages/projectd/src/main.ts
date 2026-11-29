@@ -3,22 +3,39 @@
 // unsafe operator-socket dir.
 
 import { existsSync } from "node:fs";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { operatorSocketPath } from "@pp/protocol";
+import { ShellRegistry } from "./agent/shells.ts";
 import { type Clock, realClock } from "./clock/index.ts";
 import { gapWatcher, intervalTicks, type TickSource } from "./clock/tick.ts";
 import { writeAudit } from "./audit/audit.ts";
 import { ConfigError, defaultsSnapshot, type EffectiveConfig, loadConfig } from "./config/load.ts";
 import { PI_CATALOG_PRICES } from "./config/pi-catalog.ts";
-import { PiPinError, resolvePiRoot } from "./host/launch.ts";
+import { type EnvInput, operatorPiAgentDir, PiPinError, piEntry, resolvePiRoot } from "./host/launch.ts";
+import { LocalChildHost } from "./host/local.ts";
+import type { TestSpawnHooks } from "./host/spawn-spec.ts";
+import { CoordinatorActor } from "./coord/actor.ts";
+import { ensureProjectRow, recoverCoordinator } from "./coord/recover.ts";
 import { installCrashHandlers } from "./log/crash.ts";
 import { type Level, Logger, safe, type LogSink } from "./log/logger.ts";
 import { FileSink, StderrSink, writeCrashFile } from "./log/sinks.ts";
 import { createIdGen } from "./ids.ts";
-import { coreMethods, liveChildren, OperatorSocket, OpSockSetupError, ownedDirsFor } from "./opsock/index.ts";
+import {
+  coreMethods,
+  liveChildren,
+  type MethodTable,
+  OperatorSocket,
+  OpSockSetupError,
+  ownedDirsFor,
+} from "./opsock/index.ts";
+import { Operations } from "./ops/operations.ts";
 import { osBootId, processStartMs, systemProcessTable } from "./os/proc.ts";
+import { RpcBackend } from "./rpc/backend.ts";
 import { type Db, openProjectDb, StoreOpenError } from "./store/db.ts";
 import { dataRoot, ensureStateDirs, type Env, globalConfigFile, isProjectId, statePaths } from "./store/layout.ts";
 import { acquireInstanceLock, releaseInstanceLock } from "./store/lock.ts";
+import { Txns } from "./store/txn.ts";
 import { readLockHolder, recordBoot, recordCleanStop } from "./startup.ts";
 import { BUILD, PI_PIN, PKG_VERSION } from "./version.ts";
 
@@ -82,11 +99,13 @@ export async function main(argv: readonly string[], env: Env): Promise<number> {
   let bootIdOverride: string | undefined;
   let clock: Clock = realClock;
   let testTicks: ((tickMs: number) => TickSource) | undefined;
+  let testSpawn: TestSpawnHooks | undefined;
   if (__PP_TEST__) {
     const { readTestHooks, TestHookError } = await import("./testing/hooks.ts");
     try {
       const hooks = readTestHooks(env);
       bootIdOverride = hooks.bootId;
+      testSpawn = { testExtensions: hooks.testExtensions, fauxDir: hooks.fauxDir };
       if (hooks.clockFile !== undefined) {
         const { FileClock } = await import("./testing/clock-file.ts");
         const fileClock = new FileClock(hooks.clockFile, realClock);
@@ -121,8 +140,9 @@ export async function main(argv: readonly string[], env: Env): Promise<number> {
   }
 
   // 03 §1.1: refuse to start unless the bundled pi is the pin; children are spawned from this root.
+  let piRoot: string;
   try {
-    resolvePiRoot();
+    piRoot = resolvePiRoot();
   } catch (e) {
     if (e instanceof PiPinError) {
       err(`pi: ${e.message}`);
@@ -225,17 +245,24 @@ export async function main(argv: readonly string[], env: Env): Promise<number> {
     build: safe(BUILD),
   });
 
-  // The tick (01 §3.1, §6): for now it only detects gaps; rungs, timers and polls join it in later milestones. It
+  const txns = new Txns(db);
+  const host = new LocalChildHost({ entry: piEntry(piRoot), clock, bootId: () => bootId });
+  const shells = new ShellRegistry({ db, txns, clock, host });
+  let coordinator: CoordinatorActor | undefined;
+
+  // The tick (01 §3.1, §6): gap detection, the shell-group poll (D70) and the coordinator's rungs and deliveries. It
   // also holds the event loop open. Under PP_CLOCK the harness's lines drive it instead of real time (04 §8.1).
   const tickMs = config.durationMs("clock.tick");
   const onTick = gapWatcher(clock, { tickMs, thresholdMs: config.durationMs("clock.gap_threshold") }, (g) => {
-    // `int.gap`: internal and audited, never an operator post (01 §5.1). Its handling lands with M5-7.
+    // `int.gap`: internal and audited, never an operator post (01 §5.1). Timer coalescing lands with M5-7.
     writeAudit(db, clock, {
       actor: "projectd",
       action: "clock_gap",
       detail: { kind: g.gap, dm_ms: g.dmMs, dw_ms: g.dwMs },
     });
     logger.warn("int.gap", { kind: safe(g.gap ?? ""), dm_ms: g.dmMs, dw_ms: g.dwMs });
+    shells.forgetObservations();
+    coordinator?.gap();
   });
 
   // Step 11: the operator socket (03 §3.3). An unsafe dir or socket is fatal; it never fixes itself, so the exit is
@@ -244,6 +271,9 @@ export async function main(argv: readonly string[], env: Env): Promise<number> {
     args.socket ??
     operatorSocketPath({ platform: process.platform, env, uid: process.getuid?.() ?? 0, projectId: args.project });
   const lastMessage = db.prepare("SELECT max(id) AS id FROM messages").get() as { id: string | null };
+  const ids = createIdGen(clock, undefined, lastMessage.id === null ? {} : { after: lastMessage.id });
+  // A registered project gets its `project` row on the first start; an unregistered one runs without a coordinator.
+  const registered = ensureProjectRow(db, paths.indexDb, args.project, clock);
   const projectRow = db.prepare("SELECT root FROM project WHERE id = 1").get() as { root: string } | undefined;
   let opsock: OperatorSocket;
   try {
@@ -253,10 +283,10 @@ export async function main(argv: readonly string[], env: Env): Promise<number> {
       deps: {
         db,
         clock,
-        ids: createIdGen(clock, undefined, lastMessage.id === null ? {} : { after: lastMessage.id }),
+        ids,
         projectId: args.project,
       },
-      methods: coreMethods(),
+      methods: withCoordinatorKick(coreMethods(), () => coordinator?.kick()),
       server: { root: projectRow?.root ?? "", pkgVersion: PKG_VERSION, piVersion: PI_PIN, build: BUILD },
       procs: systemProcessTable,
       liveChildren: () => liveChildren(db),
@@ -273,20 +303,94 @@ export async function main(argv: readonly string[], env: Env): Promise<number> {
   }
   logger.info("opsock.listening", { path: safe(socketPath) });
 
+  // The coordinator (01 §2): recovered `down`, then started by the first deliverable event. `safe` mode makes no
+  // deliveries (02 §4 step 11), so it gets no coordinator.
+  if (registered && projectRow !== undefined && !boot.enterSafe) {
+    await recoverCoordinator({
+      db,
+      txns,
+      clock,
+      ids,
+      host,
+      deadAfterAttempts: config.number("events.dead_after_attempts"),
+      graceMs: config.durationMs("stop.term_grace"),
+      reapMs: config.durationMs("stop.reap_confirm"),
+    });
+    const auth: EnvInput = {
+      authSource: config.string("auth.source") === "env" ? "env" : "auth.json",
+      authEnvKeys: config.get("auth.env_keys") as string[],
+    };
+    coordinator = new CoordinatorActor({
+      db,
+      txns,
+      clock,
+      ids,
+      ops: new Operations({ txns, clock, ids, push: () => config.boolean("channels.ntfy.enabled") }),
+      config,
+      host,
+      paths,
+      root: projectRow.root,
+      bootId: boot.bootId,
+      spawn: {
+        piAgentDir: operatorPiAgentDir(env),
+        // 04 §7.5: the package ships next to this bundle, at `dist/package/`.
+        ppPackage: fileURLToPath(new URL("./package/index.js", import.meta.url)),
+        processEnv: env,
+        auth,
+        ...(testSpawn === undefined ? {} : { test: testSpawn }),
+      },
+      makeBackend: (res, runId) =>
+        new RpcBackend({
+          child: res,
+          clock,
+          rpcLog: join(paths.logs, `rpc-${runId}.jsonl`),
+          stderrLog: {
+            path: join(paths.logs, `child-${runId}.stderr`),
+            maxBytes: config.sizeBytes("log.child_max_bytes"),
+          },
+        }),
+      expect: { pkgVersion: PKG_VERSION, piVersion: PI_PIN, build: BUILD },
+      onOutbound: () => opsock.notifyOutbound(),
+      log: logger.child("coordinator"),
+    });
+    coordinator.kick();
+  } else {
+    logger.info("coordinator.disabled", { registered, safe: boot.enterSafe });
+  }
+
   // A waiting `replies.pull` re-checks each tick too, so a writer that forgets `notifyOutbound` costs latency only.
   const stopTicks = (testTicks ?? intervalTicks)(tickMs)(() => {
     onTick();
+    void shells.poll();
+    coordinator?.tick();
     opsock.notifyOutbound();
   });
 
   const signal = await stopSignal;
   stopTicks();
   logger.info("stopping", { signal: safe(signal) });
+  await coordinator?.stop();
   await opsock.close();
   recordCleanStop(db, clock, boot.bootId);
   db.close();
   releaseInstanceLock(); // last (04 §7.4)
   return EXIT.ok;
+}
+
+/** `message.send` also kicks the coordinator, so a reply does not wait for the next tick. */
+function withCoordinatorKick(methods: MethodTable, kick: () => void): MethodTable {
+  const send = methods.get("message.send");
+  if (send !== undefined) {
+    methods.set("message.send", {
+      ...send,
+      handle: (ctx, p) => {
+        const r = send.handle(ctx, p);
+        kick();
+        return r;
+      },
+    });
+  }
+  return methods;
 }
 
 main(process.argv.slice(2), process.env).then(
