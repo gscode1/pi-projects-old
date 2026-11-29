@@ -297,7 +297,8 @@ export class Operations {
     }
   }
 
-  private finish(db: Db, opId: string, status: "done" | "failed", out: { result?: unknown; error?: string }): void {
+  /** Settles a `pending` row; also the startup reconcilers' way to record what the artefacts proved (02 §4 step 6). */
+  finish(db: Db, opId: string, status: "done" | "failed", out: { result?: unknown; error?: string }): void {
     db.prepare(
       `UPDATE operations SET status = ?, result = ?, error = ?, completed_at = ? WHERE id = ? AND status = 'pending'`,
     ).run(
