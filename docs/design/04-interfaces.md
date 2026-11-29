@@ -480,8 +480,13 @@ Shape everywhere: `{code, message, retryable, details?}`. "Retry" = may the same
 - **Content rule:** `info` and above never contain prompt text, tool args, file content or memory values: only ids,
   sizes, digests and codes. `debug` may hold truncated (≤ 200 chars) args with the secret-shape filter applied.
 - **Per child:** `logs/child-<run_id>.stderr` (capped `log.child_max_bytes`) and `logs/rpc-<run_id>.jsonl` (one line
-  per RPC event: type, `toolCallId`, `ts_mono`, `ts_wall`, sizes; no content), kept `log.rpc_retention_days`; it feeds
-  `pp trace export` (§8.3).
+  per RPC record: `seq`, `ts_mono`, `ts_wall`, `dir` (`in` from pi, `out` a command projectd wrote, `exit`), `type`,
+  `bytes` and, where present, the command `id`, `command`/`success` of a response, `toolCallId`, `toolName`,
+  `isError`, message `role` and `stopReason`, `aborted`, a `turn_end`'s parsed `usage`, and the exit `code`/`signal`;
+  never content), kept `log.rpc_retention_days`; it feeds `pp trace export` (§8.3) and is the source of the resume
+  prompt's completed-call list (01 §3.5). `RpcBackend` (`projectd/src/rpc/backend.ts`) writes it, keeps the last
+  64 KiB of stderr in memory (the stderr ring) and has no timers: a command settles on its response or on the child's
+  exit, and every deadline (`stop.*`) is the actor's on the tick.
 - **Crash ring:** the last 2000 log records (all levels, `debug` included) stay in memory and are written to
   `logs/crash-<ts>.jsonl` on `uncaughtException`, `unhandledRejection` or a `fatal` record, before exit 70.
 - **Audit vs log:** decisions, state changes, memory writes and ladder steps are `audit` rows (02); the log is for
@@ -552,7 +557,11 @@ durations from `welcome.limits` and config). Test builds accept `PP_CLOCK=file:<
 `{"mono_ms":Δ,"wall_ms":Δ}` lines; projectd runs **one tick per line**. A line is one tick: Δ ≤ `clock.tick` and
 `mono_ms = wall_ms` (lockstep), so it never trips gap detection (01 §6); a longer jump is a harness loop
 (`advance("4h")` writes 480 lines). A line with unequal deltas is the way to simulate a suspend or an NTP step
-(D78). T1 test: a 4 h lockstep advance fires the 1 h and 4 h reminders and no `int.gap`. `PP_CLOCK` reaches projectd
+(D78). The file clock starts at the real clock's values and moves only by the lines; projectd writes the number of
+lines it has ticked to `<path>.ack`, so the harness can wait for them (`ClockFileWriter.settled()`); a malformed line
+or a lockstep line over `clock.tick` is a harness bug and ends projectd (exit 70). Driver and writer:
+`projectd/src/testing/clock-file.ts`. T2 test (M2-6): a 4 h lockstep advance runs 480 ticks and raises no `int.gap`,
+one unequal line raises exactly one; with the timers (M8) it also fires the 1 h and 4 h reminders. `PP_CLOCK` reaches projectd
 only; pi children and the package keep real time, so T2 shortens their timers through `welcome.limits` and short
 `retry.*` values in the per-child `settings.json` (03 §1.3). Ids: every log record, trace item and socket view
 carries the stable ids of §7.2; `pp eval` writes `eval_run_id`, `scenario_id`, `repeat` into `meta`.
@@ -572,14 +581,15 @@ carries the stable ids of §7.2; `pp eval` writes `eval_run_id`, `scenario_id`, 
   `isRetryableAssistantError` classifies as that status; S20a relies on it). Every `tool(...)` step passes an
   explicit `id`, so ids are stable for record → replay and `expect`.
 - **`pp-chaos`** wraps the real provider the same way and injects `hang`/`error` on the Nth request. Both are private
-  workspace packages, never published; a test build adds them with `-e` when `PP_TEST_EXTENSIONS` names them.
+  workspace packages, never published; a test build adds them with `-e` when `PP_TEST_EXTENSIONS` names them (comma-separated: a known name such as
+  `pp-faux`, or an absolute path to a test fixture extension; anything else exits 78).
 - **Script placement (D78, test builds only; a test-only exception to D24).** `PP_TEST_FAUX_DIR=<dir>` holds one
   script per owner: `coordinator.json`, `t<seq>.json` (registered by the harness, or by `pp eval` from a scenario).
   Before every spawn projectd copies the owner's script to `agents/<run>/faux-script.json` and links
   `agents/<run>/faux-cursor` to the per-owner cursor file `<state>/testing/faux/<owner>/cursor`. pp-faux reads the
   script from `getAgentDir()` when it loads and advances the cursor as each provider call starts (so a step that hung
   or wedged the child is consumed), so a respawn, resume or rotation continues the script where the dead child
-  stopped. The copy and link are `stageFauxScript` in `@pp/faux/placement`, which the test build's spawn path calls. `expect(...)` steps are a declarative JSON predicate
+  stopped. The copy and link are `stageFauxScript` in `@pp/faux/placement`, which the test build's spawn path (`prepareSpawn` in `projectd/src/host/spawn-spec.ts`, under `if (__PP_TEST__)`) calls; the owner is `coordinator` or `t<thread seq>`. `expect(...)` steps are a declarative JSON predicate
   DSL (`prompt_contains`, `prompt_lists_completed_calls`, `delivered_event_ids`), never JS functions.
 - **Fault points (D78; the only definition: 02 §10 and 06 §2.2 cite this).** `PP_FAULT=<op>:<boundary>[@<n>][:<action>]`,
   comma-separated. `<op>` = an 02 §7.1 row kind (`dispatch`, `reply`, `thread_start`, `worktree_create`, `admit`,
@@ -618,7 +628,12 @@ run's ops. Determinism (R-E13): every limit, `threads.max_running` and `digest.w
 a throwaway project and state dir per trial, torn down after, artefact bundle (store, session files, trace) kept.
 Before `pp eval` exists (M2-M5), T2 tests create projects with the test-build helper
 `createTestProject(dir, config)` (`projectd/src/testing`): registry row, state dir, `config.toml` with a faux model
-map.
+map. Implemented as `createTestProject(dir, {projectId?, model?, toml?, lockstepClock?})` in
+`projectd/src/testing/project.ts`: HOME and the XDG dirs under `dir` (the HOME's `~/.pi/agent/auth.json` is an empty
+`{}`), a plain project root (`vcs = 'none'`), model `pp-faux/faux-1` for every role plus the token caps an unpriced
+model needs (D7), and an `env` with `PP_TEST_FAUX_DIR`, `PP_TEST_EXTENSIONS=pp-faux` and, with `lockstepClock`,
+`PP_CLOCK=file:<dir>/clock.jsonl`. T2 children are spawned through the same path as production (`prepareSpawn` →
+`LocalChildHost` → `RpcBackend`); the T2 runner is `pnpm test:t2` (`scripts/run-t2.mjs`).
 
 ### 8.6 Test hooks are impossible in a release install
 

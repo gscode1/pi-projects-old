@@ -492,8 +492,9 @@ pnpm check =
   check:bundle     # 0 occurrences of __pp_test_sentinel__ in dist/; no pi sources in dist/package/
 ```
 
-`test:t2` joined in M2-5 and runs on both OSes while it stays short (S1 replay ≈ 6 s); M2-6 moves the macOS run to
-nightly when T2 grows. From M3 add `test:invariants` (part of T2, listed separately so a
+`test:t2` joined in M2-5; since M2-6 it is `scripts/run-t2.mjs` (budget 10 min, 06 §2; `--repeat n`). It runs on both
+OSes in PR CI while it stays short (≈ 20 s at M2-6); the nightly workflow runs T2 three times on both OSes (the
+macOS nightly of 06 §2, and the K8 flake watch). The macOS PR run moves to nightly only when T2 grows. From M3 add `test:invariants` (part of T2, listed separately so a
 failure names the invariant). From M9 add `check:pack` (04 §8.6 tarball proof 1-4). CI runs `pnpm check` on Linux and
 macOS for every PR; T3 smoke runs per 06 §6 triggers.
 
