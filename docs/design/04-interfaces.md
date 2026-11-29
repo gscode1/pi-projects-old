@@ -636,7 +636,7 @@ carries the stable ids of §7.2; `pp eval` writes `eval_run_id`, `scenario_id`, 
 - **Fault points (D78; the only definition: 02 §10 and 06 §2.2 cite this).** `PP_FAULT=<op>:<boundary>[@<n>][:<action>]`,
   comma-separated. `<op>` = an 02 §7.1 row kind (`dispatch`, `reply`, `thread_start`, `worktree_create`, `admit`,
   `shell_start`, `report`, `run_end`, `reap`, `files_put`, `push_send`, `snapshot`, `branch_push`, `decision`,
-  `turn_end`, `tool_call` = the "DB tool call" row, D105); `<boundary>` ∈ `before_txn1 | after_txn1 | after_effect | after_txn2`; `@n` = the
+  `turn_end`, `tool_call` = the "DB tool call" row, D105; `satisfy` = the T-satisfy row of a due timer, D123); `<boundary>` ∈ `before_txn1 | after_txn1 | after_effect | after_txn2`; `@n` = the
   n-th occurrence (default 1). `<action>`: `kill` (default: `process.kill(process.pid, "SIGKILL")`, models kill -9;
   FS-3/4/7), `sqlite_full` (the next store write throws `SQLITE_FULL`, FS-16 and the M5 safe-mode test), `enospc` /
   `eio` (the effect at that boundary throws `ENOSPC` / `EIO`: `admit:after_txn1` covers agent- and session-dir creation,
