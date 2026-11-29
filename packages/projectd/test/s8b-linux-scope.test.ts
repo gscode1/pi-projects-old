@@ -48,7 +48,7 @@ describe("linux-scope helpers", () => {
 
 describe("S8b: cgroup scope containment (03 §4.3)", () => {
   it.skipIf(!probe.available)(
-    `pid kept, fd 3 usable, setsid escapee contained and killed (skipped: ${probe.reason ?? "available"})`,
+    `pid kept, fd 3 usable, setsid escapee contained and killed (scope: ${probe.reason ?? "available"})`,
     { timeout: 60_000 },
     async () => {
       for (let run = 0; run < RUNS; run++) {
@@ -87,18 +87,27 @@ describe("S8b: cgroup scope containment (03 §4.3)", () => {
         // The bus variables did not reach the child.
         expect(Object.keys(hello.env).filter((k) => /XDG_RUNTIME_DIR|DBUS/.test(k))).toEqual([]);
 
-        await until(() => readFileOr(escapeeFile).trim() !== "");
-        const escapee = Number(readFileOr(escapeeFile).trim());
+        // The escapee: a process in the scope that left both recorded groups and leads its own session. Polled,
+        // because `$!` is known before the background job has run setsid(2).
         const shellPgid = hello.shells[0] ?? 0;
+        let escapee = 0;
+        await until(() => {
+          const hit = (systemProcessTable.list() ?? []).find(
+            (p) =>
+              !p.zombie &&
+              p.pgid !== id.pgid &&
+              p.pgid !== shellPgid &&
+              p.sid === p.pid &&
+              (cgroupOf(p.pid) ?? "").endsWith(`/${unit}`),
+          );
+          escapee = hit?.pid ?? 0;
+          return hit !== undefined;
+        });
         onTestFinished(() => {
           systemProcessTable.kill(escapee, "SIGKILL");
           systemProcessTable.kill(-shellPgid, "SIGKILL");
         });
-        const esc = systemProcessTable.get(escapee);
-        expect(esc).toBeDefined();
-        // It left the registered group and session: no pgid kill can reach it.
-        expect(esc?.pgid).not.toBe(shellPgid);
-        expect(esc?.sid).toBe(escapee);
+        expect(readFileOr(escapeeFile).trim()).not.toBe("");
         for (const pid of [id.leaderPid, shellPgid, escapee]) expect(cgroupOf(pid)).toMatch(new RegExp(`/${unit}$`));
 
         const shell = await host.describeGroup(shellPgid);
