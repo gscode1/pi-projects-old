@@ -52,6 +52,7 @@ import { loadPromptEvents, renderDispatchPrompt } from "./prompt.ts";
 import { filesCoordinatorHandlers } from "../files/handlers.ts";
 import { memoryCoordinatorHandlers } from "../memory/coordinator.ts";
 import { cardCoordinatorHandlers } from "../cards/coordinator.ts";
+import { threadCoordinatorHandlers, type ThreadToolsWiring } from "./thread-tools/index.ts";
 import { CoordinatorTools, type ToolRun } from "./tools.ts";
 
 export type CoordState =
@@ -88,6 +89,8 @@ export interface CoordinatorDeps {
   log: Logger;
   /** Waits for a child's exit during a clean stop; real time is fine here, the bound is `stop.stdin_close`. */
   sleep?: (ms: number) => Promise<void>;
+  /** The workspace service and thread runtime the thread tools need; absent: they answer `E_UNAVAILABLE`. */
+  threadTools?: ThreadToolsWiring;
 }
 
 interface Child {
@@ -145,10 +148,7 @@ export class CoordinatorActor {
       ops: d.ops,
       push: () => d.config.boolean("channels.ntfy.enabled"),
       onOutbound: d.onOutbound,
-      run: () => {
-        const s = this.state();
-        return s === "dispatching" || s === "streaming" ? this.run : undefined;
-      },
+      run: () => this.toolRun(),
       handlers: new Map([
         ...filesCoordinatorHandlers({
           ...d,
@@ -157,8 +157,17 @@ export class CoordinatorActor {
         }),
         ...memoryCoordinatorHandlers(d),
         ...cardCoordinatorHandlers(d),
+        ...(d.threadTools
+          ? threadCoordinatorHandlers({ ...d, ...d.threadTools, currentRun: () => this.toolRun() })
+          : []),
       ]),
     });
+  }
+
+  /** The run tool calls belong to: set from T-dispatch until the run settles (`E_STALE_RUN` otherwise). */
+  private toolRun(): ToolRun | undefined {
+    const s = this.state();
+    return s === "dispatching" || s === "streaming" ? this.run : undefined;
   }
 
   /** A deliverable coordinator event may exist (an operator message came in): check now instead of at the tick. */

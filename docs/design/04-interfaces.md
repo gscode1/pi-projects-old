@@ -119,7 +119,8 @@ thread_start     { event_ids?: Ids, title: Title, type: Union("readonly","code")
                        base_sha?, base_dirty: boolean, dirty_count: number, includes_uncommitted: false } }  // D27
 thread_send      { thread_id: Tid, text: Str(8000), ticket_id?: string, event_ids?: Ids } → { event_id, thread_state, unacked }
 thread_read      { thread_id: Tid, reports?: Int(0..10) /* 3 */, include_brief?: boolean }
-                   → { thread: ThreadView, reports: ReportView[], obligations: ObligationView[], workspace: WorkspaceView }
+                   → { thread: ThreadView, reports: ReportView[], obligations: ObligationView[], workspace: WorkspaceView,
+                       brief? /* include_brief, D117 */ }
 thread_list      { states?: ThreadState[], limit?: Int(1..100) /* 30 */ }              → { threads: ThreadView[] }
 thread_restart   { thread_id: Tid, reason: Str(300), event_ids?: Ids }                → { thread_id, state, decision_id?, unacked }
 thread_cancel    { thread_id: Tid, reason: Str(300), event_ids?: Ids }                → { thread_id, state: "cancelled", unacked }

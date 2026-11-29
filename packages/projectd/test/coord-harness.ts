@@ -10,6 +10,7 @@ import { realClock } from "../src/clock/index.ts";
 import { loadConfig } from "../src/config/load.ts";
 import { PI_CATALOG_PRICES } from "../src/config/pi-catalog.ts";
 import { CoordinatorActor, type CoordState } from "../src/coord/actor.ts";
+import type { ThreadToolsWiring } from "../src/coord/thread-tools/index.ts";
 import { piEntry, resolvePiRoot } from "../src/host/launch.ts";
 import { LocalChildHost } from "../src/host/local.ts";
 import { createIdGen, type IdGen } from "../src/ids.ts";
@@ -43,7 +44,21 @@ export interface CoordHarness {
   audit(action: string): { subject: string | null; detail: Record<string, unknown> }[];
 }
 
-export async function startCoordinator(script: Script, toml = ""): Promise<CoordHarness> {
+/** What a harness hands a test's thread-tool wiring (M4-3). */
+export interface HarnessStore {
+  db: Db;
+  clock: FakeClock;
+  ids: IdGen;
+  txns: Txns;
+  ops: Operations;
+  project: TestProject;
+}
+
+export async function startCoordinator(
+  script: Script,
+  toml = "",
+  o: { threadTools?: (s: HarnessStore) => ThreadToolsWiring } = {},
+): Promise<CoordHarness> {
   const project = createTestProject(tempDir("pp-coord-"), { toml });
   project.writeScript("coordinator", script);
   const clock = new FakeClock({ wallMs: Date.UTC(2026, 10, 29, 12) });
@@ -62,12 +77,14 @@ export async function startCoordinator(script: Script, toml = ""): Promise<Coord
   const host = new LocalChildHost({ entry: piEntry(resolvePiRoot()), clock: realClock, pollMs: 50 });
   const hooks = readTestHooks(project.env);
   const log = new Logger({ clock, level: "warn", sinks: [], pid: process.pid, bootId: "b", component: "test" });
+  const ops = new Operations({ txns, clock, ids });
+  const threadTools = o.threadTools?.({ db, clock, ids, txns, ops, project });
   const actor = new CoordinatorActor({
     db,
     txns,
     clock,
     ids,
-    ops: new Operations({ txns, clock, ids }),
+    ops,
     config,
     host,
     paths: project.paths,
@@ -90,6 +107,7 @@ export async function startCoordinator(script: Script, toml = ""): Promise<Coord
     expect: { pkgVersion: PKG_VERSION, piVersion: PI_PIN, build: BUILD },
     onOutbound: () => undefined,
     log,
+    ...(threadTools === undefined ? {} : { threadTools }),
   });
   onTestFinished(async () => {
     await actor.stop();

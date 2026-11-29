@@ -52,6 +52,11 @@ function body(e: PromptEvent): string {
   }
   const text = typeof p === "object" && p !== null ? (p as Record<string, unknown>)["text"] : undefined;
   if (typeof text === "string" && (e.kind === "operator_message" || e.kind === "notice")) return text;
+  // A brief or a coordinator message reads as its text; a ticket answer keeps its `ticket_id` (D117).
+  if (typeof text === "string" && (e.kind === "brief" || e.kind === "thread_message")) {
+    const ticket = (p as Record<string, unknown>)["ticket_id"];
+    return typeof ticket === "string" ? `(answers ticket ${ticket})\n${text}` : text;
+  }
   return JSON.stringify(p);
 }
 
