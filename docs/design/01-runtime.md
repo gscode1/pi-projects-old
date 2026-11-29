@@ -320,8 +320,8 @@ successors R7 and R8 request take their steps in M5-3.
   between `clear_queue` and `abort` cannot reach pi).
 - Implementation (M5-1, D136-D138): `actor/` holds the mailbox, the action slot and the fence. `pending_action` is
   `<kind>[:<detail>]`; migration `0002-actor.sql` makes the CAS a store rule, and `commitDispatch` refuses a dispatch
-  while an action is pending unless it completes that action. `stopRun(successor)` implements §3.5 for the `resume`
-  and `cancel` successors; the others arrive with M5-3.
+  while an action is pending unless it completes that action. `stopRun(successor)` implements §3.5 for the `resume`,
+  `finalize`, `wait` and `cancel` successors (M5-3, D148); `recover` is the coordinator's.
 
 ### 3.5 `stop_run(successor)` and the after-abort rule
 
@@ -346,8 +346,8 @@ Steps, each with its own deadline; the fallback for any failed or late step is s
    ≤ 10 s (03 §4.2).
 5. Commit the successor (`int.action_done`). Slot release happens only with `int.reaped`.
 
-Successors: `resume` (in place if step 3 settled and the process lives, else respawn with `--session`), `finalize`,
-`wait:<state,cause>`, `cancel`, `recover` (coordinator). Successor prompts are inbox events; a resume reuses the event
+Successors (`pending_action` detail, D148): `resume:<rung>:counted|free` (in place if step 3 settled and the process
+lives, else respawn with `--session`), `finalize`, `wait:<state>:<cause>`, `cancel`, `recover` (coordinator). Successor prompts are inbox events; a resume reuses the event
 id of the interrupted run and lists completed tool calls since the checkpoint. The list comes from projectd's own
 RPC log (`rpc.tool_end` ids after the accepted checkpoint report), not from the session file: pi emits a tool's events
 before it appends the tool result to the session file, so after a kill the file can lag the RPC stream by one call
@@ -363,6 +363,10 @@ names it as interrupted.
 - **Provider/transport error stops (D20, D64)** are classified first (last `message_end`, before O1-O7, K4b and K6)
   and are **never counted**: with progress the streak resets, without progress `provider_error_streak + 1`, and a
   second consecutive one sets `provider_down` (§2.3). The resume waits 30 s, 2 min, 5 min by the streak. A run with an accepted report is not classified here (§1.4). The streak is frozen while a fault is set and reset only by progress; the repeat rule of §2.3 sends a child that keeps failing alone to `wait:waiting_operator(provider_error)`.
+- **How the budget is applied (M5-3, D149):** a rung may ask for a free resume (R4, R6); projectd makes it free only
+  with progress and free budget left, else it records it counted. A wait within one tick is held in place (the child
+  stays, `stalled`, until the first tick past the wait); a longer one ends the child cleanly and frees the slot. A
+  provider/transport error stop is never held in place (D150); its wait always frees the slot.
 - **Waits never hold a slot (D64, FS-6):** a wait ≤ one tick is taken in place; a longer one stops the child (clean
   end) and sets the thread `ready` with `ready_at` = now + wait, so the slot is freed and the resume respawns with
   `--session`. The coordinator waits in `idle` with its events' `available_at` set (K8).
