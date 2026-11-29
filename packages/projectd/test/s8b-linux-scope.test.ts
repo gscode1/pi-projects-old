@@ -107,7 +107,11 @@ describe("S8b: cgroup scope containment (03 §4.3)", () => {
           systemProcessTable.kill(escapee, "SIGKILL");
           systemProcessTable.kill(-shellPgid, "SIGKILL");
         });
-        expect(readFileOr(escapeeFile).trim()).not.toBe("");
+        // The fixture's shell writes `$!` only after the fork, and the escapee can call setsid(2) before the shell runs
+        // again, so the poll above may find it while the file is still empty (#76). Wait for the whole line; it must
+        // name the very process the poll found.
+        await until(() => readFileOr(escapeeFile).endsWith("\n"));
+        expect(Number(readFileOr(escapeeFile).trim())).toBe(escapee);
         for (const pid of [id.leaderPid, shellPgid, escapee]) expect(cgroupOf(pid)).toMatch(new RegExp(`/${unit}$`));
 
         const shell = await host.describeGroup(shellPgid);
