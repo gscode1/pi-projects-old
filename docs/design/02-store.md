@@ -196,7 +196,7 @@ section). Signatures are owned by 04; semantics here:
 | Method | When (01) | Local effect | Operation kind |
 |---|---|---|---|
 | `prepare(thread, base)` → `{kind, cwd, branch, base_sha}` | `worktree`: at `thread_start` (T1), so `E_DIRTY_BASE` returns to the caller; `shared`: lease taken at admission (T2); `none`: no-op | worktree add / lease row | `worktree_create` |
-| `collect(thread, {push})` → `{head_sha, snapshot_sha?, pushed_sha?}` | every terminal state (O1, O2, T24); `push` only on `done` | snapshot commit; then `git push <remote> <branch>` by projectd (D34) | `worktree_snapshot`, `branch_push` |
+| `collect(thread, {push})` → `{head_sha, snapshot_sha?, pushed_sha?}` | every terminal state (O1, O2, T24); `push` only on `pp deliver` or `deliver.push=true` (D39) | snapshot commit; then `git push <remote> <branch>` by projectd (D34, D39) | `worktree_snapshot`, `branch_push` |
 | `cleanup(thread, {delete_branch})` | `close` (T27), retention expiry, superseded parent | worktree remove + prune | `worktree_remove` |
 
 The child only ever sees `cwd`; it reaches the store, files and memory only through the agent stream (D24).
@@ -221,10 +221,9 @@ The child only ever sees `cwd`; it reaches the store, files and memory only thro
   `pi-projects`, trailer `PP-Op: <op-id>`) and stores `snapshot_sha`. Branches are **never deleted automatically**.
   `files/<thread-id>/` is kept for the life of the project.
 - **Push (D34).** Threads get no `SSH_AUTH_SOCK` by default (03 §2.1), so projectd pushes the deliverable branch
-  itself, from its own environment, on `done` only: external operation `branch_push` with intent `{remote, branch,
+  itself, from its own environment, only when the operator runs `pp deliver <thread>` or the project sets `deliver.push=true` (D39, default false; never on plain `done`): external operation `branch_push` with intent `{remote, branch,
   sha}`, a plain (non-force) `git -c core.hooksPath=/dev/null push <remote> <branch>:<branch>`, reconciled by
-  `git ls-remote` (§4 step 6). Remote = setting `workspace.push_remote` (default `origin` if the project has it, else
-  no push; `none` disables). A failed push leaves the thread `done`, stores `last_error` on the op and posts an operator
+  `git ls-remote` (§4 step 6). Remote = setting `workspace.push_remote` (default `origin` if the project has it; `none` disables). Without `pp deliver` or `deliver.push=true` nothing is pushed. A failed push leaves the thread `done`, stores `last_error` on the op and posts an operator
   notice; it is retried at the next projectd start (CLI retry verb: 04). `shared` and `none` workspaces never push.
   With the per-project opt-in `threads.ssh_agent=true` a `code` thread may also push itself.
 - **Linked follow-up (D11).** A new thread has `parent_thread_id` set. It gets a new branch from the parent's tip and a

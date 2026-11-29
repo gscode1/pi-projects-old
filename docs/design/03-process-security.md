@@ -123,7 +123,7 @@ built-in (extensions.md "Overriding Built-in Tools"; F6). `opts`:
 - `spawnHook(ctx)` returns `env = pick(ctx.env, PATH HOME USER LOGNAME SHELL LANG LC_ALL LC_CTYPE TZ TMPDIR TERM)`
   plus `bash_env_passthrough` (default `[]`; operator-granted, audited). `SSH_AUTH_SOCK` is **not** passed by
   default (D34: it would hand `bash` every SSH identity); projectd pushes the deliverable branch itself via
-  `WorkspaceProvider.collect` (02 §5). Per-project opt-in `threads.ssh_agent=true` adds it for `code` threads
+  `WorkspaceProvider.collect` (02 §5), only on `pp deliver` or with `deliver.push=true` (D39). Per-project opt-in `threads.ssh_agent=true` adds it for `code` threads
   (audited, shown by `pp doctor`). An allowlist, so new provider variables cannot slip in [code].
 - `operations: ppBashOperations`, a re-implementation of `createLocalShellOperations` (bash.ts:115-189) with the
   package's own pgid registry (pi's `trackDetachedChildPid` is not exported):
@@ -488,7 +488,7 @@ You work on one goal from your brief. Stay inside its scope and constraints.
   checkpoint (still working; you will be told to continue), waiting (only after ask_coordinator or wake_me;
   enforced), done or failed.
 - Summary at most five lines: what changed, what is next, any blocker.
-- On done, list the deliverables: your branch (projectd pushes it after done), files in files/<your id>/, the
+- On done, list the deliverables: your branch (the operator delivers it with `pp deliver`; nothing is pushed automatically), files in files/<your id>/, the
   commands you ran.
 - Commit work to your branch at each step so a restart can continue. Do not push; you have no SSH agent.
 

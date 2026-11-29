@@ -368,7 +368,7 @@ cost.project_cap`; `bash.default_timeout ≤ per_tool − 1m`. Reload column: `l
 | `safe.crash_starts` / `safe.crash_window` | `3` / `30m` | restart | 02 §4 |
 | `stop.clear_queue` / `.abort` / `.term_grace` / `.reap_confirm` / `.unkillable_after` / `.stdin_close` | `5s` / `30s` / `10s` / `5s` / `60s` / `10s` | live | 01 §3.5, D38 |
 | `clock.gap_threshold` / `clock.tick` | `30s` / `30s` | restart | 01 §6 |
-| `workspace.push_remote` | `"origin"` if present, else `"none"` | live | 02 §5 |
+| `workspace.push_remote` | `"origin"` if present, else `"none"`; used only by `pp deliver` or `deliver.push=true` (D39) | live | 02 §5 |
 | `workspace.retention_days` | `7` | live | 02 §5 |
 | `deliver.push` | `false` | live | D39 |
 | `channels.ntfy.enabled` / `.url` / `.topic` / `.token_file` | `false` / `""` / generated 128-bit / `""` | live | D2, 03 §5 |

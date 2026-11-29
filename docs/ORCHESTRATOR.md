@@ -1,6 +1,6 @@
 # Orchestrator state (pi-projects)
 
-This file is the orchestrator session's durable memory. Read it first after a context reset or a new session.
+This file is the orchestrator session's durable memory (paths below are relative to docs/). Read it first after a context reset or a new session.
 Keep it short. Details live in the files it links to, never in chat.
 
 ## Rules for the orchestrator session
@@ -47,6 +47,12 @@ Produce the FINAL implementation plan. Resolve every blocker and issue with suba
 (the orchestrator decides and records each choice with a rationale). At the end, have Fable at medium effort review it,
 then fold in its feedback.
 
+## Mandate (operator, 2026-11-29 12:41)
+After the Fable review and finalisation, run a few Opus issue-finding agents on the final plan and address every finding.
+Then implementation is APPROVED: implement all of v1 per docs/plan.md, following the AGENT.md workflow
+(issue → worktree → PR → checks → squash merge), and test end to end. Critical or important decisions go to Fable
+(Agent model "fable"), NOT to the operator. Record each Fable ruling in design/00-decisions.md.
+
 ## Pipeline
 1. 00-consolidated.md (Opus) + 06-pi-subagents.md (Opus): in flight.
 2. Theme resolution docs in `design/` (Opus, parallel): run-state machine + watchdog; crash consistency + store;
@@ -79,6 +85,12 @@ then fold in its feedback.
 - 06-evals done: custom `pp eval` on vitest + vitest-evals (as pi-mono packages/evals), pi-ai faux provider; tiers T1-T5;
   32 scenarios (70/30 held-out); 5 repeats per arm, paired bootstrap; ~24 eng-days; ~$250 first baseline. Requirements sent to 04
   (test hooks must be impossible in release builds).
+
+- 04-interfaces done (24 tools, 22 CLI cmds, 98 config keys, 33 error codes); D46-D53 recorded.
+- Repo: public https://github.com/gscode1/pi-projects (initial commit d573541 on main). All docs under docs/. AGENT.md (+CLAUDE.md → @AGENT.md)
+  follows the cela workflow: issue → worktree → PR, so the main checkout gets no commits.
+- Issue #1, worktree ../worktrees/pi-projects-plan (branch 1-plan-rev3): plan.md (Opus) + prd rev 3 (Opus) running in parallel.
+  Next: verify both → Fable medium review → docs/reviews/07-fable.md → fold in → PR closes #1.
 
 ## Decisions (operator)
 - Delegated to orchestrator ("find best solution"); see design/00-decisions.md.

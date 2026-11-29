@@ -121,7 +121,7 @@ Derivation order is fixed. `report(waiting)` is accepted only if the thread has 
 
 | # | Run result | Next |
 |---|---|---|
-| O1 | `report(done)` | open obligations → `cancelled` (hint); kill; `done`; `WorkspaceProvider.collect` (snapshot + push of the branch, D34, 02 §5); flush digest |
+| O1 | `report(done)` | open obligations → `cancelled` (hint); kill; `done`; `WorkspaceProvider.collect` (snapshot; push only if `deliver.push=true`, else on `pp deliver`, D39, 02 §5); flush digest |
 | O2 | `report(failed)` | same, but `collect` snapshots only (no push); `failed`; flush digest |
 | O3 | `report(checkpoint)` or `report(waiting)`, and an open **blocking decision** | kill; `waiting_operator` (other satisfied events held) |
 | O4 | `report(checkpoint)`, or `report(waiting)` with a `satisfied` obligation or a pending inbox event | `dispatch` next run in the same child, all satisfied/inbox events coalesced into one prompt ("one event per thread run"); `checkpoint` alone dispatches "continue from your checkpoint" |

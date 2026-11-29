@@ -8,7 +8,7 @@ Status: design only, nothing is built yet. Read `docs/plan.md` first, once it ex
 
 ## Toolchain
 
-- Pin exact versions of pi (`@mariozechner/pi-coding-agent` 1.7.0 and its `pi-ai`/`pi-agent` packages) and of the SQLite binding. Upgrade only on purpose, and rerun the spike probes when you do.
+- Pin exact versions of pi (`@earendil-works/pi-coding-agent` 1.7.0 and its `pi-ai`/`pi-agent` packages) and of the SQLite binding. Upgrade only on purpose, and rerun the spike probes when you do.
 - The check command (it must pass before any PR) is defined in M1. Until then, every PR states which checks ran.
 - Tests must not depend on run order, fixed ports, paths outside a temp dir, the real clock, or global state that is left unreset. Use the injectable clock (`PP_CLOCK`) and the pi-ai faux provider. Give every test a timeout so a hang fails the test.
 - Eval tiers and when they run are in `docs/design/06-evals.md`. A change to prompts, tools, limits or the model runs the T3 smoke run and reports baseline vs candidate.
