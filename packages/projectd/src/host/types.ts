@@ -90,7 +90,15 @@ export interface ChildHost {
   killTree(id: ChildIdentity, shells: ShellGroup[], opts: { graceMs: number }): Promise<void>;
   /** Resolves `confirmed` only per 02 §3 "confirmed reap". */
   reap(id: ChildIdentity, shells: ShellGroup[], opts: { timeoutMs: number }): Promise<ReapResult>;
+  /** Each tick (01 §6 `pgid_alive`); local: identity check + `kill(-pgid, 0)`, and on macOS a D70 (c-mac) poll. */
   isAlive(id: ChildIdentity): Promise<boolean>;
+  /**
+   * The tick poll of an `alive` shell row of this boot (D70 (a)): true while the group is non-empty, and the caller
+   * then stores `last_seen_at`. On macOS it also records the group's trusted members (03 §4.1 (c-mac)).
+   */
+  pollGroup(group: ShellGroup): Promise<boolean>;
+  /** `int.gap`: observation was interrupted, so every D70 (c-mac) trusted member is forgotten. */
+  forgetObservations(): void;
   /** Leader start time and boot id of a shell group leader, read at `shell_start`; null if `pid` leads no group. */
   describeGroup(pid: number): Promise<ShellGroup | null>;
   /**

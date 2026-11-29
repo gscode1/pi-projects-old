@@ -126,7 +126,8 @@ for (const make of [localHarness, fakeHarness]) {
       expect(sentOf(h)).toEqual([]);
       const live = { ...g, lastSeenAt: h.now() };
       const outcome = await h.host.signal(res.identity, "SIGKILL", { kind: "shell", group: live });
-      // D70 (a)-(d) hold for a group polled continuously; macOS `ps` has no sid, so (c) cannot be shown there.
+      // D70 (a)-(d) hold for a group polled continuously; macOS `ps` has no sid, and (c-mac) needs a verified poll
+      // while the leader was alive, which this group never had.
       expect(outcome).toBe(h.reportsSid ? "sent" : "unverifiable");
       await h.host.killTree(res.identity, [], { graceMs: GRACE });
     });
