@@ -623,3 +623,68 @@ statuses). 01 §8 items 1-8 map to §3 and §7.1 rows of the same name, §7 fenc
 4. Identity fields replace the ordinal; an identical repeated call in one scope runs once.
 5. `synchronous=FULL`; register-before-run pipe handshake for bash shells; children never re-adopted after a restart.
 6. `coordinator_runs` folded into `thread_runs` (+ `dispatches`); `acks`, `jobs`, `nonces` dropped from v1.
+
+## 12. Appendix: event schema (R-E4)
+
+The contract graders and incident tooling are written against (06 R-E4), so they never read tables. It is what
+`pp trace export` / `trace.export` (04 §8.3) emits: `projectd/src/trace/export.ts`. Every record name the export can
+emit and every audit action projectd writes has a row here; a test fails when one is missing. A breaking change to a
+row (a field removed, renamed or retyped) bumps `schema_version`; a new field or a new row does not.
+
+**Envelope (`schema_version: 1`).** One JSON object per line:
+
+| Field | Type | Meaning |
+|---|---|---|
+| `schema_version` | int | `1` |
+| `seq` | int | the record's position in this export, from 0, gap-free; it breaks ties on `time_unix_nano` |
+| `time_unix_nano` | string | wall time in ns since the epoch, a decimal string (OTLP/JSON encodes 64-bit integers as strings; ms × 10⁶ exceeds 2⁵³) |
+| `name` | string | a row of the table below |
+| `project_id` | string | `meta.project_id` |
+| `thread_id`, `run_id`, `run_gen`, `dispatch_id`, `event_id`, `op_id` | string / int | correlation ids, each present only when the source row has it or it follows from a join (`dispatch → thread_runs → thread`); never `null` |
+| `attributes` | object | per name, below; an attribute the source row lacks is omitted unless the row says `null` |
+
+**Order.** Records are sorted by wall time; within one millisecond by source (RPC log, `usage`, `operations`,
+`events`, `messages`, `outbox`, `audit`), then by the source's own order (RPC log `seq`, row id). `seq` is then
+assigned in that order, so the stream is ordered by `(time_unix_nano, seq)`. `--run`, `--thread` and `--since` keep
+the records whose `run_id`, `thread_id` or time match; `seq` restarts at 0 in each export.
+
+**Content rule (04 §7.2).** Records carry ids, kinds, sizes, digests, counts and error codes, never prompt text, tool
+args, message text, event payloads, briefs or memory values. An operation error is reduced to its code.
+
+**Record names:**
+
+| Name | Source and time | Ids | Attributes |
+|---|---|---|---|
+| `rpc.<type>` | one line of `logs/rpc-<run>.jsonl` (04 §7.2) at its `ts_wall`; `<type>` is pi's record type (`agent_start`, `turn_start`, `message_start`, `message_update`, `message_end`, `turn_end`, `tool_execution_start`, `tool_execution_update`, `tool_execution_end`, `agent_end`, `agent_settled`, `auto_retry_start`, `auto_retry_end`, `compaction_start`, `compaction_end`, `response`, `unparsable`), a command projectd wrote (`prompt`, `steer`, `abort`, `clear_queue`, `get_state`, `get_session_stats`, `stdin_close`) or `exit` | `run_id`, `thread_id` | `rpc_seq`, `ts_mono`, `dir` (`in` \| `out` \| `exit`) and, where the line has them: `bytes`, `id`, `command`, `success`, `toolCallId`, `toolName`, `isError`, `role`, `stopReason`, `aborted`, `usage` (`{input_tokens, output_tokens, cache_tokens, cost_micros}`), `code`, `signal` |
+| `usage` | a `usage` row (one per `rpc.turn_end`, 01 §7) at `usage.at` | `dispatch_id`, `run_id`, `run_gen`, `thread_id` (absent for the coordinator) | `input_tokens`, `output_tokens`, `cache_tokens`, `cost_micros`, `model` (from the run's `run_stamp`; `null` without one), `turn` (1-based per dispatch), `pool` (`normal` \| `operator_reserve`) |
+| `op.<tool>` | an `operations` row: `status: "pending"` at `created_at`, then, once it left `pending`, its status at `completed_at` (or `created_at`); also an `op_replay` audit row at its time | `op_id`, `dispatch_id`, `run_id`, `run_gen`, `thread_id` (thread actor), `event_id` (scope, unless `sys:`) | `status` (`pending` \| `done` \| `failed` \| `uncertain`), `class` (`db` \| `external`), `replayed` (true only for an identical repeat served from the stored result, 02 §2), `actor`, `attempt`, `error_code` (failed ops) |
+| `event.queued` | an `events` row at `created_at` | `event_id`, `thread_id` (the target thread, or for a coordinator event the thread it is about) | `kind`, `origin`, `target`, `trust`, `priority` (01 §5.4), `message_id` (operator messages) |
+| `event.delivered` | a `deliveries` row at `delivered_at` | as `event.queued` + `dispatch_id`, `run_id`, `run_gen` | `kind`, `origin`, `mode` (`initial` \| `resume` \| `nudge` \| `member`), `outcome` (`acked` \| `unacked` \| `rejected` \| `interrupted`; `null` while the dispatch is open) |
+| `event.acked` | `events.acked_at` | as `event.queued` + `op_id` (the acking op, D61) | `kind`, `origin` |
+| `event.superseded`, `event.dead` | the event's terminal status; the store keeps no time for it, so the last known time of the event (creation or last delivery) stands in | as `event.queued` | `kind`, `origin`, `attempts` |
+| `message.out` | a `messages` row with `dir = 'out'` at `created_at` | `event_id`, `op_id` | `kind` (`messages.kind`), `author`, `channel`, `message_id` |
+| `outbox.pending` | an `outbox` row at `created_at` | — | `channel`, `outbox_id`, `message_id` |
+| `outbox.<status>` | the row's status once it left `pending` (`sending`, `sent`, `uncertain`, `dead`, `cancelled`), at `sent_at` (or `created_at`) | — | as `outbox.pending` + `attempts` |
+| `state.thread`, `state.run`, `state.coordinator` | audit `state.<machine>` (subject: thread id, run id, or `coordinator`), written in the transition's transaction (01 §1.3, §1.2, §2.1) | `thread_id` / `run_id`, `run_gen` | `from`, `to`, `cause` (`state_cause`, or `null`), `actor`, `subject` |
+| `wd.<rung>` | audit `wd.<rung>` (`R0`, `R1`, `R2`, `R4`, `R6`, `R7`, `R8`, `R8c`; 01 §3.3) when the rung fires | `thread_id` (or subject `coordinator`), `run_gen` | `successor` (the action chosen: `resume`, `wait:…`, `K6`, `K9`, …), rung inputs (e.g. `idle_ms`), `actor`, `subject` |
+| `audit.<action>` | every other audit row at `audit.at` | `run_id`/`thread_id` when the subject is one, `run_gen`, `event_id`, `op_id` | the row's `detail` object, plus `actor`, `origin`, `subject` |
+
+**Audit actions** (`audit.action`; exported as `audit.<action>` unless named above). Writers add their row here in
+the same PR. † = no writer yet: the `detail` shown is the target shape, and the writer's PR confirms or amends it.
+
+| Action | Subject | `detail` | Written by |
+|---|---|---|---|
+| `run_stamp` | run id | `{pkg_version, pkg_sha, pi_version, build, role_prompt_hash, prompt_hashes, instructions_hash, model, thinking, limits_snapshot_hash, config_revision}` (04 §7.3); `pkg_sha`, `role_prompt_hash` and `instructions_hash` may be `null`, `prompt_hashes` is `{<prompt file>: sha256}` (empty until M3-9) | T-spawn |
+| `state.thread`, `state.run`, `state.coordinator` | thread id / run id / `coordinator` | `{from, to, cause}` | every transition |
+| `wd.<rung>` | thread id or `coordinator` | `{successor, …rung inputs}` | the actor, when a rung fires |
+| `op_replay` | op id | — (`op_id` column) | an identical repeat answered from the stored result (§2) |
+| `daemon_start` | boot id | `{pid, crash_start, crash_starts_in_window, enter_safe}` | startup step 3 |
+| `version_change` | — | `{key, from, to}` (`pkg_version` \| `pi_version`) | startup (§6.4) |
+| `clock_gap` | — | `{kind: skew \| stall, dm_ms, dw_ms}` | `int.gap` (01 §6) |
+| `fenced` † | the write's subject | `{table, expected_run_gen}` | a 0-row fenced update (§7) |
+| `launch_rejected` † | run id | `{reason}` | launch contract check (03 §1.6) |
+| `stale_pgid`, `pgid_reused`, `leaked_pgid` † | run id | `{pgid, kind}` | reap and startup (§3, 03 §4) |
+| `orphaned` † | worktree path | — | startup (§4) |
+| `run_forget` † | run id | `{reason, message_id}` | `pp run forget` (04 §2) |
+| `compaction_blocked` † | run id | `{reason}` | agent channel (03 §2.2) |
+| `terminal_reject`, `nudge_fired`, `fetch_to_shell` † | run id | `{tool_call_id?}` (`fetch_to_shell`: `{command_hash, host}`) | `run_label` frames (04 §2, R-E11) |
