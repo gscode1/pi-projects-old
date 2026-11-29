@@ -13,6 +13,16 @@
 import { existsSync, readFileSync } from "node:fs";
 import { parseDuration, type Payload, TOOLS } from "@pp/protocol";
 import { fault } from "../fault/index.ts";
+import {
+  type ActionKind,
+  claimAction,
+  encodeSuccessor,
+  type StopSuccessor,
+  swapToCancel,
+  tryClaimAction,
+} from "../actor/action.ts";
+import { fenced } from "../actor/fence.ts";
+import { Mailbox } from "../actor/mailbox.ts";
 import { AgentChannel } from "../agent/channel.ts";
 import type { HandshakeExpect, HandshakeResult, WelcomeBody } from "../agent/handshake.ts";
 import { type LaunchContract, launchContract, launchHandshake } from "../agent/launch-check.ts";
@@ -103,6 +113,14 @@ interface Run extends ToolRun {
   lastStop: { stopReason: string | null; errorMessage: string | null } | null;
 }
 
+/** `stop_run` steps 2-3 in progress (01 §3.5); the claim and the successor are in `pending_action`. */
+interface StopAction {
+  successor: StopSuccessor;
+  step: "clear_queue" | "abort";
+  /** Monotonic ms; a step past it falls back to step 4. */
+  deadlineMono: number;
+}
+
 /** What the reap commits for the thread (§3.5 step 5); the decision that stopped the child may have committed it. */
 type Successor =
   { kind: "none"; afterReap?: () => Promise<unknown> } | { kind: "resume"; rung: string; counted: boolean };
@@ -120,16 +138,21 @@ export class ThreadActor {
   readonly runId: string;
   private readonly d: ThreadActorDeps;
   private readonly a: Admitted;
-  private chain: Promise<void> = Promise.resolve();
+  private readonly mailbox: Mailbox;
   private child: Child | undefined;
   private run: Run | undefined;
   private phase: ActorPhase = "launching";
   /** `thread_cancel` came while the child was still being spawned: the launch ends it instead of dispatching. */
   private cancelRequested = false;
+  /** The `stop_run` in progress (01 §3.5): it owns the child, so its events are consumed here, not acted on. */
+  private action: StopAction | undefined;
 
   constructor(d: ThreadActorDeps, admitted: Admitted) {
     this.d = d;
     this.a = admitted;
+    this.mailbox = new Mailbox((what, err) =>
+      d.log.error("thread.input_failed", { thread: safe(admitted.threadId), input: safe(what) }, err),
+    );
     this.threadId = admitted.threadId;
     this.runId = admitted.runId;
   }
@@ -154,7 +177,28 @@ export class ThreadActor {
   }
 
   drain(): Promise<void> {
-    return this.chain;
+    return this.mailbox.drain();
+  }
+
+  /**
+   * `stop_run(successor)` (01 §3.5): claims the child's one action slot, then `clear_queue`, `abort`, and the successor
+   * commit; any failed or late step falls back to ending the process. Resolves false, doing nothing, when another
+   * action already holds the child: a second tick on the same condition is a no-op (FS-2, 01 §3.4).
+   */
+  stopRun(successor: StopSuccessor): Promise<boolean> {
+    let began = false;
+    return this.mailbox.enqueue("stop_run", () => void (began = this.beginStop(successor))).then(() => began);
+  }
+
+  /** The action in flight, as persisted (`pending_action`), or undefined. */
+  pendingAction(): string | undefined {
+    return (
+      (
+        this.d.db.prepare("SELECT pending_action AS p FROM thread_runs WHERE id = ?").get(this.runId) as {
+          p: string | null;
+        }
+      ).p ?? undefined
+    );
   }
 
   /**
@@ -166,26 +210,34 @@ export class ThreadActor {
   cancel(db: Db): () => Promise<void> {
     this.cancelRequested = true;
     const child = this.child;
+    if (child !== undefined && !child.owned && this.action !== undefined) {
+      // ABORT-OWNER (D71): the cancel replaces the pending successor and the action keeps the child; the cancel's own
+      // transaction already made the thread terminal, so there is nothing left to wait for but the process end.
+      swapToCancel(db, this.runId);
+      this.action.successor = { kind: "cancel" };
+      return () => this.mailbox.enqueue("cancel", () => this.escalate("cancel"));
+    }
     if (child === undefined || child.owned) return () => this.drain();
     if (this.run !== undefined) this.settle(db, this.run.dispatchId, "operator_stop");
     this.run = undefined;
-    this.markOwned(db, child, "cancel");
+    this.markOwned(db, child, "stop_run", "cancel");
     return () => this.enqueue("cancel", () => this.endChild(child, "cancel", { clean: false }, { kind: "none" }));
   }
 
   /** The dispatch in progress (tool scope and fence), or undefined between runs and once projectd owns the child. */
   currentRun(): ToolRun | undefined {
-    return this.child === undefined || this.child.owned ? undefined : this.run;
+    return this.child === undefined ? undefined : this.toolRun(this.child);
+  }
+
+  /** A run's tool calls are fenced off (`E_STALE_RUN`) once projectd owns the child or an action is stopping it. */
+  private toolRun(child: Child): Run | undefined {
+    return child.owned || this.action !== undefined ? undefined : this.run;
   }
 
   // ---- mailbox ----
 
   private enqueue(what: string, fn: () => void | Promise<void>): Promise<void> {
-    const next = this.chain.then(fn).catch((err: unknown) => {
-      this.d.log.error("thread.input_failed", { thread: safe(this.threadId), input: safe(what) }, err);
-    });
-    this.chain = next;
-    return next;
+    return this.mailbox.enqueue(what, fn);
   }
 
   // ---- T2 spawn, T3/T4 handshake ----
@@ -283,14 +335,14 @@ export class ThreadActor {
     };
     this.child = child;
     if (this.cancelRequested) {
-      txns.tx("run_end", (db) => this.markOwned(db, child, "cancel"));
+      txns.tx("run_end", (db) => this.markOwned(db, child, "stop_run", "cancel"));
       return this.endChild(child, "cancel", { clean: false }, { kind: "none" });
     }
     backend.onEvent((e) => void this.enqueue(`rpc.${e.type}`, () => this.onBackendEvent(child, e)));
     child.channel.onEvent((m, p) => void this.enqueue(`agent.${m}`, () => this.onAgentEvent(child, m, p)));
     child.channel.setRequestHandler(
       threadRequestHandler(
-        { threadId: a.threadId, type: a.type, runId: a.runId, run: () => (child.owned ? undefined : this.run) },
+        { threadId: a.threadId, type: a.type, runId: a.runId, run: () => this.toolRun(child) },
         this.d.tools,
         this.d.shells,
       ),
@@ -352,7 +404,7 @@ export class ThreadActor {
         cause: "config",
         readyAt: this.probeAt(),
       });
-      this.markOwned(db, child, "launch_rejected");
+      this.markOwned(db, child, "kill", "launch_rejected");
     });
     return this.endChild(child, "launch_rejected", { clean: false }, { kind: "none" });
   }
@@ -362,7 +414,7 @@ export class ThreadActor {
   private dispatch(
     child: Child,
     mode: DispatchMode,
-    opts: { eventIds?: readonly string[]; continues?: string; db?: Db } = {},
+    opts: { eventIds?: readonly string[]; continues?: string; db?: Db; completesAction?: boolean } = {},
   ): void {
     let text = "";
     const commit = (db: Db): CommittedDispatch => {
@@ -382,6 +434,7 @@ export class ThreadActor {
         mode,
         eventIds: ids,
         ...(opts.continues === undefined ? {} : { continues: opts.continues }),
+        ...(opts.completesAction === true ? { completesAction: true } : {}),
       });
       auditStateChange(db, this.d.clock, {
         machine: "run",
@@ -432,7 +485,7 @@ export class ThreadActor {
           cause: "auth",
           readyAt: this.probeAt(),
         });
-        this.markOwned(db, child, "prompt_rejected");
+        this.markOwned(db, child, "kill", "prompt_rejected");
       });
       this.run = undefined;
       return this.endChild(child, "prompt_rejected", { clean: false }, { kind: "none" });
@@ -445,13 +498,18 @@ export class ThreadActor {
 
   private onBackendEvent(child: Child, e: BackendEvent): Promise<void> | void {
     if (child !== this.child || child.owned) return;
+    if (this.action !== undefined) return this.onActionEvent(child, this.action, e);
     const run = this.run;
     switch (e.type) {
       case "agent_start":
         if (run === undefined) return;
         run.started = true;
         // T7: watchdog baselines are M5; the run state is the signal rungs branch on (01 §3.1).
-        this.d.txns.tx("dispatch", (db) => setRunState(db, this.d.clock, this.runId, "dispatching", "streaming", "T7"));
+        this.d.txns.tx("dispatch", (db) => {
+          if (!fenced(db, this.d.clock, this.threadId, run.runGen, "agent_start")) {
+            setRunState(db, this.d.clock, this.runId, "dispatching", "streaming", "T7");
+          }
+        });
         return;
       case "tool_start":
         if (run !== undefined) run.toolNames.set(e.toolCallId, e.toolName);
@@ -468,9 +526,11 @@ export class ThreadActor {
         return;
       case "turn_end":
         if (run === undefined) return;
-        this.d.txns.tx("turn_end", (db) =>
-          recordTurnUsage(db, this.d.clock, { dispatchId: run.dispatchId, usage: e.usage }),
-        );
+        this.d.txns.tx("turn_end", (db) => {
+          if (!fenced(db, this.d.clock, this.threadId, run.runGen, "turn_end")) {
+            recordTurnUsage(db, this.d.clock, { dispatchId: run.dispatchId, usage: e.usage });
+          }
+        });
         return;
       case "agent_settled":
         return this.onSettled(child, e.aborted);
@@ -515,6 +575,8 @@ export class ThreadActor {
     if (aborted) return this.failure("R1", { counted: true });
     const { clock } = this.d;
     const next = this.d.txns.tx("run_end", (db) => {
+      // A settle for a dispatch that is no longer current changes nothing (01 §3.4).
+      if (fenced(db, clock, this.threadId, run.runGen, "agent_settled")) return "fenced" as const;
       setRunState(db, clock, this.runId, ["dispatching", "streaming"], "settled", "T9");
       const decision = this.d.runEnd({
         db,
@@ -549,11 +611,13 @@ export class ThreadActor {
         coordinatorExpiryMs: this.d.config.durationMs("waits.coordinator_expiry"),
         ...(decision.readyAt === undefined ? {} : { readyAt: decision.readyAt }),
       });
-      this.markOwned(db, child, `T9:${decision.to}`);
+      this.markOwned(db, child, "reap", `T9:${decision.to}`);
       return decision.afterReap === undefined ? ({} as const) : { afterReap: decision.afterReap };
     });
     // O1-O3, O5, O6 and O7 miss 2 are clean ends (03 §4.2): stdin closed first.
-    if (next !== "dispatched") return this.endChild(child, "run_end", { clean: true }, { kind: "none", ...next });
+    if (next !== "dispatched" && next !== "fenced") {
+      return this.endChild(child, "run_end", { clean: true }, { kind: "none", ...next });
+    }
   }
 
   // ---- failures: one counted resume through `stalled` (T6/T10 → T13 or T12) ----
@@ -566,18 +630,22 @@ export class ThreadActor {
   private failure(rung: string, o: { counted: boolean; row?: "T6" | "T10" }): Promise<void> | void {
     const child = this.child;
     if (child === undefined || child.owned) return;
+    // An action in flight owns the child and its successor (ABORT-OWNER): the failure only ends its wait.
+    if (this.action !== undefined) return this.escalate(rung);
     const run = this.run;
     const { clock } = this.d;
     this.d.txns.tx("run_end", (db) => {
       if (o.counted) {
         auditRung(db, clock, { rung, subject: this.threadId, runGen: run?.runGen ?? 0, successor: "resume" });
       }
-      if (run !== undefined) this.settle(db, run.dispatchId, o.counted ? "thread_failure" : "restart");
+      if (run !== undefined && !fenced(db, clock, this.threadId, run.runGen, rung)) {
+        this.settle(db, run.dispatchId, o.counted ? "thread_failure" : "restart");
+      }
       const t = getThread(db, this.threadId);
       if (t?.state === "running") {
         transitionThread(db, clock, { threadId: this.threadId, row: o.row ?? "T10", to: "stalled", cause: rung });
       }
-      this.markOwned(db, child, `resume:${rung}`);
+      this.markOwned(db, child, "stop_run", encodeSuccessor({ kind: "resume", rung, counted: o.counted }));
     });
     this.run = undefined;
     return this.endChild(child, rung, { clean: !o.counted }, { kind: "resume", rung, counted: o.counted });
@@ -587,6 +655,10 @@ export class ThreadActor {
     const child = this.child;
     if (child === undefined || child.owned) return;
     const now = this.d.clock.monotonicMs();
+    if (this.action !== undefined) {
+      // A step that outlives its deadline falls back to step 4 (01 §3.5).
+      return now > this.action.deadlineMono ? this.escalate(`${this.action.step}_timeout`) : undefined;
+    }
     const window = this.d.config.durationMs(`limits.${this.a.type}.start_window`);
     // R0 while launching: aborting the handshake resolves it as `no_hello`/`no_ready`.
     if (this.phase === "launching" && now - child.spawnedMono > window) child.handshake.abort();
@@ -599,12 +671,133 @@ export class ThreadActor {
   // ---- process end (01 §3.5 steps 4-5, 03 §4.2) ----
 
   /** Takes the child out of the actor's hands in the transaction that decides its end. */
-  private markOwned(db: Db, child: Child, action: string): void {
+  private markOwned(db: Db, child: Child, kind: ActionKind, detail: string): void {
     child.owned = true;
     child.handshake.abort();
     this.phase = "ending";
-    db.prepare("UPDATE thread_runs SET pending_action = ? WHERE id = ?").run(action, this.runId);
-    setRunState(db, this.d.clock, this.runId, null, "ending", action);
+    // 01 §3.4: the claim is the persisted CAS; a child another action already holds cannot take a second one.
+    claimAction(db, this.d.clock, this.runId, kind, detail);
+    setRunState(db, this.d.clock, this.runId, null, "ending", `${kind}:${detail}`);
+  }
+
+  // ---- stop_run (01 §3.5) ----
+
+  /** Step 1: commit the claim with the successor, the settled dispatch and `stalled`; then step 2. */
+  private beginStop(successor: StopSuccessor): boolean {
+    const child = this.child;
+    if (child === undefined || child.owned || this.phase !== "live" || this.action !== undefined) return false;
+    const run = this.run;
+    // An accepted report wins over a later stop: its own run end applies (§3.5 exception; T14 arrives with M5-3).
+    if (run?.terminalAccepted === true) return false;
+    const { clock, config } = this.d;
+    const claimed = this.d.txns.tx("run_end", (db) => {
+      if (run !== undefined && fenced(db, clock, this.threadId, run.runGen, "stop_run")) return false;
+      if (!tryClaimAction(db, clock, this.runId, "stop_run", encodeSuccessor(successor))) return false;
+      const counted = successor.kind === "resume" && successor.counted;
+      if (run !== undefined) this.settle(db, run.dispatchId, counted ? "thread_failure" : "restart");
+      if (getThread(db, this.threadId)?.state === "running") {
+        transitionThread(db, clock, {
+          threadId: this.threadId,
+          row: "T10",
+          to: "stalled",
+          cause: successor.kind === "resume" ? successor.rung : successor.kind,
+        });
+      }
+      return true;
+    });
+    if (!claimed) return false;
+    const action: StopAction = {
+      successor,
+      step: "clear_queue",
+      deadlineMono: clock.monotonicMs() + config.durationMs("stop.clear_queue"),
+    };
+    this.action = action;
+    // The commands are inputs like any other: the mailbox never waits on the child.
+    child.backend.clearQueue().then(
+      (res) => void this.enqueue("rpc.clear_queue", () => this.onClearQueue(child, action, res)),
+      () => undefined,
+    );
+    return true;
+  }
+
+  /** Step 2 done: the cleared text is kept (M5-3 folds it into the successor prompt); step 3, `abort`. */
+  private onClearQueue(child: Child, action: StopAction, res: CommandResult): Promise<void> | void {
+    if (this.action !== action || child !== this.child) return;
+    if (!res.ok) return this.escalate("clear_queue_failed");
+    action.step = "abort";
+    action.deadlineMono = this.d.clock.monotonicMs() + this.d.config.durationMs("stop.abort");
+    child.backend.abort().then(
+      (r) =>
+        void this.enqueue("rpc.abort", () =>
+          r.ok || this.action !== action ? undefined : this.escalate("abort_failed"),
+        ),
+      () => undefined,
+    );
+  }
+
+  /** Inputs while an action owns the child: the settle ends step 3, an exit ends the wait, the rest is bookkeeping. */
+  private onActionEvent(child: Child, action: StopAction, e: BackendEvent): Promise<void> | void {
+    switch (e.type) {
+      case "agent_settled":
+        return this.onActionSettled(child, action);
+      case "exit":
+        return this.escalate("exit");
+      default:
+        return;
+    }
+  }
+
+  /** `rpc.agent_settled` while a stop owns the child is consumed here and never reaches the run-end check (§3.5). */
+  private onActionSettled(child: Child, action: StopAction): Promise<void> | void {
+    const { clock, config } = this.d;
+    const s = action.successor;
+    if (s.kind === "cancel") return this.escalate("cancel");
+    // Step 5, in place: the process lives and the budget allows it.
+    const t = getThread(this.d.db, this.threadId);
+    const budget = config.number(`limits.${this.a.type}.restart_budget`);
+    if (t === undefined || t.state !== "stalled" || (s.counted && t.restarts_used >= budget)) {
+      return this.escalate("settled");
+    }
+    const aborted = this.run;
+    this.d.txns.tx("dispatch", (db) => {
+      setRunState(db, clock, this.runId, ["dispatching", "streaming"], "settled", "int.abort_settled");
+      if (s.counted) db.prepare("UPDATE threads SET restarts_used = restarts_used + 1 WHERE id = ?").run(this.threadId);
+      transitionThread(db, clock, { threadId: this.threadId, row: "T11", to: "running", cause: `resume:${s.rung}` });
+      writeAudit(db, clock, {
+        actor: "projectd",
+        action: "action_done",
+        subject: this.threadId,
+        detail: { kind: "stop_run", successor: encodeSuccessor(s), in_place: true },
+      });
+      this.dispatch(child, "resume", {
+        db,
+        completesAction: true,
+        ...(aborted === undefined ? {} : { continues: aborted.dispatchId }),
+      });
+    });
+    this.action = undefined;
+  }
+
+  /** Step 4 for a stop: the process ends, then the successor commits at the reap (`int.action_done`). */
+  private escalate(why: string): Promise<void> | void {
+    const action = this.action;
+    const child = this.child;
+    if (action === undefined || child === undefined) return;
+    this.action = undefined;
+    this.d.txns.tx("run_end", (db) => {
+      child.owned = true;
+      child.handshake.abort();
+      this.phase = "ending";
+      setRunState(db, this.d.clock, this.runId, null, "ending", `stop_run:${why}`);
+    });
+    this.run = undefined;
+    const s = action.successor;
+    return this.endChild(
+      child,
+      why,
+      { clean: false },
+      s.kind === "resume" ? { kind: "resume", rung: s.rung, counted: s.counted } : { kind: "none" },
+    );
   }
 
   /**
@@ -642,7 +835,15 @@ export class ThreadActor {
           text: `t${this.a.seq}'s process (pgid ${child.identity.pgid}) survived SIGKILL; its slot stays held. See \`pp doctor\`.`,
         });
       }
-      if (successor.kind === "resume") this.resume(db, successor);
+      if (successor.kind === "resume") {
+        writeAudit(db, clock, {
+          actor: "projectd",
+          action: "action_done",
+          subject: this.threadId,
+          detail: { kind: "stop_run", successor: encodeSuccessor({ ...successor }), in_place: false },
+        });
+        this.resume(db, successor);
+      }
     });
     if (child === this.child) this.child = undefined;
     this.phase = "ended";

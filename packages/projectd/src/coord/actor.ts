@@ -12,6 +12,8 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { parseDuration, type Payload, ROLE_TOOLS, type ToolName } from "@pp/protocol";
 import { fault } from "../fault/index.ts";
+import { type ActionKind, claimAction, encodeAction } from "../actor/action.ts";
+import { Mailbox } from "../actor/mailbox.ts";
 import { AgentChannel } from "../agent/channel.ts";
 import { isOverflowStop, rotationFor } from "../agent/compaction.ts";
 import type { HandshakeExpect, HandshakeResult, WelcomeBody } from "../agent/handshake.ts";
@@ -132,7 +134,7 @@ const AUTH_FAILURE = /No API key found/i;
 export class CoordinatorActor {
   private readonly d: CoordinatorDeps;
   private readonly tools: CoordinatorTools;
-  private chain: Promise<void> = Promise.resolve();
+  private readonly mailbox: Mailbox;
   private child: Child | undefined;
   private run: Run | undefined;
   private stopped = false;
@@ -142,6 +144,7 @@ export class CoordinatorActor {
 
   constructor(d: CoordinatorDeps) {
     this.d = d;
+    this.mailbox = new Mailbox((what, err) => d.log.error("coord.input_failed", { input: safe(what) }, err));
     this.tools = new CoordinatorTools({
       db: d.db,
       txns: d.txns,
@@ -203,7 +206,7 @@ export class CoordinatorActor {
 
   /** Resolves when every input queued so far has been handled (tests, shutdown). */
   drain(): Promise<void> {
-    return this.chain;
+    return this.mailbox.drain();
   }
 
   /** projectd shutdown: a clean stop of the child; an open dispatch is settled as a restart (not counted, D61). */
@@ -214,7 +217,7 @@ export class CoordinatorActor {
       if (child === undefined) return;
       this.d.txns.tx("run_end", (db) => {
         if (this.run !== undefined) this.settle(db, this.run.dispatchId, "restart");
-        this.markOwned(db, child, "shutdown");
+        this.markOwned(db, child, "kill", "shutdown");
       });
       this.run = undefined;
       await this.endChild(child, "projectd_stop", { clean: true });
@@ -230,11 +233,7 @@ export class CoordinatorActor {
   // ---- mailbox ----
 
   private enqueue(what: string, fn: () => void | Promise<void>): Promise<void> {
-    const next = this.chain.then(fn).catch((err: unknown) => {
-      this.d.log.error("coord.input_failed", { input: safe(what) }, err);
-    });
-    this.chain = next;
-    return next;
+    return this.mailbox.enqueue(what, fn);
   }
 
   private step(): Promise<void> | void {
@@ -411,7 +410,7 @@ export class CoordinatorActor {
         subject: child.runId,
         detail: { reason, detail },
       });
-      this.markOwned(db, child, "launch_rejected");
+      this.markOwned(db, child, "kill", "launch_rejected");
       this.faultSet(db, "config", `launch: ${reason}: ${detail}`);
     });
     await this.endChild(child, "launch_rejected", { clean: false });
@@ -474,7 +473,7 @@ export class CoordinatorActor {
     if (AUTH_FAILURE.test(res.error)) {
       this.d.txns.tx("run_end", (db) => {
         this.settle(db, run.dispatchId, "prompt_rejected");
-        this.markOwned(db, child, "prompt_rejected");
+        this.markOwned(db, child, "kill", "prompt_rejected");
         this.faultSet(db, "auth", res.error);
       });
       this.run = undefined;
@@ -668,7 +667,7 @@ export class CoordinatorActor {
     const run = this.run;
     this.d.txns.tx("run_end", (db) => {
       if (run !== undefined) this.settle(db, run.dispatchId, "rotate");
-      this.markOwned(db, child, `k5:${why}`);
+      this.markOwned(db, child, "stop_run", `k5:${why}`);
     });
     this.run = undefined;
     await this.endChild(child, `k5_${why}`, { clean: true });
@@ -703,7 +702,7 @@ export class CoordinatorActor {
       );
       db.prepare("UPDATE project SET coord_miss_streak = 0 WHERE id = 1").run();
       this.retryNotices(db, requeued);
-      this.markOwned(db, child, "recover");
+      this.markOwned(db, child, "stop_run", "recover");
     });
     this.run = undefined;
     await this.endChild(child, cause, { clean: false });
@@ -788,11 +787,12 @@ export class CoordinatorActor {
   // ---- process end (01 §3.5 step 4, 03 §4.2) ----
 
   /** Takes the child out of the actor's hands in the same transaction as the decision that ends it. */
-  private markOwned(db: Db, child: Child, action: string): void {
+  private markOwned(db: Db, child: Child, kind: ActionKind, detail: string): void {
     child.owned = true;
     child.handshake.abort();
-    db.prepare("UPDATE thread_runs SET pending_action = ? WHERE id = ?").run(action, child.runId);
-    this.setState(db, "stopping", action);
+    // 01 §3.4: the claim is the persisted CAS; a child already held by another action cannot take a second one.
+    claimAction(db, this.d.clock, child.runId, kind, detail);
+    this.setState(db, "stopping", encodeAction(kind, detail));
   }
 
   /**
