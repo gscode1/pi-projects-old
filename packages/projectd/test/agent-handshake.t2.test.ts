@@ -18,7 +18,8 @@ import { spawnPi, waitEvent } from "./pi-harness.ts";
 
 const FD_PROBE_EXT = fileURLToPath(new URL("./fixtures/fd-probe-ext.ts", import.meta.url));
 const EXPECT: HandshakeExpect = { pkgVersion: PKG_VERSION, piVersion: PI_PIN, build: BUILD };
-// Until M3-2 registers the role tools, a child can only have pi built-ins active: `--tools` names exactly those.
+// These tests send no `tool_names`, so only pi built-ins are active: `--tools` names exactly those (the role tools are
+// role-tools.t2.test.ts).
 const TOOLS = BUILTIN_TOOLS.coordinator;
 const WELCOME: WelcomeBody = {
   role: "coordinator",

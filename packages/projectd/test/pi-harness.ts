@@ -31,7 +31,7 @@ export interface PiChild {
 }
 
 export interface SpawnPiOptions {
-  /** Replaces the `--tools` value (until M3-2 registers the role tools, only built-ins can be active). */
+  /** Replaces the `--tools` value; it must match the role tools `welcome.tool_names` registers (03 §1.6 check 3). */
   tools?: readonly string[];
   script?: Script;
   /** More test extensions (absolute paths) after pp-faux, via `PP_TEST_EXTENSIONS`. */
