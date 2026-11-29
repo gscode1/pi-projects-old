@@ -137,6 +137,14 @@ window ended), `channel_closed` (EOF, stream error or invalid frame during the h
 order or an invalid payload), `proto`, `pkg_version`, `pi_version`, `build`. A rejected `hello` gets no `welcome`, so
 the child also fails its own load after 5 s.
 
+Checks 3-5 (`projectd/src/agent/launch-check.ts`, D92) take the expected values from the child's own `SpawnSpec`
+(`--tools`, the package and test-extension `-e` paths, the session dir) and the model map. Reasons: `tools` (active set
+differs from `--tools`, a role invariant broke, or a registered tool comes from neither pi, the package nor a declared
+test extension), `bash_source`, `model`, `state` (streaming, session file outside the session dir, or `get_state`
+failed), `commands`. `launchHandshake` runs checks 1-5 and is the one call point. Tests: S10b, S10 per role and S11 in
+`launch-contract.t2.test.ts`; the release-build S10 with a mock HTTP provider via `models.json` is the nightly
+`s10-release.test.ts`.
+
 Only then does projectd `dispatch` (01 T3: `launching` → `dispatching`; coordinator K2).
 
 ## 2. The `pi-projects` package
@@ -223,8 +231,11 @@ tool call id (bash.ts:79-95), so the override's `execute(toolCallId, …)` build
   the same label; only the terminal siblings of that batch still run [code; spike S3]. A sibling that fails pi's
   validation or names an unknown tool never reaches the hook and does not terminate (agent-loop.ts:724-731, 772-777);
   projectd's settle check stays the authority (S3 variants).
-- **`tool_call` path guard [best effort]:** blocks `edit`/`write`/`read` targeting the state dir or `~/.pi`, and
-  `bash` commands whose text matches `\bpp\b`, the operator-socket path, or the state-dir path. `bash` can evade it.
+- **`tool_call` path guard [best effort] (D91):** blocks `edit`/`write`/`read` targeting the state dir or `~/.pi`, and
+  `bash` commands whose text matches `pp` as a word (`(?<![\w.-])pp(?![\w.-])`, so `pp-faux` or a `pp-<uid>` dir
+  passes), the operator socket's file name (`\bop\.sock\b`), or the state-dir path, with `{ block: true, reason: "E_PROTECTED_PATH: …" }` (no `terminate`). Paths are resolved as pi does and
+  compared lexically (no file reads in the package), so a symlink evades it, as does any other `bash` spelling. T1
+  table test: `pi-package/test/path-guard.test.ts`.
 - **`tool_call` fetch-to-shell check [best effort] (D74):** blocks a `bash` command that feeds network-fetched text
   straight into a shell. Exact patterns (case-sensitive, applied to the command text):
   `\b(curl|wget|fetch)\b[^|;&]*\|\s*(sudo\s+)?(ba|z|da|k)?sh\b(?![\w.-])` and

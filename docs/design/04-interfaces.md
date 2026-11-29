@@ -463,6 +463,7 @@ Shape everywhere: `{code, message, retryable, details?}`. "Retry" = may the same
 | `E_STALE_RUN` | no | wrong `run_gen` or after an accepted terminal tool (01 §3.4) |
 | `E_TERMINAL_BATCH` | no | prefix of the package's hook block reason for a sibling of a terminal tool, or for any call after an accepted terminal tool; projectd sees it only as `run_label{terminal_reject}` (D21, D81) |
 | `E_FETCH_TO_SHELL` | no | prefix of the package's hook block reason for a `bash` command that pipes fetched text into a shell; projectd sees it only as `run_label{fetch_to_shell}` (03 §2.2, D74) |
+| `E_PROTECTED_PATH` | no | prefix of the package's best-effort path guard block reason: `read`/`edit`/`write` of the state dir or `~/.pi`, or `bash` text naming `pp`, `op.sock` or the state dir (03 §2.2, D91) |
 | `E_NOT_DELIVERED` / `E_NEEDS_REPLY` | no | ack outside this dispatch / an `origin=operator` id listed by a tool other than `reply` or `decision_request` (01 §4, D17) |
 | `E_NO_OBLIGATION` / `E_NO_TICKET` | no | `report(waiting)` without obligation / bad `ticket_id` (01 §1.4-1.5) |
 | `E_STATE` | no | transition not allowed in the current state (D11, T28, terminal) |
