@@ -2,7 +2,7 @@
 // in key order, Unicode composition or surrounding whitespace get the same digest, so a model that re-types the same
 // call cannot slip past the identity check.
 
-import { createHash } from "node:crypto";
+import { canonicalJson, sha256Hex } from "../canonical.ts";
 
 export type Json = null | boolean | number | string | Json[] | { [k: string]: Json };
 
@@ -33,21 +33,18 @@ export function canonicalize(value: unknown): Json {
   }
 }
 
-export function canonicalJson(value: unknown): string {
-  return JSON.stringify(canonicalize(value));
-}
-
-export function sha256Hex(data: string | Uint8Array): string {
-  return createHash("sha256").update(data).digest("hex");
+/** The normalised value as canonical JSON: what `operations.args`, `intent` and `result` store. */
+export function normalizedJson(value: unknown): string {
+  return canonicalJson(canonicalize(value));
 }
 
 /** SHA-256 of the canonical JSON: `identity_digest` and `args_digest` (02 §2). */
 export function digestOf(value: unknown): string {
-  return sha256Hex(canonicalJson(value));
+  return sha256Hex(normalizedJson(value));
 }
 
 /** Short args text for `E_CONFLICT` details and resume listings; never the full payload. */
 export function summarize(value: unknown, max = 200): string {
-  const s = canonicalJson(value);
+  const s = normalizedJson(value);
   return s.length <= max ? s : `${s.slice(0, max - 1)}…`;
 }

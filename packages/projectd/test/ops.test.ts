@@ -4,7 +4,8 @@ import { ackEvents } from "../src/inbox/acks.ts";
 import { commitDispatch } from "../src/inbox/dispatch.ts";
 import { acceptOperatorMessage } from "../src/inbox/events.ts";
 import { requeueOpenDispatches } from "../src/inbox/settle.ts";
-import { canonicalJson, digestOf } from "../src/ops/canonical.ts";
+import { canonicalJson } from "../src/canonical.ts";
+import { digestOf, normalizedJson } from "../src/ops/canonical.ts";
 import { identityOf, normaliseTitle } from "../src/ops/identity.ts";
 import { type OpCall, Operations, scopeOperations, sysScope } from "../src/ops/operations.ts";
 import { inboxStore } from "./inbox-fixture.ts";
@@ -36,10 +37,13 @@ describe("canonical JSON and identity (02 §2)", () => {
   it("key order, NFC and surrounding whitespace do not change the digest", () => {
     const a = { b: 1, a: { y: [1, "x"], x: "Café " } };
     const b = { a: { x: " Café", y: [1, "x"] }, b: 1, c: undefined };
-    expect(canonicalJson(a)).toBe(canonicalJson(b));
+    expect(normalizedJson(a)).toBe(normalizedJson(b));
     expect(digestOf(a)).toBe(digestOf(b));
     expect(digestOf({ a: 1 })).not.toBe(digestOf({ a: 2 }));
-    expect(() => canonicalJson({ a: Number.NaN })).toThrow(/canonical/);
+    expect(() => normalizedJson({ a: Number.NaN })).toThrow(/canonical/);
+    // The shared serialiser keeps values exactly (trace limits hash); identity normalises them first.
+    expect(canonicalJson({ b: " x ", a: [1, { d: undefined, c: null }] })).toBe('{"a":[1,{"c":null}],"b":" x "}');
+    expect(normalizedJson({ b: " x ", a: 1 })).toBe('{"a":1,"b":"x"}');
   });
 
   it("per-tool identity fields", () => {
@@ -318,7 +322,7 @@ describe("external operations (02 §1.4, §1.5)", () => {
         `INSERT INTO operations (id, scope, actor, tool, class, identity_digest, args_digest, args, status, created_at)
        VALUES (?, 'S1', 't1', 'files_put', 'external', ?, ?, ?, 'uncertain', 0)`,
       )
-      .run(opId, digestOf(identityOf("files_put", c.args)), digestOf(c.args), canonicalJson(c.args));
+      .run(opId, digestOf(identityOf("files_put", c.args)), digestOf(c.args), normalizedJson(c.args));
     const m = acceptOperatorMessage(s.ctx, { channel: "cli", externalId: "r", text: "resolve", kind: "command" });
     s.ops.resolveUncertain(s.db, opId, "done", m.messageId);
     expect(

@@ -11,7 +11,7 @@ import type { IdGen } from "../ids.ts";
 import { postOperator } from "../inbox/posts.ts";
 import type { Db } from "../store/db.ts";
 import type { TxnOp, Txns } from "../store/txn.ts";
-import { canonicalJson, digestOf, summarize } from "./canonical.ts";
+import { digestOf, normalizedJson, summarize } from "./canonical.ts";
 import { identityOf, isOpTool } from "./identity.ts";
 
 export type OpStatus = "pending" | "done" | "failed" | "uncertain";
@@ -116,7 +116,7 @@ export class Operations {
       const b = this.begin(db, call, "external");
       if (b.kind !== "execute") return b;
       const intent = steps.intent(b.opId);
-      db.prepare(`UPDATE operations SET intent = ? WHERE id = ?`).run(canonicalJson(intent), b.opId);
+      db.prepare(`UPDATE operations SET intent = ? WHERE id = ?`).run(normalizedJson(intent), b.opId);
       return { ...b, intent };
     });
     if (begin.kind === "replay") return { opId: begin.opId, result: begin.result as R, replayed: true };
@@ -182,7 +182,7 @@ export class Operations {
               `UPDATE operations SET status = 'done', result = ?, completed_at = ?, resolved_by = ?
                WHERE id = ? AND status = 'uncertain'`,
             )
-            .run(canonicalJson({ operator_confirmed: true }), now, resolvedBy, opId).changes
+            .run(normalizedJson({ operator_confirmed: true }), now, resolvedBy, opId).changes
         : db
             .prepare(
               `UPDATE operations SET status = 'failed', completed_at = ?, resolved_by = ?
@@ -219,7 +219,7 @@ export class Operations {
         cls,
         identity,
         argsDigest,
-        canonicalJson(call.args),
+        normalizedJson(call.args),
         now,
       );
       return { kind: "execute", opId, attempt: 1 };
@@ -257,7 +257,7 @@ export class Operations {
            WHERE id = ? AND status = 'failed'`,
         ).run(
           attempt,
-          canonicalJson(call.args),
+          normalizedJson(call.args),
           argsDigest,
           call.dispatchId ?? null,
           call.runGen ?? null,
@@ -274,7 +274,7 @@ export class Operations {
       `UPDATE operations SET status = ?, result = ?, error = ?, completed_at = ? WHERE id = ? AND status = 'pending'`,
     ).run(
       status,
-      out.result === undefined ? null : canonicalJson(out.result),
+      out.result === undefined ? null : normalizedJson(out.result),
       out.error ?? null,
       this.clock.wallMs(),
       opId,

@@ -2,7 +2,7 @@
 // identity and the same args replays, with other args it is `E_CONFLICT`. Tools whose identity is "all args" can
 // never conflict: different args are a new operation. Read tools write no `operations` row.
 
-import { sha256Hex } from "./canonical.ts";
+import { sha256Hex } from "../canonical.ts";
 
 type Args = Readonly<Record<string, unknown>>;
 

@@ -1,6 +1,7 @@
 export * from "./clock/index.ts";
 export * from "./backend/types.ts";
 export * from "./ids.ts";
+export * from "./canonical.ts";
 export * from "./audit/audit.ts";
 export * from "./log/logger.ts";
 export * from "./store/db.ts";
