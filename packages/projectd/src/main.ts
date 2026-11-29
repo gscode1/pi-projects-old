@@ -23,7 +23,11 @@ import { CoordinatorActor } from "./coord/actor.ts";
 import { reconcileFilesPuts, sweepFilesTmp } from "./files/recover.ts";
 import { interimRunEnd } from "./thread/run-end.ts";
 import { ThreadScheduler } from "./thread/scheduler.ts";
+import { threadWorkspaceHooks } from "./thread/workspace-hooks.ts";
 import { webFetchLimits } from "./webfetch/handler.ts";
+import { LocalWorkspaceProvider } from "./workspace/local.ts";
+import { worktreesDir } from "./workspace/names.ts";
+import { WorkspaceService } from "./workspace/service.ts";
 import { ensureProjectRow, recoverCoordinator } from "./coord/recover.ts";
 import { installCrashHandlers } from "./log/crash.ts";
 import { type Level, Logger, safe, type LogSink } from "./log/logger.ts";
@@ -286,7 +290,9 @@ export async function main(argv: readonly string[], env: Env): Promise<number> {
   const ids = createIdGen(clock, undefined, lastMessage.id === null ? {} : { after: lastMessage.id });
   // A registered project gets its `project` row on the first start; an unregistered one runs without a coordinator.
   const registered = ensureProjectRow(db, paths.indexDb, args.project, clock);
-  const projectRow = db.prepare("SELECT root FROM project WHERE id = 1").get() as { root: string } | undefined;
+  const projectRow = db.prepare("SELECT root, vcs FROM project WHERE id = 1").get() as
+    | { root: string; vcs: "git" | "none" }
+    | undefined;
   const ops = new Operations({ txns, clock, ids, push: () => config.boolean("channels.ntfy.enabled") });
   // Decision cards (D10, D65, D66): `decision.answer`, the coordinator's card tools and T18 on the tick.
   const cards: CardEnv = {
@@ -373,6 +379,34 @@ export async function main(argv: readonly string[], env: Env): Promise<number> {
         },
       });
     const expect = { pkgVersion: PKG_VERSION, piVersion: PI_PIN, build: BUILD } as const;
+    // Workspaces (02 §5, D68, D100): thread transitions reach the state machine through its hooks (D101); a worktree
+    // add a crash left pending is finished before any thread can be admitted (02 §4 step 6).
+    const workspace = new WorkspaceService({
+      db,
+      txns,
+      ops,
+      clock,
+      ids,
+      provider: new LocalWorkspaceProvider({
+        root: projectRow.root,
+        vcs: projectRow.vcs,
+        worktreesDir: worktreesDir(dataRoot(env), args.project),
+      }),
+      hooks: threadWorkspaceHooks({
+        clock,
+        ids,
+        config,
+        onOutbound: () => opsock.notifyOutbound(),
+        onReady: () => threads?.kick(),
+      }),
+      limits: () => ({
+        snapshotMaxFiles: config.number("workspace.snapshot_max_files"),
+        snapshotMaxBytes: config.sizeBytes("workspace.snapshot_max_bytes"),
+      }),
+      push: () => config.boolean("channels.ntfy.enabled"),
+    });
+    const reconciled = await workspace.reconcile();
+    logger.info("workspace.reconciled", { ...reconciled });
     coordinator = new CoordinatorActor({
       db,
       txns,
@@ -389,6 +423,7 @@ export async function main(argv: readonly string[], env: Env): Promise<number> {
       expect,
       onOutbound: () => opsock.notifyOutbound(),
       log: logger.child("coordinator"),
+      threadTools: { workspace, threads: () => threads },
     });
     coordinator.kick();
     // Threads (01 §1): admitted on each tick and on every reap; tools and outcomes register into these seams (M4).
