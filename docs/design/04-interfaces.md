@@ -344,6 +344,7 @@ Grammar: `pp [global flags] <command> [args]`. Global flags: `--project <id|path
 | Command | Args / flags | Notes |
 |---|---|---|
 | `pp init` | `[path] [--model-map type=model …] [--token-cap project=N,thread=N] [--push-remote <r>] [--no-watchdog]` | registers in `index.db`, creates state dir, `instructions.md`, `config.toml`, ntfy topic; runs `pi auth check` per provider (03 §1.3); requires the token caps when a mapped model has no price (D7); warns: non-git, threat model (03 §5), no irreversible gate (D3); installs the watchdog unless `--no-watchdog` |
+| `pp chat` | (none) | launcher only, no UI of its own: runs pi with the chat-mode extension (D129, below); returns pi's exit code; no `pi` on PATH → one-line error with a code from the exit-code table below |
 | `pp send` | `<text…> [--wait <dur>]` | one message; `--wait` blocks until the first `MessageView` with `dir='out'` whose `acks` contains the message's event, or whose `event_id` is it (a degraded, capped or dead template, D61, D63) |
 | `pp inbox` | `[--all] [--no-mark]` | pull unseen posts once |
 | `pp attach` | `<thread>` | live sanitized output; typed lines → `attach.input` (D12); refuses terminal threads with the state |
@@ -365,9 +366,9 @@ Grammar: `pp [global flags] <command> [args]`. Global flags: `--project <id|path
 | `pp stats` | `[--since <dur>] [--until <ts>]` (ro) | R-E12 metrics (06 §3.1) |
 | `pp eval` | `run \| compare \| report \| export` | test builds only (§8.6); release: exit 2 "test build required" |
 
-**Operator pi extension (D129).** There is no `pp chat`; the operator chats from the pi they already have open. The
+**Operator pi extension (D129).** The operator chats from the pi they already have open, or starts one with `pp chat`. The
 `pi-projects` package ships `dist/pi-operator.js` (the only `pi.extensions` manifest entry; `pi install`), which
-registers two slash commands and nothing else: `/pp [@<project>] <text>` sends one `message.send` (bare `/pp` pulls
+registers two slash commands, one flag and one `input` handler, and nothing else: `/pp [@<project>] <text>` sends one `message.send` (bare `/pp` pulls
 unseen posts once) and `/pp-decide <card> <option> [text]` sends `decision.answer`. It registers no tool and never
 calls `sendMessage` or `sendUserMessage`, so the model cannot message the coordinator. Posts (replies, notices, cards)
 arrive by a `replies.pull` long-poll that starts on the session's first `/pp` and ends on `session_shutdown`; each is
@@ -375,6 +376,8 @@ written with `pi.appendEntry` and drawn by `registerEntryRenderer`, so it stays 
 is resolved from pi's cwd by the D115 rule; `/pp @<project>` rebinds the session. It shares `pp`'s cursor file and
 on-demand start (`pp/client`), says `pp-pi/<ver>` and pi's pid in `hello`, and is never loaded into children (03 §3.3).
 `pp send --wait` and `pp inbox` are the headless path.
+
+**Chat mode.** `/pp on` and `/pp off` toggle a per-session, in-memory chat mode (off at start, never persisted); the footer shows `pp chat: <project>` through `ctx.ui.setStatus`, and `/pp on` starts the `replies.pull` long-poll like a first `/pp`. The extension registers one `pi.on("input")` handler. While the mode is on, every line with `source: "interactive"` (idle, steer or follow-up) is sent with `message.send`, echoed with `appendEntry` (pi does not echo handled lines), and answered `{action:"handled"}`, so no model call is made. The handler fails closed: if the send fails (no project, `E_ANCESTRY`, daemon down), it shows an error entry and still returns `handled`; it never returns `continue` while the mode is on. Slash-prefixed text that reaches `input` (`/skill:x`, templates) is refused with a notice and not sent. `rpc` and `extension` sources pass through. Three things pi handles before `input` are left as pi does them, and are stated in the `/pp on` notice: built-in slash commands (`/model`, `/compact`, `/quit`), `!cmd`/`!!cmd` local bash, and lines typed during compaction, which are queued and sent to the coordinator when pi flushes the queue. `/pp <text>`, bare `/pp`, `/pp @<project>` and `/pp-decide` stay and work in both modes; `on` and `off` as the sole argument are reserved words. **`pp chat`** returns as a launcher only, with no UI of its own: it makes a fresh empty temp agent dir (no `auth.json`, no models), runs `pi --agent-dir <tmp> -ne -e <this package's dist/pi-operator.js> --pp-chat --no-tools --no-session --offline` in the caller's cwd (D115) with inherited stdio, removes the dir on exit and returns pi's exit code; a missing `pi` on PATH is a one-line error from the M6-1 exit-code table. `--pp-chat` (`pi.registerFlag`) starts the mode on and makes `/pp off` refuse, so a line can never reach a model. `!cmd` is not blocked there: it is the operator's own shell in the operator's own terminal, there is no model context to leak into, and blocking would need a custom editor. **Gate.** The extension still sends pi's own pid in `hello`; D90 applies unchanged with no new method or gate, and a `pp chat` or `/pp on` under a thread's bash gets `E_ANCESTRY` on every send and pull. **Registration invariant** becomes: two commands, one flag, one `input` handler, zero tools, zero `sendMessage`/`sendUserMessage`, no context handler. This supersedes "`pp chat` is cut from v1" and "no input handlers"; one pty test returns.
 
 **`projectd` CLI** (started by `pp`, the service unit or a test harness; not an operator command):
 `projectd --project <id>` runs the daemon (02 §4 startup order; also takes `--log-level` and `--socket`, §6);

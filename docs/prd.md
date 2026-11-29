@@ -75,7 +75,7 @@ One vocabulary for the whole doc set. The full tables are [01 §0](design/01-run
 - **A thin pi package** (`pi-projects`) runs inside every child. It registers the role tools, overrides `bash` (so
   every shell is timed out and contained), fences untrusted context and adds one run-end nudge. Every rule that
   matters is enforced again in projectd.
-- **Front ends are channels.** v1 ships the CLI (the `/pp` extension in the operator's pi, `pp attach`, `pp status`, `pp decide`, …) and a
+- **Front ends are channels.** v1 ships the CLI (the `/pp` extension and chat mode in the operator's pi, `pp chat`, `pp attach`, `pp status`, `pp decide`, …) and a
   content-free, send-only ntfy push. Telegram and a view-only Rex plugin are v1.1.
 - **Threat model for v1:** it protects against *confused* agents and injected content, not against a hostile thread
   with `bash`. v1 has **no irreversible-action gate** (D3); see §8.
@@ -628,7 +628,7 @@ hash is stamped on every run ([04 §7.3](design/04-interfaces.md)). They were wr
 
 - Loads only when `REX_SERVER` is a local Unix socket and the `rex` CLI is present. The core never depends on it.
 - Opens one Rex window per thread running a read-only `pp attach <id>` view, plus a pinned chat window titled with
-  the project. Input stays in `/pp` and `pp attach`; Rex sends nothing to threads.
+  the project. Input stays in `/pp` (and chat mode) and `pp attach`; Rex sends nothing to threads.
 - Maps state to OSC 7501 from projectd's state, never from thread text: `running`/`stalled` → working,
   `waiting_operator` → blocked, `done` → done, `failed` → error. OSC 7577 lets Rex reopen views after a restart.
   Closing every Rex window leaves all work running.
