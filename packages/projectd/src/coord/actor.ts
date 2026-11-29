@@ -44,6 +44,8 @@ import { type Logger, safe } from "../log/logger.ts";
 import type { Operations } from "../ops/operations.ts";
 import { promptStamp, readRepoContext, renderHandoff, welcomeSections } from "../prompts/index.ts";
 import { ChildSignals } from "../rpc/signals.ts";
+import { watchdogLimits } from "../watchdog/limits.ts";
+import { selectRung } from "../watchdog/rungs.ts";
 import type { Db } from "../store/db.ts";
 import type { StatePaths } from "../store/layout.ts";
 import type { Txns } from "../store/txn.ts";
@@ -200,7 +202,7 @@ export class CoordinatorActor {
       run.signals.lastEventAt = now;
       for (const t of run.signals.openTools.values()) t.startedAt = now;
       if (run.signals.openSpan !== null) run.signals.openSpan.startedAt = now;
-      run.graceUntil = now + this.idleLimitMs();
+      run.graceUntil = now + watchdogLimits(this.d.config, "coordinator").idleMs;
     });
   }
 
@@ -735,43 +737,30 @@ export class CoordinatorActor {
     const run = this.run;
     const now = this.d.clock.monotonicMs();
     const s = this.state();
-    const startWindow = this.d.config.durationMs("limits.coordinator.start_window");
     if (child !== undefined && !child.owned) {
+      const runState = s === "launching" || s === "dispatching" || s === "streaming" ? s : ("idle" as const);
+      const rung = selectRung({
+        now,
+        limits: watchdogLimits(this.d.config, "coordinator"),
+        runState,
+        // R1 is `rpc.exit` or the agent stream's EOF for the coordinator (K6), never the tick.
+        pgidAlive: true,
+        windowStartedAt: run === undefined ? child.spawnedMono : run.dispatchedMono,
+        graceUntil: run?.graceUntil ?? 0,
+        // The run deadline is gap-adjusted already (monotonic time, D73).
+        elapsedMs: run === undefined ? 0 : now - run.dispatchedMono,
+        deadlineMs: this.d.config.durationMs("limits.coordinator.run_deadline"),
+        // R7's turn cap is checked at `turn_end`.
+        cap: null,
+        oldestToolAt: run?.signals.oldestOpenTool()?.startedAt ?? null,
+        spanAt: run?.signals.openSpan?.startedAt ?? null,
+        lastEventAt: run?.signals.lastEventAt ?? now,
+      });
       // R0 while launching: aborting the handshake resolves it as `no_hello`/`no_ready`, which is K6.
-      if (s === "launching" && now - child.spawnedMono > startWindow) child.handshake.abort();
-      if (run !== undefined && now >= run.graceUntil) {
-        if (s === "dispatching" && now - run.dispatchedMono > startWindow) return this.k6("wd.R0", { rung: "R0" });
-        if (s === "streaming") {
-          const rung = this.rung(run, now);
-          if (rung !== null) return this.k6(`wd.${rung}`, { rung });
-        }
-      }
-      // R8 ignores the grace: the run deadline is gap-adjusted already (monotonic time, D73).
-      if (run !== undefined && (s === "dispatching" || s === "streaming")) {
-        if (now - run.dispatchedMono >= this.d.config.durationMs("limits.coordinator.run_deadline")) {
-          return this.k6("wd.R8", { rung: "R8" });
-        }
-      }
+      if (rung === "R0" && s === "launching") child.handshake.abort();
+      else if (rung !== null) return this.k6(`wd.${rung}`, { rung });
     }
     return this.step();
-  }
-
-  /** R2, R6, R4 in 01 §3.3 order (R1 is `rpc.exit`; R7 is checked at `turn_end`). */
-  private rung(run: Run, now: number): "R2" | "R6" | "R4" | null {
-    const { config } = this.d;
-    const tool = run.signals.oldestOpenTool();
-    if (tool !== undefined && now - tool.startedAt > config.durationMs("limits.coordinator.per_tool")) return "R2";
-    const span = run.signals.openSpan;
-    if (span !== null && now - span.startedAt > config.durationMs("limits.coordinator.span")) return "R6";
-    if (span === null && tool === undefined && now - run.signals.lastEventAt > this.idleLimitMs()) return "R4";
-    return null;
-  }
-
-  private idleLimitMs(): number {
-    const { config } = this.d;
-    const factors = config.get("limits.idle_factor") as Record<string, number | undefined>;
-    const factor = factors[config.string("models.thinking.coordinator")] ?? 1;
-    return config.durationMs("limits.coordinator.idle_base") * factor;
   }
 
   private limitsSnapshot(): Record<string, string | number> {

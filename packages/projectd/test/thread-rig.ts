@@ -26,6 +26,7 @@ export const OK: HandshakeResult = {
 export interface Rig {
   s: ThreadStore;
   host: FakeChildHost;
+  shells: ShellRegistry;
   sched: ThreadScheduler;
   backends: Map<string, FakeBackend>;
   /** The backend of the thread's current child run. */
@@ -48,6 +49,7 @@ export function rig(
   const host = new FakeChildHost(s.clock);
   const backends = new Map<string, FakeBackend>();
   const log = new Logger({ clock: s.clock, level: "warn", sinks: [], pid: 1, bootId: "b", component: "test" });
+  const shells = new ShellRegistry({ db: s.db, txns: s.txns, clock: s.clock, host });
   const sched = new ThreadScheduler({
     db: s.db,
     txns: s.txns,
@@ -71,7 +73,7 @@ export function rig(
       return b;
     },
     expect: { pkgVersion: PKG_VERSION, piVersion: PI_PIN, build: BUILD },
-    shells: new ShellRegistry({ db: s.db, txns: s.txns, clock: s.clock, host }),
+    shells,
     tools: new ThreadTools({ webFetch: WEB_FETCH }),
     ops: new Operations({ txns: s.txns, clock: s.clock, ids: s.ids }),
     webFetch: WEB_FETCH,
@@ -84,6 +86,7 @@ export function rig(
   const r: Rig = {
     s,
     host,
+    shells,
     sched,
     backends,
     backend(tid) {
