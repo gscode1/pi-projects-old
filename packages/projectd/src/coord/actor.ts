@@ -10,7 +10,7 @@
 
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { parseDuration, type Payload, ROLE_TOOLS } from "@pp/protocol";
+import { parseDuration, type Payload, ROLE_TOOLS, type ToolName } from "@pp/protocol";
 import { AgentChannel } from "../agent/channel.ts";
 import { isOverflowStop, rotationFor } from "../agent/compaction.ts";
 import type { HandshakeExpect, HandshakeResult, WelcomeBody } from "../agent/handshake.ts";
@@ -164,6 +164,11 @@ export class CoordinatorActor {
           : []),
       ]),
     });
+  }
+
+  /** The coordinator tools this actor answers (D77: all of `ROLE_TOOLS.coordinator`, none `E_UNAVAILABLE`). */
+  registeredTools(): ToolName[] {
+    return this.tools.registered();
   }
 
   /** The run tool calls belong to: set from T-dispatch until the run settles (`E_STALE_RUN` otherwise). */
