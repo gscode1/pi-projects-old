@@ -19,3 +19,7 @@ export * from "./trace/schema.ts";
 export * from "./trace/stamp.ts";
 export * from "./trace/usage.ts";
 export * from "./trace/export.ts";
+export * from "./inbox/posts.ts";
+export * from "./ops/canonical.ts";
+export * from "./ops/identity.ts";
+export * from "./ops/operations.ts";
