@@ -30,3 +30,4 @@ export * from "./ops/canonical.ts";
 export * from "./ops/identity.ts";
 export * from "./ops/operations.ts";
 export * from "./prompts/index.ts";
+export * from "./opsock/index.ts";

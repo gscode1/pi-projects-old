@@ -270,6 +270,9 @@ importers:
         specifier: 3.0.2
         version: 3.0.2
     devDependencies:
+      '@pp/cli':
+        specifier: workspace:*
+        version: link:../cli
       '@pp/faux':
         specifier: workspace:*
         version: link:../testing/pp-faux
