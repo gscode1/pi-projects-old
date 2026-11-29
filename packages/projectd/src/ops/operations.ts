@@ -151,6 +151,34 @@ export class Operations {
   }
 
   /**
+   * Txn 1 of an external operation whose effect runs later, outside this transaction (D67 snapshot after reap, D68
+   * worktree creation, T27 removal): inside the caller's transaction, insert the row `pending` with its intent. A row
+   * that exists already is returned as it is (`done`, or `pending` from an earlier call); a `failed` one is armed again
+   * with the new intent (`attempt + 1`).
+   */
+  beginPending(db: Db, call: OpCall, intent: unknown): { opId: string; status: "pending" | "done" } {
+    const b = this.begin(db, call, "external");
+    if (b.kind === "replay") return { opId: b.opId, status: "done" };
+    if (b.kind === "execute") {
+      db.prepare(`UPDATE operations SET intent = ? WHERE id = ?`).run(normalizedJson(intent), b.opId);
+    }
+    return { opId: b.opId, status: "pending" };
+  }
+
+  /** Txn 2 of an operation started with `beginPending`; `resolvedBy: "reconciler"` when startup settled it (02 §4). */
+  settle(
+    db: Db,
+    opId: string,
+    out: { status: "done"; result: unknown } | { status: "failed"; error: string },
+    resolvedBy?: "reconciler",
+  ): void {
+    this.finish(db, opId, out.status, out.status === "done" ? { result: out.result } : { error: out.error });
+    if (resolvedBy !== undefined) {
+      db.prepare(`UPDATE operations SET resolved_by = ? WHERE id = ?`).run(resolvedBy, opId);
+    }
+  }
+
+  /**
    * `uncertain` (02 §1.5): the effect may or may not have happened and the reconciler cannot tell. Never retried
    * automatically; one audit row and one operator notice in the same transaction.
    */
