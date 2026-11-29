@@ -4,8 +4,9 @@
 // each run and are admitted again until 50 spawns are measured (spawn → `agent_start`, real time).
 // Pass: 0 protocol errors; 0 leaked pgids; total RSS ≤ 750 MB and ≤ 300 MB per child; spawn → `agent_start` p95 < 3 s.
 //
-// The full probe runs nightly (`PP_S18=1`, job `s18`); every T2 run takes a short variant of the same code (20 s, 10
-// spawns), so the loop stays exercised. `PP_S18_MINUTES` overrides the soak length.
+// The full probe runs nightly (`PP_S18=1`, job `s18`) and gates on the budgets; every T2 run takes a short variant of
+// the same code (20 s, 10 spawns) that gates on protocol errors, leaked pgids and the spawn count only.
+// `PP_S18_MINUTES` overrides the soak length.
 
 import { execFileSync } from "node:child_process";
 import { mkdirSync } from "node:fs";
@@ -306,9 +307,13 @@ describe("S18: coordinator + 2 threads", () => {
       console.log(`S18 ${JSON.stringify(report)}`);
       expect(report.protocol_errors).toBe(0);
       expect(latencies.length).toBeGreaterThanOrEqual(SPAWNS);
-      expect(report.spawn_p95_ms).toBeLessThan(3000);
-      expect(report.total_rss_max_mb).toBeLessThanOrEqual(750);
-      expect(report.child_rss_max_mb).toBeLessThanOrEqual(300);
+      // The budgets are the probe's verdict (nightly, a dedicated run); a 20 s variant on a shared CI runner checks the
+      // loop's correctness and reports the numbers without gating on them (D99).
+      if (FULL) {
+        expect(report.spawn_p95_ms).toBeLessThan(3000);
+        expect(report.total_rss_max_mb).toBeLessThanOrEqual(750);
+        expect(report.child_rss_max_mb).toBeLessThanOrEqual(300);
+      }
       // 0 leaked pgids: every child and every bash group recorded is gone.
       const pgids = [
         ...(db.prepare("SELECT pgid FROM thread_runs WHERE pgid IS NOT NULL").all() as { pgid: number }[]),
