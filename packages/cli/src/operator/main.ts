@@ -23,6 +23,7 @@ function ctxFor(cwd: string): Ctx {
     out: () => undefined,
     err: () => undefined,
     warn: () => undefined,
+    confirm: () => Promise.resolve(false),
   };
 }
 

@@ -6,14 +6,14 @@
 //      model; after `/pp off` a line makes exactly one provider call.
 
 import { type ChildProcessWithoutNullStreams, spawn } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
-import { createRequire } from "node:module";
-import { dirname, join } from "node:path";
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { hang_after, terminal, text } from "@pp/faux/script";
 import { piEntry, resolvePiRoot } from "@pp/projectd";
 import Database from "better-sqlite3";
 import { describe, expect, inject, it, onTestFinished } from "vitest";
+import { ensureHelperExecutable, runPty } from "./pty.ts";
 import { FAUX_INIT, git, type Sandbox, sandbox } from "./sandbox.ts";
 
 const FAUX_ENTRY = fileURLToPath(import.meta.resolve("@pp/faux"));
@@ -123,12 +123,7 @@ async function operator(operatorScript: { steps: unknown[] }): Promise<Operator>
 /** A pty over `file args` in the operator's env, drained continuously (pi blocks on stdout writes when nobody reads). */
 async function openPty(file: string, args: string[], op: Operator, env: Record<string, string> = op.env) {
   const pty = await import("node-pty");
-  // pnpm drops the exec bit of node-pty's prebuilt spawn-helper; this is a no-op where there is none.
-  const root = dirname(createRequire(import.meta.url).resolve("node-pty/package.json"));
-  for (const d of existsSync(join(root, "prebuilds")) ? readdirSync(join(root, "prebuilds")) : []) {
-    const helper = join(root, "prebuilds", d, "spawn-helper");
-    if (existsSync(helper)) chmodSync(helper, 0o755);
-  }
+  ensureHelperExecutable();
   const term = pty.spawn(file, args, { cwd: op.s.repo, env, cols: 120, rows: 40, name: "xterm-256color" });
   onTestFinished(() => term.kill());
   let screen = "";
@@ -250,16 +245,19 @@ describe("operator extension in a real pi (T2)", () => {
         `#!/bin/sh\nexec ${JSON.stringify(process.execPath)} ${JSON.stringify(piEntry(resolvePiRoot()))} "$@"\n`,
         { mode: 0o755 },
       );
-      const { plain, type } = await openPty(process.execPath, [inject("ppBin"), "chat"], op, {
-        ...op.env,
-        PATH: `${bin}:${op.env["PATH"] ?? ""}`,
-      });
-      await until("the chat status", () => plain().includes("pp chat: repo"), 60_000);
+      const run = runPty(["chat"], { ...op.env, PATH: `${bin}:${op.env["PATH"] ?? ""}` }, op.s.repo);
+      const type = async (line: string) => {
+        run.write(line);
+        await sleep(150);
+        run.write("\r");
+      };
+      await run.waitFor("pp chat: repo", 60_000);
       await type("hello from pp chat");
       await until("the line at the coordinator", () => op.rows().length === 1);
-      await until("a coordinator reply on screen", () => /coordinator: hello operator/.test(plain()));
+      // Raw pty output: colour codes sit between the author and the text.
+      await run.waitFor(/hello operator 0/);
       await type("/pp off");
-      await until("the refusal", () => plain().includes("cannot be turned off"));
+      await run.waitFor("cannot be turned off");
       await type("still the coordinator");
       await until("the second line", () => op.rows().length === 2);
       expect(op.rows().map((r) => [r.channel, r.text])).toEqual([

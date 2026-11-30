@@ -6,9 +6,9 @@
 
 import { randomUUID } from "node:crypto";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
-import { type OperatorClient, pullFromCursor } from "@pp/cli/client";
+import { decide, type OperatorClient, pullFromCursor } from "@pp/cli/client";
 import { PpError } from "@pp/protocol";
-import type { DecisionView, MessageView } from "@pp/protocol";
+import type { MessageView } from "@pp/protocol";
 import { CliError } from "../args.ts";
 import { ENTRY, type NoteData, type PostData, registerRenderers, type SentData } from "./render.ts";
 
@@ -337,15 +337,7 @@ export function createOperator<P extends { id: string }>(pi: ExtensionAPI, deps:
       const [, card = "", option = "", text] = m;
       try {
         const p = project();
-        const res = await call(p, async (c) => {
-          const { decisions } = await c.call("decisions.list", {});
-          const d = pickCard(decisions, card);
-          return c.call("decision.answer", {
-            decision_id: d.decision_id,
-            option: pickOption(d, option),
-            ...(text !== undefined && text.trim() !== "" ? { text: text.trim() } : {}),
-          });
-        });
+        const res = await call(p, (c) => decide(c, card, option, text?.trim() === "" ? undefined : text?.trim()));
         note(`${res.status}: ${res.note}`, res.status === "resolved" ? "info" : "error");
         ensurePoller();
       } catch (e) {
@@ -370,32 +362,4 @@ export function createOperator<P extends { id: string }>(pi: ExtensionAPI, deps:
     }
     return { action: "handled" };
   });
-}
-
-/** A card by its id or by a unique prefix of it (ULIDs are long). */
-function pickCard(decisions: readonly DecisionView[], arg: string): DecisionView {
-  const want = arg.toUpperCase();
-  const exact = decisions.find((d) => d.decision_id === want);
-  if (exact !== undefined) return exact;
-  const prefix = decisions.filter((d) => d.decision_id.startsWith(want));
-  if (prefix.length === 1 && prefix[0] !== undefined) return prefix[0];
-  if (prefix.length > 1) throw new CliError(2, "E_USAGE", `card ${arg} is ambiguous (${String(prefix.length)} match)`);
-  throw new PpError("E_NOT_FOUND", `no card ${arg}`);
-}
-
-/** An option by its index or its label (exact, then unique prefix; case-insensitive). */
-function pickOption(d: DecisionView, arg: string): number {
-  if (/^\d+$/.test(arg)) return Number.parseInt(arg, 10);
-  const want = arg.toLowerCase();
-  const labels = d.options.map((o) => o.toLowerCase());
-  let at = labels.indexOf(want);
-  if (at < 0) {
-    const hits = labels.flatMap((l, i) => (l.startsWith(want) ? [i] : []));
-    if (hits.length === 1) at = hits[0] ?? -1;
-  }
-  if (at < 0) {
-    const list = d.options.map((o, i) => `[${String(i)}] ${o}`).join(", ");
-    throw new CliError(2, "E_USAGE", `no option ${JSON.stringify(arg)} on this card: ${list}`);
-  }
-  return at;
 }

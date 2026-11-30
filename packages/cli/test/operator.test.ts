@@ -253,7 +253,7 @@ describe("operator extension: /pp and /pp-decide against a real operator socket"
     expect(r.pi.notes()).toEqual([
       "info: resolved: answered: hold",
       "info: resolved: answered: ship",
-      expect.stringMatching(/^error: E_USAGE: no option "nope" on this card: \[0\] ship, \[1\] hold/),
+      expect.stringMatching(/^error: E_SCHEMA: unknown option "nope"; 0 ship, 1 hold/),
       "info: resolved: answered: hold",
       "error: usage: /pp-decide <card> <option> [text]",
     ]);
