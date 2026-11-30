@@ -78,35 +78,61 @@ export function createOperator<P extends { id: string }>(pi: ExtensionAPI, deps:
     c?.close();
   }
 
-  async function getClient(p: P): Promise<OperatorClient> {
+  function checkCurrent(gen: number): void {
+    if (gen !== generation) throw new Error("project binding changed");
+  }
+
+  async function getClient(p: P, gen: number): Promise<OperatorClient> {
+    checkCurrent(gen);
     if (client !== undefined) return client;
-    connecting ??= deps.connect(p, cwd).then(
-      (c) => {
-        client = c;
-        void c.closed.then(() => {
-          if (client === c) {
-            client = undefined;
-            connecting = undefined;
+    if (connecting === undefined) {
+      const pending = deps.connect(p, cwd).then(
+        (c) => {
+          if (gen !== generation || connecting !== pending) {
+            c.close();
+            throw new Error("project binding changed");
           }
-        });
-        return c;
-      },
-      (e: unknown) => {
-        connecting = undefined;
-        throw e;
-      },
-    );
-    return connecting;
+          client = c;
+          void c.closed.then(() => {
+            if (client === c) {
+              client = undefined;
+              if (connecting === pending) connecting = undefined;
+            }
+          });
+          return c;
+        },
+        (e: unknown) => {
+          if (connecting === pending) connecting = undefined;
+          throw e;
+        },
+      );
+      connecting = pending;
+    }
+    const c = await connecting;
+    checkCurrent(gen);
+    return c;
   }
 
   /** One call; a connection that projectd closed since the last one (a restart) is replaced once. */
-  async function call<T>(p: P, fn: (c: OperatorClient) => Promise<T>): Promise<T> {
+  async function call<T>(p: P, fn: (c: OperatorClient, check: () => void) => Promise<T>): Promise<T> {
+    const gen = generation;
+    const check = (): void => checkCurrent(gen);
+    let used: OperatorClient | undefined;
     try {
-      return await fn(await getClient(p));
+      used = await getClient(p, gen);
+      check();
+      const result = await fn(used, check);
+      check();
+      return result;
     } catch (e) {
+      check();
       if (!isUnavailable(e)) throw e;
-      dropClient();
-      return fn(await getClient(p));
+      if (client === used) dropClient();
+      const c = await getClient(p, gen);
+      check();
+      const result = await fn(c, check);
+      check();
+      return result;
     }
   }
 
@@ -178,11 +204,11 @@ export function createOperator<P extends { id: string }>(pi: ExtensionAPI, deps:
       try {
         while (gen === generation) {
           try {
-            const c = await getClient(p);
+            const c = await getClient(p, gen);
             await pullFromCursor(
               c,
               deps.cursorFile(p),
-              { limit: PAGE, wait_ms: POLL_WAIT_MS, mark_seen: true },
+              { limit: PAGE, wait_ms: POLL_WAIT_MS, mark_seen: true, checkCurrent: () => checkCurrent(gen) },
               (items) => void show(items),
             );
             backoff = BACKOFF_START_MS;
@@ -216,11 +242,13 @@ export function createOperator<P extends { id: string }>(pi: ExtensionAPI, deps:
 
   async function pullOnce(): Promise<void> {
     const p = project();
+    const gen = generation;
     let total = 0;
     let page: { items: MessageView[] };
     do {
-      page = await call(p, (c) =>
-        pullFromCursor(c, deps.cursorFile(p), { limit: PAGE, mark_seen: true }, (items) => {
+      checkCurrent(gen);
+      page = await call(p, (c, checkCurrent) =>
+        pullFromCursor(c, deps.cursorFile(p), { limit: PAGE, mark_seen: true, checkCurrent }, (items) => {
           total += show(items);
         }),
       );
@@ -259,7 +287,11 @@ export function createOperator<P extends { id: string }>(pi: ExtensionAPI, deps:
   }
 
   const rememberCtx = (ctx: ExtensionContext): void => {
-    cwd = ctx.cwd;
+    if (cwd !== ctx.cwd) {
+      stop();
+      bound = undefined;
+      cwd = ctx.cwd;
+    }
     ui = ctx.ui;
   };
 
@@ -270,8 +302,7 @@ export function createOperator<P extends { id: string }>(pi: ExtensionAPI, deps:
 
   pi.on("session_start", (_event, ctx) => {
     rememberCtx(ctx);
-    generation++;
-    polling = false;
+    stop();
     mode = pi.getFlag("pp-chat") === true;
     locked = mode;
     setStatus();

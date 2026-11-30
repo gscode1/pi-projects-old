@@ -27,19 +27,19 @@ async function run(ctx: Ctx, argv: readonly string[]): Promise<Result> {
     const file = cursorFilePath(projectId, ctx.env);
     const items: MessageView[] = [];
     let page: { items: MessageView[]; unseen: number; cursor: string | null };
-    let first = true;
+    let replayCursor = CURSOR_ZERO;
     do {
       const opts = { limit: PAGE, mark_seen: !p.bools.has("--no-mark") };
-      if (all && first) {
+      if (all) {
         // `--all` re-reads from the first post; the cursor file then moves to the newest one as usual.
-        page = await client.call("replies.pull", { ...opts, cursor: CURSOR_ZERO });
-        if (page.cursor !== null && page.cursor !== CURSOR_ZERO) {
+        page = await client.call("replies.pull", { ...opts, cursor: replayCursor });
+        if (page.cursor !== null && page.cursor !== replayCursor) {
           writeCursor(file, page.cursor);
+          replayCursor = page.cursor;
         }
       } else {
         page = await pullFromCursor(client, file, opts, () => undefined);
       }
-      first = false;
       items.push(...page.items);
     } while (page.items.length === PAGE);
     return {
