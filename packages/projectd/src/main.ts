@@ -264,6 +264,7 @@ export async function main(argv: readonly string[], env: Env): Promise<number> {
     onFatal: () => writeCrashFile(paths.logs, clock.wallMs(), logger.ring),
   });
   installCrashHandlers(logger);
+  for (const w of config.warnings) logger.warn("config.removed_key", { detail: safe(w) });
 
   // Listen before the boot row is visible, so a SIGTERM right after `started` is a clean stop, never the default
   // signal action. `daemon.stop` (04 §3) takes the same path.
