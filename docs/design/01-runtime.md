@@ -543,6 +543,7 @@ nudges are redeliveries of existing events (02 §1.1), not kinds. `trigger` (v1.
   when any mapped model has no price; `pp doctor` warns that dollars are notional under a subscription login.
 - **Defaults:** project $20 / rolling 24 h; thread $5 cumulative over the thread's life (D7 "per thread run" read as per
   thread, see §10); token caps unset unless required; operator reserve $1 / 24 h outside the cap; warning at 80 %.
+- **Mechanics (D220-D222):** `evaluateCostMode` runs in every `turn_end` transaction and on the tick; the warning, `capped` and its exit are posted once per change. The project guard sums the `normal` pool only. A coordinator run is charged to the reserve from dispatch under `capped`, or after the turn that hit the cap when it holds an operator event; K9 aborts once and requeues. With the reserve exhausted, no coordinator run starts and each queued operator event gets one template (`auto_answered_at`, event stays `queued`). `cost.operator_reserve_tokens` applies only where `cost.project_token_cap` is set.
 - **`capped` mode** at 100 %: post + push once; no thread admission (running runs end at their next failed `turn_end`
   check, successor `wait:ready(capped)`, not counted); coordinator dispatch only for `origin=operator` events from the
   reserve; `waiting_coordinator` entries get `wait_expires_at` at entry (entry + 30 min; entries already waiting: mode start + 30 min), so T18 raises the card as usual (D72). Exit when `used_24h < 95 %` or the

@@ -157,4 +157,34 @@ describe("pp init", () => {
     expect((await s.pp(["init", join(s.dir, "missing"), "--model-map", "pp-faux/faux-1"])).code).toBe(2);
     expect((await s.pp(["send", "hi"])).code).toBe(2);
   });
+
+  it(
+    "pp doctor: cost checks; a subscription login warns (exit 8), an unpriced model without caps fails (exit 9)",
+    {
+      timeout: 60_000,
+    },
+    async () => {
+      const s = sandbox();
+      const init = await s.pp(["--json", "init", ...FAUX_INIT.slice(1)]);
+      expect(init.code, init.stderr).toBe(0);
+      const config = (JSON.parse(init.stdout) as { data: { config: string } }).data.config;
+      const ok = await s.pp(["--json", "doctor"]);
+      expect(ok.code, ok.stderr).toBe(0);
+      expect(JSON.parse(ok.stdout)).toMatchObject({ data: { status: "ok" } });
+
+      writeFileSync(join(s.piAgentDir, "auth.json"), JSON.stringify({ "pp-faux": { type: "oauth", access: "x" } }));
+      const warn = await s.pp(["doctor"]);
+      expect(warn.code).toBe(8);
+      expect(warn.stdout).toContain("subscription login");
+
+      // Drop the token caps from the config: the unpriced faux model is now unenforced.
+      writeFileSync(
+        config,
+        '[models.default]\ncoordinator = "pp-faux/faux-1"\nreadonly = "pp-faux/faux-1"\ncode = "pp-faux/faux-1"\n',
+      );
+      const bad = await s.pp(["doctor"]);
+      expect(bad.code).toBe(9);
+      expect(bad.stdout).toContain("has no price");
+    },
+  );
 });
