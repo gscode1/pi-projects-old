@@ -224,3 +224,28 @@ describe.each([
     });
   },
 );
+
+describe("late turns while projectd owns the child (D236)", () => {
+  it("a turn_end that arrives after the child is owned is still recorded", { timeout: 60_000 }, async () => {
+    const h = await start(
+      Array.from({ length: 6 }, (_, i) => turn(`l${i}`, 0.01)),
+      { project_cap: 10, thread_cap: 5 },
+    );
+    const ev = h.db
+      .transaction(() =>
+        enqueueEvent({ db: h.db, clock: h.clock, ids: h.ids }, { kind: "timer", target: "coordinator", payload: {} }),
+      )
+      .immediate();
+    h.actor.kick();
+    const rows = () => (h.db.prepare("SELECT count(*) AS n FROM usage").get() as { n: number }).n;
+    await h.until(() => rows() >= 1, "the first turn");
+    // A stop, K5 or K6 now owns the child: its later frames used to be dropped unread.
+    const child = (h.actor as unknown as { child?: { owned: boolean } }).child;
+    if (child === undefined) throw new Error("no child");
+    child.owned = true;
+    const at = rows();
+    await h.until(() => rows() >= at + 2, "late turns recorded");
+    expect(h.db.prepare("SELECT sum(cost_micros) AS m FROM usage").get()).toMatchObject({ m: rows() * 10_000 });
+    expect(h.event(ev).status).not.toBe("acked");
+  });
+});

@@ -116,6 +116,8 @@ interface Child {
   handshake: AbortController;
   /** The K1 handoff, sent with the first dispatch of a rotated session only. */
   handoff?: string;
+  /** The dispatch and pool of the child's latest run: a turn that ends after projectd owns the child is still spend (D236). */
+  lastRun?: Pick<Run, "dispatchId" | "pool">;
   /** Set once projectd owns the child's end (a kill or a clean stop): its events are consumed, not acted on. */
   owned: boolean;
 }
@@ -491,6 +493,7 @@ export class CoordinatorActor {
       capStop: false,
     };
     this.run = run;
+    child.lastRun = run;
     // The prompt result is an input like any other: the mailbox never waits on the child.
     promptCoordinator(child.channel, child.backend, { runGen: c.runGen, delivered: c.delivered, text }).then(
       (res) => void this.enqueue("rpc.prompt", () => this.onPromptResult(child, run, res)),
@@ -519,6 +522,16 @@ export class CoordinatorActor {
   // ---- inputs from the child ----
 
   private onBackendEvent(child: Child, e: BackendEvent): Promise<void> | void {
+    // A turn that finishes while a stop, K5 or K6 owns the child is spend: recorded, no guard (D236).
+    if (e.type === "turn_end" && child.owned && child.lastRun !== undefined) {
+      const last = child.lastRun;
+      this.d.txns.tx(
+        "turn_end",
+        (db) =>
+          void recordTurnUsage(db, this.d.clock, { dispatchId: last.dispatchId, pool: last.pool, usage: e.usage }),
+      );
+      return;
+    }
     if (child !== this.child || child.owned) return;
     const run = this.run;
     run?.signals.apply(e);
