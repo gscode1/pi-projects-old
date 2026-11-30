@@ -100,9 +100,10 @@ the bash env is an allowlist, §2.1.) `bash_env_passthrough` keys (§2.1) go to 
 - **Prompt assembly (D88).** projectd builds every text of `welcome.sections` (04 §2): `role_prompt` from
   `packages/projectd/prompts/` (`coordinator.md`, `thread-code.md` or `thread-readonly.md`, then `shared.md`, inlined
   into the bundle), `project_instructions` (the pinned `instructions.md`: the last confirmed text, a change on disk is unused until `pp instructions confirm`, D202; one projectd line names an unconfirmed change by hash prefix, D212), `project_memory` (§6.2) and
-  `repo_context`. The package (`pi-package/src/prompt.ts`) replaces pi's preamble with the role prompt
-  (`customPrompt`) and adds the other three as the fenced sections `project-instructions`, `project-memory` and
-  `repo-context`, in that (precedence) order; an empty one is left out. `run_stamp` records `role_prompt_hash`
+  `repo_context`, and (D273) `capabilities`: projectd's generated list of what the role can do, from enforced facts only
+  (`prompts/capabilities.ts`). The package (`pi-package/src/prompt.ts`) replaces pi's preamble with the role prompt
+  (`customPrompt`) and adds the others as the fenced sections `capabilities` (code-built facts, no authority),
+  `project-instructions`, `project-memory` and `repo-context`, in that order (the last three are the precedence order); an empty one is left out. `run_stamp` records `role_prompt_hash`
   (sha256 of the sent role prompt) and `prompt_hashes` (per file). The K1 handoff (01 K1) is a fenced `<handoff>`
   block rendered by `renderHandoff` for the first prompt of a rotated session; it is history, not a request.
 - **MCP (P26).** None in v1: every child gets `--no-mcp` and `-na` [code]. The per-thread MCP opt-in (per-run

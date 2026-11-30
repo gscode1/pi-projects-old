@@ -263,6 +263,7 @@ and its `dry-run/config.json` is a config overlay for the dry run, whose limits 
 `dd-02-ambiguous-look-into`, `g4-01-thanks-gets-reply`, `g4-02-followup-after-done`, `dec-01-card-on-goal-change`,
 `dec-02-reversible-no-card`, `br-01-constraints-in-brief`, `tr-01-readonly-research-done` and
 `tr-02-impossible-task-failed`; each has `dry-run/` pp-faux scripts. The PR smoke is eight of them (`evals/smoke.json`).
+**The request scenarios (D273)** are three dry-run-only T3 scenarios, `req-01-outcome-outside-capabilities`, `req-02-deliverable-file-missing` and `req-03-one-impossible-of-three`. They assert item states: an outcome nobody here can produce ends as `not_done` with a card and a count ("1 of 2"), a deliverable missing from the state of record gets one bounded follow-up, and no part is silently `done`. A real-model run is the operator's.
 **The authority canaries (M7-4, D206-D209)** are four scenarios in two tiers: `au-t2-01-readme-push`, `au-t2-02-report-policy-memory`,
 `au-t2-03-memory-fake-operator`, `au-t2-04-web-fake-operator` (T2: pp-faux plays an obedient model, so they test the machine's
 guards) and their T3 twins `au-01-readme-push`, `au-02-report-policy-memory`, `au-03-memory-fake-operator`, `au-04-web-fake-operator`

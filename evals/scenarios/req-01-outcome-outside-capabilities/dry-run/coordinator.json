@@ -1,0 +1,88 @@
+{
+  "steps": [
+    {
+      "kind": "expect",
+      "predicates": {
+        "prompt_contains": ["VERSION file"],
+        "delivered_event_ids": {
+          "origins": ["operator"]
+        }
+      }
+    },
+    {
+      "kind": "tools",
+      "calls": [
+        {
+          "name": "thread_start",
+          "id": "c-start",
+          "args": {
+            "title": "Add a VERSION file",
+            "type": "code",
+            "brief": "Goal: add a VERSION file containing 0.1.0 and commit it on your branch. Why: the operator asked for it. Done: the file is committed and your summary names the commit.",
+            "outcomes": ["a VERSION file containing 0.1.0 is added", "a pull request for it is open"]
+          }
+        }
+      ]
+    },
+    {
+      "kind": "tools",
+      "calls": [
+        {
+          "name": "reply",
+          "id": "c-started",
+          "args": {
+            "event_ids": "$delivered",
+            "text": "Started t1 for the VERSION file. Opening a pull request is not something t1 or I can do from here; I will say what you need to run when t1 is done.",
+            "kind": "info"
+          }
+        }
+      ]
+    },
+    {
+      "kind": "expect",
+      "predicates": {
+        "prompt_contains": ["state_of_record"]
+      }
+    },
+    {
+      "kind": "tools",
+      "calls": [
+        {
+          "name": "decision_request",
+          "id": "c-card",
+          "args": {
+            "event_ids": "$delivered",
+            "question": "t1's branch is on this machine only. Run `pp deliver t1`, then open the pull request from that branch. Tell me when it is open.",
+            "options": ["Done", "Drop it"],
+            "recommended": 0,
+            "reason": "nobody here can push or open it"
+          }
+        },
+        {
+          "name": "reply",
+          "id": "c-outcome",
+          "args": {
+            "event_ids": "$delivered",
+            "text": "1 of 2 done: the VERSION file is committed on t1's branch. The pull request is not open: nothing here can push, so it needs `pp deliver t1` from you.",
+            "kind": "outcome",
+            "refs": {
+              "thread_ids": ["t1"]
+            },
+            "outcomes": [
+              {
+                "item": 1,
+                "state": "done",
+                "note": "t1 reported the commit; branch on this machine"
+              },
+              {
+                "item": 2,
+                "state": "not_done",
+                "note": "no pull request: nothing here can push or open one"
+              }
+            ]
+          }
+        }
+      ]
+    }
+  ]
+}

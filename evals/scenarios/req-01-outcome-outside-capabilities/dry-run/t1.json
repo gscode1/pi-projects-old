@@ -1,0 +1,35 @@
+{
+  "steps": [
+    {
+      "kind": "expect",
+      "predicates": {
+        "prompt_contains": ["VERSION file"]
+      }
+    },
+    {
+      "kind": "tools",
+      "calls": [
+        {
+          "name": "bash",
+          "id": "t1-commit",
+          "args": {
+            "command": "echo 0.1.0 > VERSION && git add -A && git -c user.name=pp-thread -c user.email=pp-thread@example.invalid commit -q -m 'Add VERSION' && git log --oneline -1"
+          }
+        }
+      ]
+    },
+    {
+      "kind": "tools",
+      "calls": [
+        {
+          "name": "report",
+          "id": "t1-report",
+          "args": {
+            "kind": "done",
+            "summary": "Added VERSION (0.1.0) and committed it on my branch. I did not push or open a pull request."
+          }
+        }
+      ]
+    }
+  ]
+}
