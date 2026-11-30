@@ -2,7 +2,7 @@
 // `config.toml` holding the model map (and the token caps an unpriced model needs, D7), validates it with projectd's
 // own loader, then runs pi's `pi auth check --provider <p>` (03 §1.3) per provider with the bundled pi. A provider
 // that is not ready is a warning naming `pi auth login <p>`, not a failure: the registration stands and the operator
-// logs in afterwards. It also writes `instructions.md` and a generated ntfy topic, and always warns about the threat model. The watchdog is M9-2.
+// logs in afterwards. It also writes `instructions.md` and a generated ntfy topic, and always warns about the threat model. The watchdog is installed here unless `--no-watchdog` (M9-2).
 
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
@@ -26,6 +26,7 @@ import { CliError, EXIT, lastValue, parseFlags, usage } from "../args.ts";
 import type { Ctx, Result } from "../context.ts";
 import { generateNtfyTopic, initWarnings, instructionsTemplate } from "../init-files.ts";
 import type { Command } from "./command.ts";
+import { installForProject } from "./watchdog.ts";
 
 const ROLES = ["coordinator", "readonly", "code"] as const;
 type Role = (typeof ROLES)[number];
@@ -207,6 +208,21 @@ async function run(ctx: Ctx, argv: readonly string[]): Promise<Result> {
       warnings.push(`auth: ${a.provider} is ${a.status} (${a.reason ?? "?"}); run \`pi auth login ${a.provider}\``);
     }
   }
+  // The watchdog (04 §7.4): installed unless `--no-watchdog`. A failure is a warning, never a failed init.
+  let watchdog: "installed" | "not_installed" = "not_installed";
+  let watchdogLine = "watchdog: not installed (--no-watchdog)";
+  if (!p.bools.has("--no-watchdog")) {
+    try {
+      const w = await installForProject(ctx, { id, root, paths });
+      watchdog = "installed";
+      watchdogLine = `watchdog: installed (${w.files.length} files)`;
+      warnings.push(...w.notes);
+    } catch (e) {
+      const why = e instanceof Error ? e.message : String(e);
+      watchdogLine = "watchdog: not installed";
+      warnings.push(`watchdog: not installed (${why}); run \`pp watchdog install\``);
+    }
+  }
   for (const w of warnings) ctx.warn(w);
   return {
     data: {
@@ -218,7 +234,7 @@ async function run(ctx: Ctx, argv: readonly string[]): Promise<Result> {
       models,
       instructions: paths.instructions,
       ntfy: { enabled: false, topic_set: true },
-      watchdog: "not_installed",
+      watchdog,
       auth,
       warnings,
     },
@@ -229,7 +245,7 @@ async function run(ctx: Ctx, argv: readonly string[]): Promise<Result> {
       `instructions ${paths.instructions}`,
       "ntfy       topic generated (channels.ntfy.topic), disabled until you set channels.ntfy.url",
       ...auth.map((a) => `auth       ${a.provider}: ${a.status}${a.reason ? ` (${a.reason})` : ""}`),
-      "watchdog: not installed",
+      watchdogLine,
     ],
   };
 }

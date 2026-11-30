@@ -25,6 +25,7 @@ import { checkInstructions } from "./instructions/pin.ts";
 import { deferCardReminders, remindCards } from "./cards/reminders.ts";
 import { CoordinatorActor } from "./coord/actor.ts";
 import { reconcileFilesPuts, sweepFilesTmp } from "./files/recover.ts";
+import { touchHeartbeat } from "./heartbeat.ts";
 import { postStartupNotice, recoverRuns } from "./recover/index.ts";
 import { directNtfy, type NtfyTarget, sendDueOutbox } from "./outbox/index.ts";
 import { SafeMode } from "./recover/safe.ts";
@@ -285,6 +286,8 @@ export async function main(argv: readonly string[], env: Env): Promise<number> {
     },
     { crashStarts: config.number("safe.crash_starts"), crashWindowMs: config.durationMs("safe.crash_window") },
   );
+  // Alive from the boot row on: `pp watchdog check` must not see a missing heartbeat before the first tick (D243).
+  touchHeartbeat(paths.heartbeat, new Date(clock.wallMs()));
   logger.info("started", {
     boot: boot.bootId,
     crash_start: boot.crashStart,
@@ -607,6 +610,12 @@ export async function main(argv: readonly string[], env: Env): Promise<number> {
   let sweeping = false;
   // A waiting `replies.pull` re-checks each tick too, so a writer that forgets `notifyOutbound` costs latency only.
   const stopTicks = (testTicks ?? intervalTicks)(tickMs)(() => {
+    // The heartbeat of 04 §7.4: first, and in safe mode too, because a live tick is what `pp watchdog check` looks for.
+    try {
+      touchHeartbeat(paths.heartbeat, new Date(clock.wallMs()));
+    } catch (e) {
+      logger.warn("heartbeat.touch_failed", {}, e);
+    }
     onTick();
     // `safe` mode (02 §4 step 11): no ladder, no deliveries, no timers; only the shell poll and the store retry run.
     // The scheduler's tick polls the shell rows (D70) itself, so it is polled here only when that tick is skipped.

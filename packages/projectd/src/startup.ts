@@ -122,3 +122,37 @@ export function readNewestBoot(projectDb: string): { pid: number; endedAt: numbe
     return undefined;
   }
 }
+
+export interface WatchdogBoot {
+  pid: number;
+  pidStart: number;
+  startedAt: number;
+  endedAt: number | null;
+  clean: boolean;
+}
+
+/** The newest boot row with what `pp watchdog check` needs to identity-check the pid (04 §7.4); no lock taken. */
+export function readWatchdogBoot(projectDb: string): WatchdogBoot | undefined {
+  try {
+    const db = new Database(projectDb, { readonly: true, fileMustExist: true, timeout: 1000 });
+    try {
+      const row = db
+        .prepare("SELECT pid, pid_start, started_at, ended_at, clean FROM daemon_boots ORDER BY id DESC LIMIT 1")
+        .get() as
+        { pid: number; pid_start: number; started_at: number; ended_at: number | null; clean: number } | undefined;
+      return row === undefined
+        ? undefined
+        : {
+            pid: row.pid,
+            pidStart: row.pid_start,
+            startedAt: row.started_at,
+            endedAt: row.ended_at,
+            clean: row.clean === 1,
+          };
+    } finally {
+      db.close();
+    }
+  } catch {
+    return undefined;
+  }
+}
