@@ -185,6 +185,9 @@ export class ThreadActor {
   private readonly a: Admitted;
   private readonly mailbox: Mailbox;
   private child: Child | undefined;
+  /** Retains the OS identity even if constructing or wiring the child fails. */
+  private spawned: SpawnResult | undefined;
+  private setupError: string | undefined;
   private run: Run | undefined;
   private phase: ActorPhase = "launching";
   /** `thread_cancel` came while the child was still being spawned: the launch ends it instead of dispatching. */
@@ -221,7 +224,9 @@ export class ThreadActor {
 
   /** projectd shutdown: the child stops; the thread goes back to `ready`, not counted (01 §3.6). */
   stop(): Promise<void> {
-    return this.enqueue("stop", () => this.failure("projectd_stop", { counted: false }));
+    return this.enqueue("stop", () =>
+      this.spawned !== undefined ? this.cleanupSpawn() : this.failure("projectd_stop", { counted: false }),
+    );
   }
 
   drain(): Promise<void> {
@@ -355,78 +360,142 @@ export class ThreadActor {
       return;
     }
 
-    const limits = welcomeLimits(config);
-    const stamp = promptStamp(a.type);
-    // One observation per spawn: the stamp's hash and the section's text come from the same pinned version (D213).
-    const pinned = pinnedInstructions(this.instructionsEnv(), paths.instructions);
-    const runGen = txns.tx("admit", (db) => {
+    this.spawned = res;
+    try {
+      const limits = welcomeLimits(config);
+      const stamp = promptStamp(a.type);
+      // One observation per spawn: the stamp's hash and the section's text come from the same pinned version (D213).
+      const pinned = pinnedInstructions(this.instructionsEnv(), paths.instructions);
+      const runGen = txns.tx("admit", (db) => {
+        const id = res.identity;
+        db.prepare(
+          `UPDATE thread_runs SET pid = ?, pgid = ?, pid_start = ?, os_boot_id = ?, containment = ?, proc_status = 'alive'
+         WHERE id = ?`,
+        ).run(id.leaderPid, id.pgid, id.leaderStart, id.osBootId, id.containment, a.runId);
+        const g = getThread(db, a.threadId)?.run_gen ?? 0;
+        writeRunStamp(db, clock, {
+          runId: a.runId,
+          model,
+          limits: { welcome: limits, thread: this.limitsSnapshot() },
+          configRevision: (db.prepare("SELECT coalesce(max(revision), 0) AS r FROM settings").get() as { r: number }).r,
+          thinking: config.string(`models.thinking.${a.type}`),
+          rolePromptHash: stamp.rolePromptHash,
+          instructionsHash: pinned.hash,
+          promptHashes: stamp.promptHashes,
+          runGen: g,
+        });
+        return g;
+      });
+
+      const backend = this.d.makeBackend(res, a.runId);
+      const child: Child = {
+        identity: res.identity,
+        backend,
+        channel: new AgentChannel(res.agent),
+        exited: res.exited,
+        spawnedMono: clock.monotonicMs(),
+        grace: new GapGrace(),
+        handshake: new AbortController(),
+        owned: false,
+      };
+      this.child = child;
+      if (this.cancelRequested) {
+        txns.tx("run_end", (db) => this.markOwned(db, child, "stop_run", "cancel"));
+        await this.endChild(child, "cancel", { clean: false }, { kind: "none" });
+        this.spawned = undefined;
+        return;
+      }
+      backend.onEvent((e) => void this.enqueue(`rpc.${e.type}`, () => this.onBackendEvent(child, e)));
+      this.wireAttach(a.threadId, backend);
+      child.channel.onEvent((m, p) => void this.enqueue(`agent.${m}`, () => this.onAgentEvent(child, m, p)));
+      child.channel.setRequestHandler(
+        threadRequestHandler(
+          { threadId: a.threadId, type: a.type, runId: a.runId, run: () => this.toolRun(child) },
+          this.d.tools,
+          this.d.shells,
+        ),
+      );
+      void child.channel.closed.then(() => this.enqueue("agent.closed", () => this.onChannelClosed(child)));
+
+      const welcome: WelcomeBody = {
+        role: "thread",
+        thread_type: a.type,
+        run_id: a.runId,
+        run_gen: runGen,
+        limits,
+        sections: welcomeSections(a.type, {
+          instructions: pinned.text,
+          instructionsPending: pinned.pending_hash,
+          memory: loadMemory(db),
+          repoContext: readRepoContext(a.cwd, a.cwd, config.sizeBytes("threads.repo_context_max")),
+          nowMs: clock.wallMs(),
+        }),
+        tool_names: packageToolsFor(a.type),
+      };
+      const handshake = this.d.handshake ?? launchHandshake;
+      void handshake(child.channel, backend, this.d.expect, welcome, contract, { signal: child.handshake.signal }).then(
+        (r) => this.enqueue("handshake", () => this.onHandshake(child, r)),
+      );
+      this.spawned = undefined;
+    } catch (err) {
+      this.setupError = err instanceof Error ? err.message : String(err);
+      await this.cleanupSpawn();
+    }
+  }
+
+  /** A spawned process is never treated as never-started, even if setup or a store write fails. */
+  private async cleanupSpawn(): Promise<void> {
+    const res = this.spawned;
+    if (res === undefined) return;
+    const { txns, clock, host, config } = this.d;
+    const detail = this.setupError ?? "projectd stopping during setup";
+    txns.tx("admit", (db) => {
       const id = res.identity;
       db.prepare(
-        `UPDATE thread_runs SET pid = ?, pgid = ?, pid_start = ?, os_boot_id = ?, containment = ?, proc_status = 'alive'
-         WHERE id = ?`,
-      ).run(id.leaderPid, id.pgid, id.leaderStart, id.osBootId, id.containment, a.runId);
-      const g = getThread(db, a.threadId)?.run_gen ?? 0;
-      writeRunStamp(db, clock, {
-        runId: a.runId,
-        model,
-        limits: { welcome: limits, thread: this.limitsSnapshot() },
-        configRevision: (db.prepare("SELECT coalesce(max(revision), 0) AS r FROM settings").get() as { r: number }).r,
-        thinking: config.string(`models.thinking.${a.type}`),
-        rolePromptHash: stamp.rolePromptHash,
-        instructionsHash: pinned.hash,
-        promptHashes: stamp.promptHashes,
-        runGen: g,
-      });
-      return g;
+        `UPDATE thread_runs SET pid = ?, pgid = ?, pid_start = ?, os_boot_id = ?, containment = ?,
+        proc_status = 'alive' WHERE id = ?`,
+      ).run(id.leaderPid, id.pgid, id.leaderStart, id.osBootId, id.containment, this.runId);
+      const state = (
+        db.prepare("SELECT run_state FROM thread_runs WHERE id = ?").get(this.runId) as { run_state: string }
+      ).run_state;
+      if (state !== "ending") {
+        claimAction(db, clock, this.runId, "kill", "setup_failed");
+        setRunState(db, clock, this.runId, null, "ending", "kill:setup_failed");
+        if (!this.cancelRequested) {
+          this.faultSet(db, "config", `launch setup: ${detail}`);
+          transitionThread(db, clock, {
+            threadId: this.threadId,
+            row: "T4",
+            to: "ready",
+            cause: "config",
+            readyAt: this.probeAt(),
+          });
+        }
+      }
     });
-
-    const backend = this.d.makeBackend(res, a.runId);
-    const child: Child = {
-      identity: res.identity,
-      backend,
-      channel: new AgentChannel(res.agent),
-      exited: res.exited,
-      spawnedMono: clock.monotonicMs(),
-      grace: new GapGrace(),
-      handshake: new AbortController(),
-      owned: false,
-    };
-    this.child = child;
-    if (this.cancelRequested) {
-      txns.tx("run_end", (db) => this.markOwned(db, child, "stop_run", "cancel"));
-      return this.endChild(child, "cancel", { clean: false }, { kind: "none" });
+    if (this.child !== undefined) {
+      this.child.owned = true;
+      this.child.handshake.abort();
+      this.child.channel.close();
     }
-    backend.onEvent((e) => void this.enqueue(`rpc.${e.type}`, () => this.onBackendEvent(child, e)));
-    this.wireAttach(a.threadId, backend);
-    child.channel.onEvent((m, p) => void this.enqueue(`agent.${m}`, () => this.onAgentEvent(child, m, p)));
-    child.channel.setRequestHandler(
-      threadRequestHandler(
-        { threadId: a.threadId, type: a.type, runId: a.runId, run: () => this.toolRun(child) },
-        this.d.tools,
-        this.d.shells,
-      ),
-    );
-    void child.channel.closed.then(() => this.enqueue("agent.closed", () => this.onChannelClosed(child)));
-
-    const welcome: WelcomeBody = {
-      role: "thread",
-      thread_type: a.type,
-      run_id: a.runId,
-      run_gen: runGen,
-      limits,
-      sections: welcomeSections(a.type, {
-        instructions: pinned.text,
-        instructionsPending: pinned.pending_hash,
-        memory: loadMemory(db),
-        repoContext: readRepoContext(a.cwd, a.cwd, config.sizeBytes("threads.repo_context_max")),
-        nowMs: clock.wallMs(),
-      }),
-      tool_names: packageToolsFor(a.type),
-    };
-    const handshake = this.d.handshake ?? launchHandshake;
-    void handshake(child.channel, backend, this.d.expect, welcome, contract, { signal: child.handshake.signal }).then(
-      (r) => this.enqueue("handshake", () => this.onHandshake(child, r)),
-    );
+    const shells = this.d.shells.groups(this.runId);
+    const killed = await host.killTree(res.identity, shells, { graceMs: config.durationMs("stop.term_grace") });
+    const reap = await host.reap(res.identity, reapable(shells, killed.shells), {
+      timeoutMs: config.durationMs("stop.reap_confirm"),
+    });
+    txns.txn2("reap", (db) => {
+      db.prepare(
+        "UPDATE thread_runs SET proc_status = ?, end_cause = ?, ended_at = ?, pending_action = NULL WHERE id = ?",
+      ).run(reap.confirmed ? "reaped" : "unkillable", "setup_failed", clock.wallMs(), this.runId);
+      for (const text of settleShellRows(db, clock, this.runId, killed.shells, reap)) {
+        postOperator(this.postCtx(db), { kind: "notice", text: `t${this.a.seq}: ${text}` });
+      }
+      if (reap.confirmed) setRunState(db, clock, this.runId, "ending", "ended", "int.reaped");
+    });
+    this.spawned = undefined;
+    this.child = undefined;
+    this.phase = "ended";
+    if (reap.confirmed) this.d.onReaped();
   }
 
   private async onHandshake(child: Child, r: HandshakeResult): Promise<void> {
@@ -710,7 +779,7 @@ export class ThreadActor {
         ...(decision.readyAt === undefined ? {} : { readyAt: decision.readyAt }),
       });
       if (decision.card !== undefined) this.waitCard(db, decision.card);
-      this.markOwned(db, child, "reap", `T9:${decision.to}`);
+      this.markOwned(db, child, "reap", `T9:${decision.to}`, false);
       return decision.afterReap === undefined ? ({} as const) : { afterReap: decision.afterReap };
     });
     if (next !== "fenced") this.run = undefined;
@@ -720,6 +789,7 @@ export class ThreadActor {
     }
     // O1-O3, O5, O6 and O7 miss 2 are clean ends (03 §4.2): stdin closed first.
     if (next !== "fenced") {
+      this.ownChild(child);
       return this.endChild(child, "run_end", { clean: true }, { kind: "none", ...next });
     }
   }
@@ -800,6 +870,7 @@ export class ThreadActor {
 
   /** 01 §3.1 tick: a stop step past its deadline, else the rungs on the signals as they stand. */
   private async onTick(at: number): Promise<void> {
+    if (this.spawned !== undefined && this.setupError !== undefined) return this.cleanupSpawn();
     const child = this.child;
     if (child === undefined || child.owned) return;
     if (this.action !== undefined) {
@@ -973,13 +1044,17 @@ export class ThreadActor {
   // ---- process end (01 §3.5 steps 4-5, 03 §4.2) ----
 
   /** Takes the child out of the actor's hands in the transaction that decides its end. */
-  private markOwned(db: Db, child: Child, kind: ActionKind, detail: string): void {
-    child.owned = true;
-    child.handshake.abort();
-    this.phase = "ending";
+  private markOwned(db: Db, child: Child, kind: ActionKind, detail: string, own = true): void {
+    if (own) this.ownChild(child);
     // 01 §3.4: the claim is the persisted CAS; a child another action already holds cannot take a second one.
     claimAction(db, this.d.clock, this.runId, kind, detail);
     setRunState(db, this.d.clock, this.runId, null, "ending", `${kind}:${detail}`);
+  }
+
+  private ownChild(child: Child): void {
+    child.owned = true;
+    child.handshake.abort();
+    this.phase = "ending";
   }
 
   // ---- stop_run (01 §3.5) ----
@@ -1220,7 +1295,7 @@ export class ThreadActor {
       }
       this.applyStop(db, "T14", decision);
       clearAction(db, this.runId);
-      this.markOwned(db, child, "reap", `T14:${decision.to}`);
+      this.markOwned(db, child, "reap", `T14:${decision.to}`, false);
       return decision.afterReap === undefined ? ({} as const) : { afterReap: decision.afterReap };
     });
     this.run = undefined;
@@ -1229,6 +1304,7 @@ export class ThreadActor {
       result.send();
       return;
     }
+    this.ownChild(child);
     return this.endChild(child, "run_end", { clean: true }, { kind: "none", ...result });
   }
 

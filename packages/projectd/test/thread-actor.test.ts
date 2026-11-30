@@ -46,6 +46,51 @@ describe("thread actor: run stamp (04 §7.3, D213)", () => {
   });
 });
 
+describe("thread actor: defensive lifecycle", () => {
+  it("does not send or advance a continuation when its transaction rolls back", async () => {
+    const r = rig();
+    r.s.thread(1);
+    const brief = r.brief("t1");
+    r.sched.kick();
+    await r.settle();
+    const b = r.backend("t1");
+    r.s.db.exec(`CREATE TRIGGER fail_continuation BEFORE INSERT ON dispatches
+      WHEN NEW.run_gen > 1 BEGIN SELECT RAISE(ABORT, 'test rollback'); END`);
+    b.emit({ type: "agent_settled", aborted: false });
+    await r.settle();
+    expect(b.sequence().filter((x) => x === "call:prompt")).toHaveLength(1);
+    expect(r.s.db.prepare("SELECT status, attempts FROM events WHERE id = ?").get(brief)).toEqual({
+      status: "delivered",
+      attempts: 0,
+    });
+    r.s.db.exec("DROP TRIGGER fail_continuation");
+    b.emit({ type: "agent_settled", aborted: false });
+    await r.settle();
+    expect(b.sequence().filter((x) => x === "call:prompt")).toHaveLength(2);
+  });
+
+  it("reaps and reconciles a child when backend setup throws", async () => {
+    const r = rig({
+      onBackend: () => {
+        throw new Error("setup failed");
+      },
+    });
+    r.s.thread(1);
+    r.brief("t1");
+    r.sched.kick();
+    await r.settle();
+    expect(r.runs("t1")).toEqual([{ run_state: "ended", proc_status: "reaped", end_cause: "setup_failed" }]);
+    const row = r.s.db.prepare("SELECT id, pid, pgid FROM thread_runs WHERE thread_id = 't1'").get() as {
+      id: string;
+      pid: number;
+      pgid: number;
+    };
+    expect(row.pid).toBeGreaterThan(0);
+    expect(await r.host.isAlive(r.host.child(row.id).identity)).toBe(false);
+    expect(r.s.state("t1").state).toBe("ready");
+  });
+});
+
 describe("thread actor: the happy path", () => {
   it("T2 → spawn → T3 dispatches the brief → T7 → T9 → policy stop → reap frees the slot", async () => {
     const r = rig();
