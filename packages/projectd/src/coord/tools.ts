@@ -1,9 +1,9 @@
 // projectd's half of the coordinator's role tools (04 §1, 03 §2.3-§2.4): every `req` on the coordinator's agent stream
 // is authorized by the stream's bound role, re-validated with the protocol schema (strict; terminal tools also on the
-// raw args, D81), fenced to the current dispatch (`E_STALE_RUN`) and run as an operation (02 §2) whose transaction
-// also writes the acks (01 §4, D17). M3 implements the visible actions the run-end contract needs, `reply` and
-// `no_reply_needed`; every other ack-taking tool still applies the ack rule (`E_NOT_DELIVERED`, `E_NEEDS_REPLY`, so
-// FS-14 holds now) and then answers `E_UNAVAILABLE` until its M4 handler lands (D77).
+// raw args, D81), fenced to the current dispatch (`E_STALE_RUN`) and run as an operation (02 §2). The two visible
+// actions, `reply` and `no_reply_needed`, end the run and ack every event it delivered in their own transaction
+// (01 §4, D303); every other tool is a handler of the module that owns it, and one without a handler answers
+// `E_UNAVAILABLE` (D77).
 
 import {
   CONFIG_KEYS,
@@ -23,8 +23,7 @@ import type { ChildRequest, RequestOutcome } from "../agent/channel.ts";
 import type { Clock } from "../clock/index.ts";
 import type { IdGen } from "../ids.ts";
 import { restartAskedWaits } from "../cards/expiry.ts";
-import { ackEvents, unackedIds, validateAcks } from "../inbox/acks.ts";
-import type { AckTool } from "../inbox/kinds.ts";
+import { ackAllDelivered, operatorUnacked } from "../inbox/acks.ts";
 import { postOperator } from "../inbox/posts.ts";
 import { recordFooter } from "../requests/record.ts";
 import { applyReply, assertSettled } from "../requests/store.ts";
@@ -143,10 +142,6 @@ export class CoordinatorTools {
     }
     const handler = this.d.handlers?.get(name);
     if (handler !== undefined) return handler(args, run);
-    if (TOOLS[name].acks) {
-      const eventIds = (args["event_ids"] as readonly string[] | undefined) ?? [];
-      validateAcks(this.d.db, { dispatchId: run.dispatchId, tool: name as AckTool, eventIds });
-    }
     throw new PpError("E_UNAVAILABLE", `${name} is not available in this build yet; it arrives with threads (M4)`);
   }
 
@@ -155,15 +150,17 @@ export class CoordinatorTools {
     const { txns, clock, ids, ops } = this.d;
     return txns.tx("reply", (db) => {
       const ctx = { db, clock, ids, push: this.d.push(), onOutbound: this.d.onOutbound };
+      // The message answers the run's first operator message, if it delivered one (`messages.event_id`).
+      const answers = operatorUnacked(db, run.dispatchId)[0];
       const out = ops.runDb(db, this.opCall("reply", args, run), (opId) => {
         const messageId = postOperator(ctx, {
           author: "coordinator",
           kind: args.kind,
           text: args.kind === "outcome" ? args.text + recordFooter(db, args.refs?.thread_ids ?? []) : args.text,
           opId,
-          ...(args.event_ids[0] === undefined ? {} : { eventId: args.event_ids[0] }),
+          ...(answers === undefined ? {} : { eventId: answers }),
         });
-        const acks = ackEvents(ctx, { dispatchId: run.dispatchId, tool: "reply", eventIds: args.event_ids, opId });
+        ackAllDelivered(ctx, run.dispatchId, opId);
         if (args.kind === "question") {
           restartAskedWaits(db, {
             threadIds: args.refs?.thread_ids ?? [],
@@ -180,47 +177,39 @@ export class CoordinatorTools {
           threadIds: args.refs?.thread_ids ?? [],
           marks: args.outcomes ?? [],
         });
-        return { message_id: messageId, unacked: acks.unacked };
+        return { message_id: messageId };
       });
-      if (!out.replayed) return { ...out.result, replayed: false };
-      // An identical repeat (02 §2): the message exists once; ids delivered again in this run are acked by it.
-      const acks = this.ackAgain(ctx, run, "reply", args.event_ids, out.opId);
-      return { ...out.result, unacked: acks, replayed: true };
+      // An identical repeat (02 §2): the message exists once; events delivered again in this run are acked by it.
+      if (out.replayed) ackAllDelivered(ctx, run.dispatchId, out.opId);
+      return { ...out.result, replayed: out.replayed };
     });
   }
 
+  /** Ends the run with no message (D303): acks everything delivered, unless an operator message is unanswered. */
   private noReplyNeeded(args: ToolArgs<"no_reply_needed">, run: ToolRun): unknown {
     const { txns, clock, ids, ops } = this.d;
     return txns.tx("reply", (db) => {
       const ctx = { db, clock, ids };
-      const out = ops.runDb(db, this.opCall("no_reply_needed", args, run), (opId) => {
-        const acks = ackEvents(ctx, {
-          dispatchId: run.dispatchId,
-          tool: "no_reply_needed",
-          eventIds: args.event_ids,
-          opId,
-        });
-        assertSettled(db);
-        return { acked: acks.acked, unacked: acks.unacked };
-      });
-      if (!out.replayed) return { ...out.result, replayed: false };
-      const unacked = this.ackAgain(ctx, run, "no_reply_needed", args.event_ids, out.opId);
-      return { ...out.result, unacked, replayed: true };
+      const waiting = operatorUnacked(db, run.dispatchId);
+      if (waiting.length > 0) {
+        throw new PpError(
+          "E_NEEDS_REPLY",
+          `this run delivered operator message(s) ${waiting.join(", ")}; answer with reply`,
+          { event_ids: waiting },
+        );
+      }
+      const out = ops.runDb(
+        db,
+        this.opCall("no_reply_needed", args as Readonly<Record<string, unknown>>, run),
+        (opId) => {
+          ackAllDelivered(ctx, run.dispatchId, opId);
+          assertSettled(db);
+          return {};
+        },
+      );
+      if (out.replayed) ackAllDelivered(ctx, run.dispatchId, out.opId);
+      return { ...out.result, replayed: out.replayed };
     });
-  }
-
-  /** Acks the listed ids that this dispatch delivered and still holds; returns the dispatch's unacked ids. */
-  private ackAgain(
-    ctx: { db: Db; clock: Clock; ids: IdGen },
-    run: ToolRun,
-    tool: AckTool,
-    eventIds: readonly string[],
-    opId: string,
-  ): string[] {
-    const open = new Set(unackedIds(ctx.db, run.dispatchId));
-    const mine = eventIds.filter((id) => open.has(id));
-    if (mine.length === 0) return [...open];
-    return ackEvents(ctx, { dispatchId: run.dispatchId, tool, eventIds: mine, opId }).unacked;
   }
 
   private opCall(tool: ToolName, args: Readonly<Record<string, unknown>>, run: ToolRun) {

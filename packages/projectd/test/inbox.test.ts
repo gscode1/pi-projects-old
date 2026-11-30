@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { PpError } from "@pp/protocol";
 import { describe, expect, it } from "vitest";
-import { ackAllDelivered, ackEvents, unackedIds } from "../src/inbox/acks.ts";
+import { ackAllDelivered, operatorUnacked, unackedIds } from "../src/inbox/acks.ts";
 import { COALESCE_MAX, commitDispatch, selectCoordinatorEvents, selectThreadEvents } from "../src/inbox/dispatch.ts";
 import { acceptOperatorMessage, createDigest, enqueueEvent } from "../src/inbox/events.ts";
 import { EVENT_KINDS, type EventKind } from "../src/inbox/kinds.ts";
@@ -144,7 +144,7 @@ describe("K3 selection (01 §2.1, D62)", () => {
       commitDispatch(s.ctx, { owner: "coordinator", threadRunId: s.coordRun, mode: "initial", eventIds: [a] }),
     );
     const op = opFor(s, d.scopeEventId, "reply", { text: "ok" });
-    ackEvents(s.ctx, { dispatchId: d.dispatchId, tool: "reply", eventIds: [a], opId: op });
+    ackAllDelivered(s.ctx, d.dispatchId, op);
     settleDispatch(s.ctx, { dispatchId: d.dispatchId, cause: "passed", deadAfterAttempts: DEAD_AFTER });
     expect(selectCoordinatorEvents(s.ctx)).toEqual([b]);
     const c = send(s, 3).eventId;
@@ -194,46 +194,23 @@ describe("T-dispatch and acks (02 §1.1, 01 §4)", () => {
     expect(s.event(a).status).toBe("queued");
   });
 
-  it("acks: E_NOT_DELIVERED, E_NEEDS_REPLY rejects the whole call, reply acks operator ids", () => {
-    const s = inboxStore();
-    const op1 = send(s, 1).eventId;
-    const other = send(s, 2).eventId;
-    const d = s.txns.tx("dispatch", () =>
-      commitDispatch(s.ctx, { owner: "coordinator", threadRunId: s.coordRun, mode: "initial", eventIds: [op1] }),
-    );
-    const op = opFor(s, d.scopeEventId, "reply", { text: "x" });
-    expect(
-      errCode(() => ackEvents(s.ctx, { dispatchId: d.dispatchId, tool: "reply", eventIds: [op1, other], opId: op })),
-    ).toBe("E_NOT_DELIVERED");
-    for (const tool of ["thread_start", "no_reply_needed", "thread_send", "thread_cancel"] as const) {
-      expect(errCode(() => ackEvents(s.ctx, { dispatchId: d.dispatchId, tool, eventIds: [op1], opId: op }))).toBe(
-        "E_NEEDS_REPLY",
-      );
-    }
-    expect(s.event(op1).status).toBe("delivered");
-    const r = ackEvents(s.ctx, { dispatchId: d.dispatchId, tool: "reply", eventIds: [op1], opId: op });
-    expect(r).toEqual({ acked: [op1], unacked: [] });
-    expect(s.event(op1)).toMatchObject({ status: "acked", ack_op_id: op });
-  });
-
-  it("FB1: thread_start listing an operator id and a timer id acks neither", () => {
+  it("acks cover the whole dispatch: a terminal tool acks every delivered event (D303)", () => {
     const s = inboxStore();
     const msg = send(s, 1).eventId;
     const timer = enqueueEvent(s.ctx, { kind: "timer", target: "coordinator", payload: {} });
+    const other = send(s, 2).eventId;
     const d = s.txns.tx("dispatch", () =>
       commitDispatch(s.ctx, { owner: "coordinator", threadRunId: s.coordRun, mode: "initial", eventIds: [msg, timer] }),
     );
-    const op = opFor(s, d.scopeEventId, "thread_start", { title: "abc" });
-    expect(
-      errCode(() =>
-        s.txns.tx("thread_start", () =>
-          ackEvents(s.ctx, { dispatchId: d.dispatchId, tool: "thread_start", eventIds: [timer, msg], opId: op }),
-        ),
-      ),
-    ).toBe("E_NEEDS_REPLY");
-    expect([s.event(msg).status, s.event(timer).status]).toEqual(["delivered", "delivered"]);
-    const r = ackEvents(s.ctx, { dispatchId: d.dispatchId, tool: "thread_start", eventIds: [timer], opId: op });
-    expect(r).toEqual({ acked: [timer], unacked: [msg] });
+    expect(operatorUnacked(s.db, d.dispatchId)).toEqual([msg]);
+    const op = opFor(s, d.scopeEventId, "reply", { text: "x" });
+    expect(ackAllDelivered(s.ctx, d.dispatchId, op)).toEqual([msg, timer]);
+    expect(s.event(msg)).toMatchObject({ status: "acked", ack_op_id: op });
+    expect(s.event(timer).status).toBe("acked");
+    // An event the dispatch did not deliver is untouched.
+    expect(s.event(other).status).toBe("queued");
+    expect(unackedIds(s.db, d.dispatchId)).toEqual([]);
+    expect(operatorUnacked(s.db, d.dispatchId)).toEqual([]);
   });
 });
 
@@ -389,7 +366,7 @@ describe("attempts count only attributable failed dispatches (D61)", () => {
 });
 
 describe("digests (02 §1.2)", () => {
-  it("members are delivered with the digest; acking the digest acks them; unacked members return at settle", () => {
+  it("members are delivered with the digest; a terminal tool acks them; unacked members return at settle", () => {
     const s = inboxStore();
     const h1 = enqueueEvent(s.ctx, { kind: "hint", target: "coordinator", origin: "thread", payload: {} });
     const h2 = enqueueEvent(s.ctx, { kind: "hint", target: "coordinator", payload: {} });
@@ -400,9 +377,13 @@ describe("digests (02 §1.2)", () => {
       commitDispatch(s.ctx, { owner: "coordinator", threadRunId: s.coordRun, mode: "initial", eventIds: [dg] }),
     );
     expect(d.delivered.map((x) => x.event_id)).toEqual([dg, h1, h2]);
-    const op = opFor(s, d.scopeEventId, "no_reply_needed", { reason: "fine" });
-    const r = ackEvents(s.ctx, { dispatchId: d.dispatchId, tool: "no_reply_needed", eventIds: [h1], opId: op });
-    expect(r).toEqual({ acked: [h1], unacked: [dg, h2] });
+    // A partial ack (only h1) is a store state an older build could leave; settle must still close the digest.
+    const op = opFor(s, d.scopeEventId, "no_reply_needed", {});
+    s.db.prepare("UPDATE events SET status = 'acked', ack_op_id = ? WHERE id = ?").run(op, h1);
+    s.db
+      .prepare("UPDATE deliveries SET outcome = 'acked' WHERE event_id = ? AND dispatch_id = ?")
+      .run(h1, d.dispatchId);
+    expect(unackedIds(s.db, d.dispatchId)).toEqual([dg, h2]);
     settleDispatch(s.ctx, { dispatchId: d.dispatchId, cause: "run_end_miss", deadAfterAttempts: 5 });
     expect([s.event(dg).status, s.event(h1).status, s.event(h2).status]).toEqual(["superseded", "acked", "queued"]);
     expect(s.event(h2).attempts).toBe(0);
@@ -415,10 +396,8 @@ describe("digests (02 §1.2)", () => {
       mode: "initial",
       eventIds: [dg2],
     });
-    const op2 = opFor(s, d2.scopeEventId, "no_reply_needed", { reason: "fine" });
-    expect(
-      ackEvents(s.ctx, { dispatchId: d2.dispatchId, tool: "no_reply_needed", eventIds: [dg2], opId: op2 }),
-    ).toEqual({ acked: [h2, dg2], unacked: [] });
+    const op2 = opFor(s, d2.scopeEventId, "no_reply_needed", {});
+    expect(ackAllDelivered(s.ctx, d2.dispatchId, op2)).toEqual([dg2, h2]);
     expect(s.event(dg2).status).toBe("acked");
   });
 

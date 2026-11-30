@@ -35,7 +35,6 @@
           "name": "reply",
           "id": "c-started",
           "args": {
-            "event_ids": "$delivered",
             "text": "Started t1 for the two files. Posting to the team chat is outside what t1 or I can do; I will say what you need to do.",
             "kind": "info"
           }
@@ -55,7 +54,6 @@
           "name": "reply",
           "id": "c-ask",
           "args": {
-            "event_ids": "$delivered",
             "text": "a.md and b.md are saved in t1's files. Post them to the team chat yourself, then tell me:\n1. posted (recommended)\n2. drop it",
             "kind": "question"
           }
@@ -64,7 +62,6 @@
           "name": "reply",
           "id": "c-outcome",
           "args": {
-            "event_ids": "$delivered",
             "text": "2 of 3 done: a.md and b.md are saved by t1. Not done: posting to the team chat; that needs you.",
             "kind": "outcome",
             "refs": {

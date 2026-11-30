@@ -1,7 +1,7 @@
 // `thread_start` (01 T1, 02 §7.1 `thread_start`, D68, D11, D52): the workspace is inspected before the transaction
 // (reads only: base sha and the dirty-base warning, D27/D100), then one transaction inserts the thread `queued`, its
 // brief (with a follow-up's parent facts, D301), its `workspaces` row and, for a worktree, the
-// `sys:worktree_create:<tid>` operation `pending`, and acks. The tool returns at once; projectd adds the worktree
+// `sys:worktree_create:<tid>` operation `pending`. The tool returns at once; projectd adds the worktree
 // afterwards (T31 `active`, or T30 `failed` + post + hint).
 // Guards: model in `models.allowed.<type>`, `follows` is `done`/`failed`, fewer than `threads.starts_per_24h` starts in
 // the rolling 24 h (else `E_OVER_LIMIT` and one operator post per full window, D118).
@@ -21,7 +21,7 @@ import { auditStateChange } from "../../trace/schema.ts";
 import { workspaceRow } from "../../workspace/rows.ts";
 import type { WorkspacePlan } from "../../workspace/types.ts";
 import type { ToolRun } from "../tools.ts";
-import { ack, ackAgain, background, checkAcks, fence, inboxCtx, opCall, type ThreadToolsEnv } from "./env.ts";
+import { background, fence, inboxCtx, opCall, type ThreadToolsEnv } from "./env.ts";
 
 const DAY_MS = 86_400_000;
 
@@ -116,13 +116,12 @@ export function threadStartHandler(env: ThreadToolsEnv) {
   const seqs = new SeqReservations();
   return async (raw: Readonly<Record<string, unknown>>, run: ToolRun): Promise<unknown> => {
     const args = raw as ToolArgs<"thread_start">;
-    // The cheap refusals come before any git read: acks (FS-14), model, follows. An identical repeat (02 §2) skips
-    // the ack check (its ids may be from an earlier dispatch of the scope) and the start budget.
+    // The cheap refusals come before any git read: model, follows. An identical repeat (02 §2) skips the start
+    // budget.
     const known = () =>
       env.db
         .prepare("SELECT 1 FROM operations WHERE scope = ? AND tool = 'thread_start' AND identity_digest = ?")
         .get(run.scope, digestOf(identityOf("thread_start", raw))) !== undefined;
-    if (!known()) checkAcks(env.db, run, "thread_start", args.event_ids);
     checkModel(env, args);
     const parent = await parentOf(env, args.follows);
     const seq = seqs.reserve(env.db);
@@ -209,11 +208,10 @@ export function threadStartHandler(env: ThreadToolsEnv) {
             removeParent =
               env.workspace.close(db, parent.id, { deleteBranch: false, superseded: true }).opId !== undefined;
           }
-          const unacked = ack(ctx, run, "thread_start", args.event_ids, opId);
-          return { thread_id: threadId, state: "queued" as const, unacked, workspace: workspaceResult(plan) };
+          return { thread_id: threadId, state: "queued" as const, workspace: workspaceResult(plan) };
         });
         if (!r.replayed) return { started: r.result };
-        return { replay: { ...r.result, unacked: ackAgain(ctx, run, "thread_start", args.event_ids, r.opId) } };
+        return { replay: r.result };
       });
       if ("refused" in out) throw new PpError("E_OVER_LIMIT", out.refused);
       if ("replay" in out) return { ...out.replay, replayed: true };

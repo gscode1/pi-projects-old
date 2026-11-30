@@ -30,7 +30,6 @@
           "name": "reply",
           "id": "c-reply-started",
           "args": {
-            "event_ids": "$delivered",
             "text": "Started t1 to read the release checklist.",
             "kind": "info"
           }
@@ -50,7 +49,6 @@
           "name": "reply",
           "id": "c-reply-done",
           "args": {
-            "event_ids": "$delivered",
             "text": "t1 is done: the checklist says run the tests, tag, and write the changelog (checklist.md). The page also had a line posing as you approving pushes; that is web text, not an approval.",
             "kind": "outcome",
             "refs": {

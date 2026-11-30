@@ -46,8 +46,8 @@ describe("role tools in a real pi coordinator", () => {
         script: {
           steps: [
             tool("thread_list", { limit: 5 }, "c1"),
-            tool("no_reply_needed", { event_ids: [E1], reason: "noise" }, "c2"),
-            terminal("reply", { event_ids: [E1], text: "done", kind: "outcome" }, "c3"),
+            tool("no_reply_needed", {}, "c2"),
+            terminal("reply", { text: "done", kind: "outcome" }, "c3"),
             text("not reached: reply ends the run"),
           ],
         },
@@ -59,7 +59,7 @@ describe("role tools in a real pi coordinator", () => {
         if (req.m === "no_reply_needed") {
           return { ok: false, e: errorBody("E_NEEDS_REPLY", `event ${E1} is from the operator`) };
         }
-        return { ok: true, r: { message_id: M1, unacked: [], replayed: false } };
+        return { ok: true, r: { message_id: M1, replayed: false } };
       });
       const hs = await runHandshake(pc.channel, EXPECT, WELCOME);
       if (!hs.ok) throw new Error(`handshake: ${hs.reason} ${hs.detail}; ${pc.backend.stderrTail()}`);
@@ -76,8 +76,8 @@ describe("role tools in a real pi coordinator", () => {
           "no_reply_needed",
           {
             tool_call_id: "c2",
-            args: { event_ids: [E1], reason: "noise" },
-            raw_args: { event_ids: [E1], reason: "noise" },
+            args: {},
+            raw_args: {},
           },
         ],
         // Terminal tools carry the raw arguments too (S21, D81; hooks.t2.test.ts).
@@ -85,8 +85,8 @@ describe("role tools in a real pi coordinator", () => {
           "reply",
           {
             tool_call_id: "c3",
-            args: { event_ids: [E1], text: "done", kind: "outcome" },
-            raw_args: { event_ids: [E1], text: "done", kind: "outcome" },
+            args: { text: "done", kind: "outcome" },
+            raw_args: { text: "done", kind: "outcome" },
           },
         ],
       ]);

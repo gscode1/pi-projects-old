@@ -128,7 +128,7 @@ acceptance; FS-17 is M6 acceptance and joins the fault suite gate from M6-1 (D17
 live children and nothing restarting it → every pi process and shell group is gone within 30 s (03 §2.1 step 4,
 Fable FB5); **FS-12** a project fault set by a single child's two consecutive provider-error stops (D20); **FS-13**
 the coordinator's in-place re-prompt after a first run-end miss, and rotation after the second (D16); **FS-14**
-`thread_start(event_ids=[operator id])` then stop → `E_NEEDS_REPLY`, nudge, `reply` (D17, Fable FB1); **FS-15** an
+`no_reply_needed` in a run that delivered an operator message → `E_NEEDS_REPLY`, nudge, `reply` (D17, Fable FB1, D303); **FS-15** an
 operator message sent while startup recovery runs is stored and answered; **FS-16** disk full outside SQLite (session
 dir, worktree, `files_put`) → `safe` mode or a tool error, never a silent loss; **FS-17** two `pp` invocations start
 projectd at once → one daemon, both clients connect; **FS-18** cost overshoot with two concurrent children at the cap
@@ -151,7 +151,7 @@ Every metric has an id, a source and a direction. "Code" = SQL/TS over the store
 | M-G3b | Stalls per run (watchdog rung fired), by rung; restarts per thread; restarts exhausted | G3 | Code: `audit` | Non-inferior |
 | M-RC1 | Run-end contract per 100 runs, **split by role** (coordinator, thread): runs needing the nudge; runs needing projectd's re-prompt (K4b/O7 miss 1); runs failing after it (K6/O7 miss 2) | §4 run-end, D57 | Code | **Primary for prompt changes** |
 | M-DEAD | Dead events (D43) per 100 runs | G4, D57 | Code: `events.status='dead'` | **Primary for prompt changes** |
-| M-RC2 | Terminal-tool batch violations (D21 rejects), `E_STALE_RUN`, `E_NOT_DELIVERED`, `E_NEEDS_REPLY` per 100 runs | §4 | Code | Non-inferior |
+| M-RC2 | Terminal-tool batch violations (D21 rejects), `E_STALE_RUN`, `E_NEEDS_REPLY` per 100 runs | §4 | Code | Non-inferior |
 | M-DD | Delegate-vs-do accuracy against the scenario label (`direct` / `delegate` / `ask`) | Prompt "do or delegate", G2 | Code (thread_start present?) vs label | Primary |
 | M-DD2 | Coordinator long work: coordinator runs > 5 tool calls or > 60 s without `thread_start` | G2 | Code | Non-inferior |
 | M-BR | Brief quality: 5 parts present (goal, why, constraints, known/ruled out, done) + done is checkable | §3.2 brief | Judge, binary per part | Primary for coordinator prompt |

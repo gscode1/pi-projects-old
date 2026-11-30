@@ -1,15 +1,13 @@
 // What the coordinator's thread tools share (04 §1.2-§1.3, 01 §1.3): their dependencies, the operation call of a
-// coordinator tool, the acks of an ack-taking tool (first call and identical repeat) and the work a tool starts after
-// its transaction commits (a worktree add, a child's end, a snapshot, a removal).
+// coordinator tool and the work a tool starts after its transaction commits (a worktree add, a child's end, a
+// snapshot, a removal).
 
 import { PpError, type ToolName } from "@pp/protocol";
 import type { Clock } from "../../clock/index.ts";
 import type { EffectiveConfig } from "../../config/load.ts";
 import type { IdGen } from "../../ids.ts";
-import { ackEvents, unackedIds, validateAcks } from "../../inbox/acks.ts";
 import type { DigestLimits } from "../../inbox/digest.ts";
 import type { InboxContext } from "../../inbox/events.ts";
-import type { AckTool } from "../../inbox/kinds.ts";
 import { type Logger, safe } from "../../log/logger.ts";
 import type { Operations } from "../../ops/operations.ts";
 import type { Db } from "../../store/db.ts";
@@ -65,36 +63,6 @@ export function fence(env: ThreadToolsEnv, run: ToolRun): void {
   if (env.currentRun() !== run || run.terminalAccepted) {
     throw new PpError("E_STALE_RUN", "the coordinator run ended while this call was in progress");
   }
-}
-
-export function checkAcks(db: Db, run: ToolRun, tool: AckTool, eventIds: readonly string[] | undefined): void {
-  if (eventIds !== undefined) validateAcks(db, { dispatchId: run.dispatchId, tool, eventIds });
-}
-
-/** Inside the operation: acks the listed ids (04 §1.1) and returns the dispatch's unacked ids. */
-export function ack(
-  ctx: InboxContext,
-  run: ToolRun,
-  tool: AckTool,
-  eventIds: readonly string[] | undefined,
-  opId: string,
-): string[] {
-  if (eventIds === undefined) return unackedIds(ctx.db, run.dispatchId);
-  return ackEvents(ctx, { dispatchId: run.dispatchId, tool, eventIds, opId }).unacked;
-}
-
-/** An identical repeat (02 §2): ids delivered again in this run are acked by the original operation. */
-export function ackAgain(
-  ctx: InboxContext,
-  run: ToolRun,
-  tool: AckTool,
-  eventIds: readonly string[] | undefined,
-  opId: string,
-): string[] {
-  const open = new Set(unackedIds(ctx.db, run.dispatchId));
-  const mine = (eventIds ?? []).filter((id) => open.has(id));
-  if (mine.length === 0) return [...open];
-  return ackEvents(ctx, { dispatchId: run.dispatchId, tool, eventIds: mine, opId }).unacked;
 }
 
 /** Starts work that follows a commit; its failure is logged (each effect records its own outcome in the store). */

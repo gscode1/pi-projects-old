@@ -76,7 +76,6 @@ import { writeRunStamp } from "../trace/stamp.ts";
 import { recordTurnUsage } from "../trace/usage.ts";
 import { evaluateCostMode } from "../cost/index.ts";
 import { admissionLimits, projectGuard } from "../thread/admission.ts";
-import { assertSettled, unsettledRequests } from "../requests/store.ts";
 import { loadHandoff, loadMemory } from "./context.ts";
 import { loadPromptEvents, renderDispatchPrompt } from "./prompt.ts";
 import { filesCoordinatorHandlers } from "../files/handlers.ts";
@@ -709,40 +708,14 @@ export class CoordinatorActor {
     if (aborted) return this.k6("aborted");
     const stop = run.lastStop;
     const errorStop = stop?.stopReason === "error";
-    if (unacked.length === 0) {
-      this.unsettledNotice(run);
-      return this.pass(child, run);
-    }
+    // Only an accepted terminal tool acks (D303), so D ⊆ A means the run ended with a visible action.
+    if (unacked.length === 0) return this.pass(child, run);
     if (run.rotate === "now" || (errorStop && stop !== null && isOverflowStop(stop))) return this.k5(child, "overflow");
     if (errorStop) return this.k8(run, stop?.errorMessage ?? null);
     const streak = (this.d.db.prepare("SELECT coord_miss_streak AS n FROM project WHERE id = 1").get() as { n: number })
       .n;
     if (streak === 0) return this.k4b(child, run);
     return this.k6("run_end_miss", { missed: true });
-  }
-
-  /**
-   * D273: a run that acked everything without a terminal tool (a `thread_cancel` can) never met the terminal check.
-   * An open request with nothing live on it becomes one `notice` per request, so the next run must settle it.
-   */
-  private unsettledNotice(run: Run): void {
-    if (run.terminalAccepted) return;
-    const first = unsettledRequests(this.d.db)[0];
-    if (first === undefined) return;
-    this.d.txns.tx("run_end", (db) => {
-      let text = "";
-      try {
-        assertSettled(db);
-      } catch (e) {
-        text = e instanceof Error ? e.message : String(e);
-      }
-      enqueueEvent(this.ctx(db), {
-        kind: "notice",
-        target: "coordinator",
-        payload: { text: `projectd: an operator request is open and nothing settles it.\n${text}` },
-        dedupeKey: `unsettled:${first.event_id}:${run.dispatchId}`,
-      });
-    });
   }
 
   /** K4: D ⊆ A. Clears the miss streak and, with progress, the provider-error streak (D64). */

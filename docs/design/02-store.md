@@ -33,18 +33,19 @@ the DB are a small, closed set (§1.4). Each one is bracketed by an **operation 
   `deliveries(event_id, dispatch_id)`, sets `events.status = 'delivered'`, `delivered_dispatch_id` and
   `run_state = 'dispatching'`. Only then is the prompt written to stdin. After a crash, a delivered event with no ack
   is queued again; operations (§2) make the duplicate dispatch harmless.
-- **Acks** are accepted only for `(event_id, dispatch_id)` pairs in `deliveries` for the current dispatch (P17,
-  M-min2), inside the visible-action operation's transaction (`UPDATE events … WHERE id=? AND delivered_dispatch_id=?
-  AND status='delivered'`). A thread acks implicitly: the T-run-end transaction of a dispatch with an accepted `report`
-  acks every event delivered in it (`deliveries.outcome='acked'`, `events.ack_op_id` = the report op, D61). A
-  degraded-mode template answer sets `auto_answered_at` and leaves the event unacked (01 §2.2).
+- **Acks** cover the whole dispatch and are implicit (D61, D303): the coordinator's accepted terminal tool (`reply`,
+  `no_reply_needed`) acks, inside its operation's transaction, every event the current dispatch delivered and still
+  holds (`UPDATE events … WHERE id=? AND delivered_dispatch_id=? AND status='delivered'`); a thread's T-run-end
+  transaction of a dispatch with an accepted `report` does the same (`deliveries.outcome='acked'`, `events.ack_op_id`
+  = the terminal tool's op). A degraded-mode template answer sets `auto_answered_at` and leaves the event unacked
+  (01 §2.2).
 
 ### 1.2 Digest membership
 
 - One transaction inserts the digest event, inserts a `digest_members` row for every member and sets each member to
   `in_digest`. A member belongs to at most one open digest (partial unique index).
 - Delivering the digest writes `deliveries` rows for the digest (`initial`) and for every member (`member`). The
-  coordinator acks member ids. An ack of the digest id acks every member delivered in that dispatch.
+  run's terminal tool acks the digest and every member delivered in that dispatch.
 - While K3 is in one-event mode (after any K6 failure and in `backoff`, D62), a digest carries exactly one member, the
   oldest queued hint; a queued digest with more members is first `superseded`, its membership closed and its members
   set back to `queued`. A one-member digest delivered alone counts as that hint delivered alone for `attempts` and
@@ -574,8 +575,8 @@ AND run_state = ?`). A 0-row update is a fenced no-op and writes an audit row `f
 |---|---|---|---|
 | Operator message in | `messages` + `events` + audit | — | — (then the channel ack) |
 | Dispatch (T-dispatch) | `dispatches` (`run_gen + 1`) + `deliveries` + `events.status` + `run_state='dispatching'` | stdin write | `streaming` on `agent_start`; `rpc.prompt_failed`: outcome `rejected`, event `queued` |
-| DB tool call | op + all effects + acks + audit + `done` | — | — |
-| `reply` | op + `messages(out)` + `outbox` (push) + acks + `done` | — | — |
+| DB tool call | op + all effects + audit + `done` (`no_reply_needed`: + acks of the dispatch, D303) | — | — |
+| `reply` | op + `messages(out)` + `outbox` (push) + acks of every event the dispatch delivered (D303) + `done` | — | — |
 | `thread_start` (DB, D68) | (reads before: base sha, `git status`) op + `threads` (`t<seq>`, `queued`; guard: starts in the rolling 24 h < `threads.starts_per_24h`) + brief event + `workspaces` (`worktree`: `creating` + op `sys:worktree_create:<tid>` `pending`; `none`: `active`; `shared` takes its row at admission) + acks + `done` | — | — |
 | Worktree create (projectd, D68) | (op `pending` from `thread_start`) | `WorkspaceProvider.prepare` (`git worktree add`) | op `done` + workspace `active` (`int.workspace_ready`); failure: op `failed` + thread `failed` + post + hint (T30) |
 | Admit + spawn (T-admit, T-spawn) | §3 step 1 (thread state, child run = slot, cost guard) | `spawn()` | pid, pgid, start, boot, `alive` (before any dispatch) |

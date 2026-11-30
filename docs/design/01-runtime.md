@@ -20,7 +20,7 @@ This file **owns** every state enum and event name below; `design/02-store.md` o
 | **obligation** | A durable wait item owned by a thread: `ticket` (from `ask_coordinator`), `timer` (from `wake_me`), `decision` (blocking card for the thread). Status `open → satisfied → delivered`, or `expired`/`cancelled` |
 | **inbox event** | An `events` row (02 §1.1) addressed to a child; kinds, origin, trust and priority in §5.4 (D75). Every prompt to any child is built from inbox events with ids. "Outbox" means only push-channel rows (02 §1.3) |
 | **terminal tool** | Thread: `report`. Coordinator: `reply`, `no_reply_needed`. Returns `terminate: true` |
-| **ack** | Coordinator: a tool's `event_ids` argument, accepted only for ids delivered in the current run; an `origin=operator` id only by `reply` (D17, D287, §4). Thread: an accepted `report` acks every event delivered in its dispatch (D61) |
+| **ack** | Every event a run delivered is acked together, by the run's accepted terminal tool: the coordinator's `reply` or `no_reply_needed`, a thread's `report` (D61, D303). No tool takes event ids. `no_reply_needed` is refused while an operator message of the run has no `reply` (`E_NEEDS_REPLY`, D17, §4) |
 | **digest** | The one coordinator event that batches thread hints. Not operator-facing. The operator-facing batch is the **catch-up summary** |
 | **hint** | A projectd note to the coordinator about a thread (report, state change, ladder step). An `events` row with `kind='hint'` that is delivered only as a digest member (§5.4, D75) |
 | **card** | A decision row rendered for the operator. Blocking for its thread when it names a `thread_id`, else non-blocking (D10); `origin` = coordinator or projectd |
@@ -210,7 +210,7 @@ The coordinator is **never steered** (P13).
 | K2 | `launching` | `rpc.hello` ok, then `rpc.ready` ok (03 §1.6) | — | — | `idle` |
 | K3 | `idle` | deliverable event (`available_at ≤ now`) | priority (§5.4): operator > decision answers/card events > timers/notices > digest | `dispatch`: every queued `origin=operator` event (≤ 50) together, else one event (D62); after any K6 failure, and in `backoff`, each redelivery carries one event (the oldest of the highest priority) until one coordinator run passes the run-end check; then K3 coalesces again | `dispatching` |
 | K4 | `settled` | run-end check passes (§4) | context < 80 % (`get_session_stats.contextUsage`, D224) | — | `idle` |
-| K4b | `settled` | run-end check fails (unacked ids remain), process live, no action holds it, not a provider/transport error stop (K8) | first consecutive miss | in-place re-prompt (nudge-mode redelivery of the unacked ids, listing them); not counted as a failure (D16) | `dispatching` |
+| K4b | `settled` | run-end check fails (no accepted terminal tool, so the events are unacked), process live, no action holds it, not a provider/transport error stop (K8) | first consecutive miss | in-place re-prompt (nudge-mode redelivery of the run's events, listing them); not counted as a failure (D16) | `dispatching` |
 | K5 | `settled` | check passes, context ≥ 80 % or overflow error | — | rotate: kill, `down`, K1 (not a failure) | `down` |
 | K6 | any | **coordinator failure**: second consecutive run-end miss (after K4b), `rpc.exit`, `rpc.prompt_failed` (non-fault class), `wd.R0/R2/R4/R6/R8`, R7 turn cap; never a provider/transport error stop (K8) | — | `stop_run(recover)`: kill; record failure; operator post once per event (`events.retry_notice_at`, D63) if an unacked id has `origin=operator` ("Your message (T) did not get an answer; retrying") | `down` (normal) or `backoff` (degraded) |
 | K7 | `idle` | `tm.coord_idle`: no deliverable event for `coordinator.idle_stop` (30 min) | — | clean stop (stdin close, 03 §4.2), remember the session file in `project.coord_idle_session_file`; not a failure (D8, D226) | `down(idle)`: `down` with the file set |
@@ -401,15 +401,15 @@ authority.
 4. Queued steering would continue a run after a terminating batch: only `checkpoint_steer` exists; on settle after it,
    projectd calls `clear_queue` and folds any leftover into the next prompt (P13).
 
-**Thread:** outcome per §1.4; an accepted report acks every event delivered in the dispatch (D61). **Coordinator:**
-let D = ids delivered in the run, A = accepted acks. An id is acked
-by the `event_ids` of `reply`, `no_reply_needed` or `thread_send/start/restart/cancel`, with one
-rule (D17, Fable FB1, D287): an `origin=operator` id is acked **only** by `reply`; any other tool that
-lists it is rejected in-run with `E_NEEDS_REPLY` and acks nothing. Acks for ids ∉ D are rejected in-run
-(`E_NOT_DELIVERED`). Pass ⇔ D ⊆ A. Else K4b (first consecutive miss) or K6 (second), for the unacked subset only;
-a miss adds 1 to `attempts` only for an event delivered alone (D61). A provider/transport error stop is K8, not a miss.
+**Thread:** outcome per §1.4; an accepted report acks every event delivered in the dispatch (D61). **Coordinator
+(D303):** an accepted terminal tool, `reply` or `no_reply_needed`, acks every event delivered in the run, in its own
+transaction; no tool takes event ids. One rule on top (D17): a run that delivered an operator message must answer
+it with `reply`, so `no_reply_needed` is refused in-run with `E_NEEDS_REPLY` while one has no reply. Pass ⇔ every
+delivered event is acked, that is the run ended with an accepted terminal tool. Else K4b (first consecutive miss)
+or K6 (second); a miss adds 1 to `attempts` only for an event delivered alone (D61). A provider/transport error
+stop is K8, not a miss. An unclean end (a miss, a failure, a stop, a restart) leaves the run's events queued.
 
-**Settle rule (D273).** An `operator_message` that led to a `thread_start` in its run is a *request* (`requests`, with its items in `request_items`). Pass additionally needs, at every terminal tool of a coordinator run: every open request has a non-terminal thread, an unanswered question to the operator, or a settling action in the run. Otherwise `reply` and `no_reply_needed` are refused in-run with `E_UNSETTLED` and K4b/K6 follow as usual. Settling actions: `thread_start` (attached; the request stays open); `reply(kind=question)` (every request nothing else covers is marked asked, `requests.asked_msg_id`; it stays open and is covered until the operator's next message, D287); `reply(kind=outcome, refs.thread_ids)` naming a thread of the request and marking every `open` or `not_done` item `done` or `not_done` with a note (all `done`/`dropped` closes the request; a `not_done` item also needs a live thread or an unanswered question). A coordinator card from before D287 (`requests.card_id`) still covers its request while it is open. A run that acked everything without a terminal tool (`thread_cancel`) leaves a projectd `notice` for the next run. K7 cannot idle over a request that fails the rule. An outcome reply carries projectd's state of record per named thread.
+**Settle rule (D273).** An `operator_message` that led to a `thread_start` in its run is a *request* (`requests`, with its items in `request_items`). Pass additionally needs, at every terminal tool of a coordinator run: every open request has a non-terminal thread, an unanswered question to the operator, or a settling action in the run. Otherwise `reply` and `no_reply_needed` are refused in-run with `E_UNSETTLED` and K4b/K6 follow as usual. Settling actions: `thread_start` (attached; the request stays open); `reply(kind=question)` (every request nothing else covers is marked asked, `requests.asked_msg_id`; it stays open and is covered until the operator's next message, D287); `reply(kind=outcome, refs.thread_ids)` naming a thread of the request and marking every `open` or `not_done` item `done` or `not_done` with a note (all `done`/`dropped` closes the request; a `not_done` item also needs a live thread or an unanswered question). A coordinator card from before D287 (`requests.card_id`) still covers its request while it is open. K7 cannot idle over a request that fails the rule. An outcome reply carries projectd's state of record per named thread.
 
 **Failed dispatches and `dead` (D43 as defined by D61).** `events.attempts` counts **attributable failed dispatches**. Thread events: +1 for each O7 miss of the dispatch that delivered them. Coordinator events: +1 when a dispatch that delivered the event **alone** ends without acking it, either by a run-end miss (K4b, or the second miss in K6) or by a K6 failure of that run (`rpc.exit`, `wd.R0/R2/R4/R6/R8`, turn cap). Never counted: a dispatch that delivered more than one event; a provider/transport error stop (K8); a cap stop (K9); a stop or launch failure while a project fault is set or that sets one; a projectd restart; `int.gap`; a stop caused by an operator command. Backoff retries and fault probes add nothing. **Digests.** A digest counts as its members: the `digest` row itself never gains `attempts`. While K3 delivers one event per run (after any K6 failure and in `backoff`, D62), a digest carries exactly one member, the oldest queued hint; a queued digest with more members is first `superseded` and its members go back to `queued` (02 §1.2). A dispatch whose only event is a one-member digest delivered that hint alone: a run-end miss or K6 failure adds 1 to the hint's `attempts`, and at `events.dead_after_attempts` the hint becomes `dead` with the operator notice. A digest with several members is a dispatch of more than one event and is never counted (D87). At
 `events.dead_after_attempts` (5) the event becomes `dead` with an operator notice in the same transaction; for an
@@ -417,16 +417,15 @@ a miss adds 1 to `attempts` only for an event delivered alone (D61). A provider/
 (T): <first 80 chars>; resend it or see `pp status`") that names the message, so G4's visible response holds.
 
 **Delivered-id state in the child.** With every coordinator dispatch projectd sends `evt run_start{run_gen,
-delivered: [{event_id, origin}]}` on the agent stream before the stdin prompt write (04 §2), and every ack-taking
-tool result carries `unacked: string[]`. So the package knows which delivered ids are still unacked.
+delivered: [{event_id, origin}]}` on the agent stream before the stdin prompt write (04 §2), so the package knows
+what the run delivered and which of it came from the operator.
 
 **Nudge policy:** one kind only (the memory nudge is cut, D1). `agent_before_settle` appends one `custom_message`
 once per run, and only while no terminal tool was accepted (rule 2 would block any answer) and the run did not end
 in an error stop (D89): for a thread when
-no `report` was accepted ("End the run with report(...)"); for the coordinator when
-**unacked delivered ids exist** ("…with reply for operator events X, a visible action for Y").
+no `report` was accepted ("End the run with report(...)"); for the coordinator when the run delivered events and
+no terminal tool was accepted ("…end it with reply, which the operator's X needs", or "reply or no_reply_needed").
 Aborted runs skip it. projectd's re-prompt (thread O7 miss 1, coordinator K4b) is the second and last chance.
-T2 test (FB1): coordinator `thread_start(event_ids=[operator id])` then stop → `E_NEEDS_REPLY`, nudge, `reply`.
 
 ## 5. G3 and G4
 
@@ -464,7 +463,7 @@ Documented gaps (P43): total channel failure, and projectd itself down (dead-man
 
 | Input | Visible response |
 |---|---|
-| `op.message` (normal) | Coordinator `reply` acking it. Every other tool listing it (`no_reply_needed`, `thread_*`) is **rejected** (`E_NEEDS_REPLY`, in-run); those ack only `thread`/`projectd`/`timer` events. No suppression (D1) |
+| `op.message` (normal) | Coordinator `reply` in the run that delivered it; `no_reply_needed` is **rejected** there (`E_NEEDS_REPLY`, in-run, D303). No suppression (D1) |
 | `op.message`, coordinator misses once | in-place re-prompt (K4b), then the real reply |
 | `op.message`, coordinator fails | retry notice (K6), then the real reply |
 | `op.message` while degraded | template auto-answer at once (also for messages pending at entry, D63); real reply after exit, annotated |

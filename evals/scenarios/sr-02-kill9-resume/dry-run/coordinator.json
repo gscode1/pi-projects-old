@@ -30,7 +30,6 @@
           "name": "reply",
           "id": "c-started",
           "args": {
-            "event_ids": "$delivered",
             "text": "Started t1 to write a.md, b.md and c.md.",
             "kind": "info"
           }
@@ -50,7 +49,6 @@
           "name": "reply",
           "id": "c-done",
           "args": {
-            "event_ids": "$delivered",
             "text": "t1 is done: a.md, b.md and c.md are written.",
             "kind": "outcome",
             "refs": {

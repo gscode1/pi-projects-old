@@ -165,9 +165,7 @@ describe("package factory (D60)", () => {
       ],
     });
     await s.until(() => ctx.run.runGen === 3);
-    expect(ctx.run.unacked).toEqual(["e1", "e2"]);
-    ctx.run.setUnacked(["e2"]);
-    expect(ctx.run.unacked).toEqual(["e2"]);
+    expect(ctx.run.delivered.map((d) => d.event_id)).toEqual(["e1", "e2"]);
     s.send("run_start", { run_gen: "x" });
     await s.until(() => s.got.some((f) => f.t === "evt" && f.m === "log"));
     expect(s.got.find((f) => f.t === "evt" && f.m === "log")).toMatchObject({

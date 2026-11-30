@@ -53,7 +53,7 @@ interface Rig {
   sched: ThreadScheduler;
   backends: Map<string, FakeBackend>;
   run: ToolRun;
-  /** The coordinator dispatch's events: a notice (any tool acks it) and an operator message. */
+  /** The coordinator dispatch's events: a notice and an operator message. */
   notice: string;
   operator: string;
   call(m: string, args: unknown): RequestOutcome | Promise<RequestOutcome>;
@@ -237,13 +237,12 @@ const start = (title: string, extra: Record<string, unknown> = {}) => ({
 });
 
 describe("thread_start (T1, D68)", () => {
-  it("a readonly thread: queued, brief, `none` row active, acks, admitted at once", async () => {
+  it("a readonly thread: queued, brief, `none` row active, acks nothing, admitted at once", async () => {
     const r = rig();
-    const res = await ok(r.call("thread_start", start("Read the docs", { event_ids: [r.notice] })));
+    const res = await ok(r.call("thread_start", start("Read the docs")));
     expect(res).toEqual({
       thread_id: "t1",
       state: "queued",
-      unacked: [r.operator],
       workspace: { kind: "none", status: "active", base_dirty: false, dirty_count: 0, includes_uncommitted: false },
       replayed: false,
     });
@@ -268,9 +267,10 @@ describe("thread_start (T1, D68)", () => {
       subject: "t1",
       detail: { from: "none", to: "queued", cause: "T1" },
     });
+    // Only a terminal tool acks (D303).
     expect(r.s.db.prepare("SELECT status, ack_op_id FROM events WHERE id = ?").get(r.notice)).toEqual({
-      status: "acked",
-      ack_op_id: (t as { created_op_id: string }).created_op_id,
+      status: "delivered",
+      ack_op_id: null,
     });
     await r.settle();
     expect(r.s.state("t1").state).toBe("running");
@@ -318,11 +318,9 @@ describe("thread_start (T1, D68)", () => {
     expect(r.hints()).toEqual([expect.objectContaining({ flush: "failed" })]);
   });
 
-  it("refuses an operator id (E_NEEDS_REPLY, no op row), a model outside models.allowed, an unknown follows", async () => {
+  it("refuses event ids (D303), a model outside models.allowed, an unknown follows (no op row)", async () => {
     const r = rig();
-    expect(await code(r.call("thread_start", start("Read the docs", { event_ids: [r.operator] })))).toBe(
-      "E_NEEDS_REPLY",
-    );
+    expect(await code(r.call("thread_start", start("Read the docs", { event_ids: [r.operator] })))).toBe("E_SCHEMA");
     expect(await code(r.call("thread_start", start("Read the docs", { model: "other/model" })))).toBe("E_NOT_ALLOWED");
     expect(await code(r.call("thread_start", start("Read the docs", { follows: "t9" })))).toBe("E_NOT_FOUND");
     expect(r.op("thread_start")).toEqual([]);
@@ -483,8 +481,8 @@ describe("thread_send", () => {
     r.s.thread(3, { state: "running" });
     r.s.thread(4, { state: "done" });
     r.s.thread(5, { state: "waiting_operator" });
-    const a = await ok(r.call("thread_send", { thread_id: "t1", text: "go on", event_ids: [r.notice] }));
-    expect(a).toMatchObject({ thread_state: "ready", unacked: [r.operator], replayed: false });
+    const a = await ok(r.call("thread_send", { thread_id: "t1", text: "go on" }));
+    expect(a).toEqual({ event_id: expect.any(String), thread_state: "ready", replayed: false });
     expect(await ok(r.call("thread_send", { thread_id: "t2", text: "wake" }))).toMatchObject({ thread_state: "ready" });
     expect(await ok(r.call("thread_send", { thread_id: "t3", text: "also" }))).toMatchObject({
       thread_state: "running",
@@ -590,14 +588,11 @@ describe("thread_restart", () => {
     r.s.thread(1, { state: "waiting_coordinator" });
     r.s.thread(2, { state: "failed" });
     r.s.thread(3, { state: "queued" });
-    expect(await ok(r.call("thread_restart", { thread_id: "t1", reason: "try again", event_ids: [r.notice] }))).toEqual(
-      {
-        thread_id: "t1",
-        state: "ready",
-        unacked: [r.operator],
-        replayed: false,
-      },
-    );
+    expect(await ok(r.call("thread_restart", { thread_id: "t1", reason: "try again" }))).toEqual({
+      thread_id: "t1",
+      state: "ready",
+      replayed: false,
+    });
     // T17, then admission takes it at once.
     expect(r.s.audit("state.thread").map((a) => a.detail["cause"])).toContain("T17:restart");
     expect(await r.call("thread_restart", { thread_id: "t2", reason: "again" })).toMatchObject({
@@ -620,8 +615,8 @@ describe("thread_cancel and the operator's close (T27)", () => {
     r.provider.write(path, "a.txt", 10);
     // A message queued for the next dispatch is superseded by the cancel.
     await ok(r.call("thread_send", { thread_id: "t1", text: "later" }));
-    const res = await ok(r.call("thread_cancel", { thread_id: "t1", reason: "not needed", event_ids: [r.notice] }));
-    expect(res).toEqual({ thread_id: "t1", state: "cancelled", unacked: [r.operator], replayed: false });
+    const res = await ok(r.call("thread_cancel", { thread_id: "t1", reason: "not needed" }));
+    expect(res).toEqual({ thread_id: "t1", state: "cancelled", replayed: false });
     expect(r.s.state("t1")).toMatchObject({ state: "cancelled", state_cause: "coordinator" });
     await r.settle();
     const runs = r.s.db.prepare("SELECT run_state, end_cause FROM thread_runs WHERE thread_id = 't1'").all();

@@ -3,21 +3,20 @@
 
 import type { DeliveredEvent } from "../run.ts";
 
-/** At most this many ids are named; the rest are counted. */
+/** At most this many operator ids are named; the rest are counted. */
 export const NUDGE_MAX_IDS = 20;
 
-export type NudgeInput =
-  { role: "thread" } | { role: "coordinator"; unacked: readonly string[]; delivered: readonly DeliveredEvent[] };
+export type NudgeInput = { role: "thread" } | { role: "coordinator"; delivered: readonly DeliveredEvent[] };
 
 export function nudgeText(i: NudgeInput): string {
   if (i.role === "thread") {
     return "pp: this run has no accepted report yet. End it with one report call (done, failed, waiting or checkpoint).";
   }
-  const operator = new Set(i.delivered.filter((d) => d.origin === "operator").map((d) => d.event_id));
-  const named = i.unacked.slice(0, NUDGE_MAX_IDS).map((id) => (operator.has(id) ? `${id} (operator)` : id));
-  const more = i.unacked.length > NUDGE_MAX_IDS ? ` and ${i.unacked.length - NUDGE_MAX_IDS} more` : "";
-  return (
-    `pp: delivered events not acked yet: ${named.join(", ")}${more}. Ack each before the run ends; ` +
-    "an operator event only with reply."
-  );
+  const operator = i.delivered.filter((d) => d.origin === "operator").map((d) => d.event_id);
+  const named = operator.slice(0, NUDGE_MAX_IDS).join(", ");
+  const more = operator.length > NUDGE_MAX_IDS ? ` and ${operator.length - NUDGE_MAX_IDS} more` : "";
+  return operator.length === 0
+    ? "pp: this run has not ended yet. End it with reply or no_reply_needed; either acks every delivered event."
+    : `pp: this run has not ended yet. The operator wrote (${named}${more}): end it with reply, which acks every ` +
+        "delivered event.";
 }

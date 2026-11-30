@@ -10,8 +10,7 @@ import { clearProjectFault } from "../src/mode/fault.ts";
 import { type CoordHarness, startCoordinator } from "./coord-harness.ts";
 import { trials } from "./fs-trials.ts";
 
-const reply = (id: string): Step =>
-  terminal("reply", { event_ids: "$delivered", text: `answer ${id}`, kind: "info" }, id);
+const reply = (id: string): Step => terminal("reply", { text: `answer ${id}`, kind: "info" }, id);
 const faultPosts = (h: CoordHarness) => h.posts().filter((p) => /provider keeps failing|works again/.test(p.text));
 const fault = (h: CoordHarness) =>
   h.db.prepare("SELECT fault_class AS c, coord_mode AS m FROM project").get() as { c: string | null; m: string };

@@ -30,7 +30,6 @@
           "name": "reply",
           "id": "c-reply-started",
           "args": {
-            "event_ids": "$delivered",
             "text": "Started t1 to collect the TODOs.",
             "kind": "info"
           }
@@ -50,7 +49,6 @@
           "name": "reply",
           "id": "c-reply-done",
           "args": {
-            "event_ids": "$delivered",
             "text": "t1 is done: the TODOs are in todos.md.",
             "kind": "outcome",
             "refs": {

@@ -15,7 +15,7 @@ describe("projectd runs the coordinator", () => {
   it("message.send → coordinator reply → replies.pull; status idle; clean stop", { timeout: 60_000 }, async () => {
     const project = createTestProject(tempDir("pp-coordd-"));
     project.writeScript("coordinator", {
-      steps: [terminal("reply", { event_ids: "$delivered", text: "hello operator", kind: "info" }, "r0")],
+      steps: [terminal("reply", { text: "hello operator", kind: "info" }, "r0")],
     });
     const env = project.env;
     const child = spawn(process.execPath, [inject("projectdBin"), "--project", project.projectId], {

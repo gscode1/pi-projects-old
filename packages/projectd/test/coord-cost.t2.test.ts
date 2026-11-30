@@ -21,7 +21,7 @@ const turn = (id: string, cost: number): Step =>
   // Paced, so a turn takes about half a second as a provider call does: projectd's abort lands between two turns.
   tool("thread_list", {}, id, { usage: { input: 10, output: 5, cost }, tps: 20, thinking: "hm ".repeat(12) });
 const reply = (id: string, cost: number): Step =>
-  terminal("reply", { event_ids: "$delivered", text: `answer ${id}`, kind: "info" }, id, {
+  terminal("reply", { text: `answer ${id}`, kind: "info" }, id, {
     usage: { input: 10, output: 5, cost },
   });
 

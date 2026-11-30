@@ -69,7 +69,7 @@ function setup(text = "fix it and create PRs") {
 
 const code = (r: RequestOutcome) => (r.ok ? "ok" : r.e.code);
 const reply = (t: ReturnType<typeof setup>, o: Record<string, unknown>) =>
-  t.call("reply", { event_ids: [t.op], text: "result", kind: "outcome", refs: { thread_ids: ["t1"] }, ...o });
+  t.call("reply", { text: "result", kind: "outcome", refs: { thread_ids: ["t1"] }, ...o });
 const status = (t: ReturnType<typeof setup>) =>
   (t.s.db.prepare("SELECT status FROM requests WHERE event_id = ?").get(t.op) as { status: string }).status;
 
@@ -133,14 +133,14 @@ describe("settle predicate and the terminal tools (D273 rules 2-3)", () => {
   it("no_reply_needed and an info reply are refused with E_UNSETTLED, quoting the operator", () => {
     const t = setup();
     t.link(1, "done");
-    const r = t.call("reply", { event_ids: [t.op], text: "ok", kind: "info" });
+    const r = t.call("reply", { text: "ok", kind: "info" });
     expect(r).toMatchObject({
       ok: false,
       e: { code: "E_UNSETTLED", message: expect.stringContaining("fix it and create PRs") },
     });
     expect(t.s.event(t.op).status).toBe("delivered");
     expect(t.s.outMessages()).toEqual([]);
-    expect(code(t.call("no_reply_needed", { event_ids: [t.notice], reason: "r" }))).toBe("E_UNSETTLED");
+    expect(code(t.call("no_reply_needed", {}))).toBe("E_NEEDS_REPLY");
   });
 
   it("an outcome naming the threads must mark every item; a done mark needs its evidence", () => {
@@ -182,7 +182,6 @@ describe("settle predicate and the terminal tools (D273 rules 2-3)", () => {
     expect(status(t)).toBe("open");
     // The question to the operator first (both are terminal and may share a batch), then the outcome (D287).
     const q = t.call("reply", {
-      event_ids: [t.op],
       text: "Run pp deliver t1, then open the PR. Done?",
       kind: "question",
     });
@@ -196,8 +195,8 @@ describe("settle predicate and the terminal tools (D273 rules 2-3)", () => {
   it("a question covers the request until the operator's next message (D287)", () => {
     const t = setup();
     t.link(1, "done");
-    expect(code(t.call("reply", { event_ids: [t.op], text: "Which repo?", kind: "info" }))).toBe("E_UNSETTLED");
-    const q = t.call("reply", { event_ids: [t.op], text: "Which repo?", kind: "question" });
+    expect(code(t.call("reply", { text: "Which repo?", kind: "info" }))).toBe("E_UNSETTLED");
+    const q = t.call("reply", { text: "Which repo?", kind: "question" });
     expect(code(q)).toBe("ok");
     const asked = (
       t.s.db.prepare("SELECT asked_msg_id AS a FROM requests WHERE event_id = ?").get(t.op) as { a: string | null }
@@ -300,7 +299,7 @@ describe("settle predicate and the terminal tools (D273 rules 2-3)", () => {
     const t = setup();
     t.link(1, "done");
     for (const r of [
-      t.call("reply", { event_ids: [t.op], text: "x", kind: "ack" }),
+      t.call("reply", { text: "x", kind: "ack" }),
       reply(t, { outcomes: [{ item: 1, state: "not_done", note: "gap" }] }),
     ]) {
       expect(code(r)).toBe("E_UNSETTLED");
@@ -336,7 +335,6 @@ describe("a question restarts a waiting thread's escalation, once per ticket (D2
     const ask = () =>
       code(
         t.call("reply", {
-          event_ids: [t.op],
           text: `Which repo? ${++n}`,
           kind: "question",
           refs: { thread_ids: ["t1"] },
@@ -374,7 +372,7 @@ describe("a question restarts a waiting thread's escalation, once per ticket (D2
     const t = setup();
     const w = waiting(t);
     w.ticket("k1");
-    expect(code(t.call("reply", { event_ids: [t.op], text: "Which repo?", kind: "question" }))).toBe("ok");
+    expect(code(t.call("reply", { text: "Which repo?", kind: "question" }))).toBe("ok");
     expect(w.expiry()).toBe(w.now + 5 * MIN);
     expect(w.ask()).toBe("ok");
     t.s.clock.advance(10 * MIN);

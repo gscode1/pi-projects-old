@@ -170,7 +170,7 @@ async function fauxLoop() {
   expectThat(exec("git", ["init", "-q"], env, repo).status === 0, "git init");
   const reply = (id, text) => ({
     kind: "tools",
-    calls: [{ name: "reply", args: { event_ids: "$delivered", text, kind: "info" }, id }],
+    calls: [{ name: "reply", args: { text, kind: "info" }, id }],
   });
   writeFileSync(
     join(fauxDir, "coordinator.json"),
@@ -260,7 +260,7 @@ async function upgradeSmoke() {
   };
   const reply = (id, text) => ({
     kind: "tools",
-    calls: [{ name: "reply", args: { event_ids: "$delivered", text, kind: "info" }, id }],
+    calls: [{ name: "reply", args: { text, kind: "info" }, id }],
   });
   expectThat(exec("git", ["init", "-q"], env, repo).status === 0, "upgrade: git init");
   writeFileSync(

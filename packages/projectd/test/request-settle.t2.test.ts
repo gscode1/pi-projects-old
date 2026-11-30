@@ -80,16 +80,12 @@ describe("operator requests settle (D273)", () => {
               },
               "s1",
             ),
-            terminal("reply", { event_ids: "$delivered", text: "Started t1.", kind: "info" }, "r0"),
+            terminal("reply", { text: "Started t1.", kind: "info" }, "r0"),
             // The done hint arrives; the old behaviour acked it and went idle.
-            terminal("no_reply_needed", { event_ids: "$delivered", reason: "noted" }, "n1"),
+            terminal("no_reply_needed", {}, "n1"),
             text("nothing more to do"),
-            tool(
-              "thread_start",
-              { event_ids: "$delivered", title: "Open the PRs", type: "readonly", follows: "t1", brief: "Open them." },
-              "s2",
-            ),
-            terminal("reply", { event_ids: "$delivered", text: "t1 is done; t2 is on the PRs.", kind: "info" }, "r1"),
+            tool("thread_start", { title: "Open the PRs", type: "readonly", follows: "t1", brief: "Open them." }, "s2"),
+            terminal("reply", { text: "t1 is done; t2 is on the PRs.", kind: "info" }, "r1"),
           ],
         },
         "",
@@ -134,12 +130,11 @@ describe("operator requests settle (D273)", () => {
               { title: "Fix the parser", type: "readonly", brief: "Fix it.", outcomes: ["fixed", "PRs open"] },
               "s1",
             ),
-            terminal("reply", { event_ids: "$delivered", text: "Started t1.", kind: "info" }, "r0"),
+            terminal("reply", { text: "Started t1.", kind: "info" }, "r0"),
             batch([
               terminal(
                 "reply",
                 {
-                  event_ids: "$delivered",
                   text: "Open the pull requests yourself, then answer: 1. done (recommended) 2. drop it",
                   kind: "question",
                 },
@@ -148,7 +143,6 @@ describe("operator requests settle (D273)", () => {
               terminal(
                 "reply",
                 {
-                  event_ids: "$delivered",
                   text: "1 of 2 done: fixed. Not done: the pull requests.",
                   kind: "outcome",
                   refs: { thread_ids: ["t1"] },
@@ -199,11 +193,10 @@ describe("operator requests settle (D273)", () => {
               { title: "Fix the parser", type: "code", brief: "Fix it and open a PR.", outcomes: ["fixed", "PR open"] },
               "s1",
             ),
-            terminal("reply", { event_ids: "$delivered", text: "Started t1.", kind: "info" }, "r0"),
+            terminal("reply", { text: "Started t1.", kind: "info" }, "r0"),
             terminal(
               "reply",
               {
-                event_ids: "$delivered",
                 text: "Both done.",
                 kind: "outcome",
                 refs: { thread_ids: ["t1"] },

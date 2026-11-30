@@ -6,7 +6,7 @@ import { describe, expect, it } from "vitest";
 import { addHint, type DigestLimits } from "../src/inbox/digest.ts";
 import { startCoordinator } from "./coord-harness.ts";
 
-const ack = (id: string) => terminal("no_reply_needed", { event_ids: "$delivered", reason: "noted" }, id);
+const ack = (id: string) => terminal("no_reply_needed", {}, id);
 
 describe("coordinator: digest flush (01 §5.3)", () => {
   it("hints wait for the window, then one digest wakes the coordinator and is acked", { timeout: 60_000 }, async () => {

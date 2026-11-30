@@ -250,7 +250,7 @@ describe("pp stats (06 §3.1)", () => {
     });
     expect(s["M-RC1"].thread).toMatchObject({ runs: 1, nudged: 1, reprompted: 0, failed_after_reprompt: 0 });
     expect(s["M-DEAD"]).toEqual({ dead: 1, per_100_runs: 33.3 });
-    expect(s["M-RC2"]).toMatchObject({ terminal_reject: 1, e_needs_reply: 1, e_stale_run: 0, e_not_delivered: 0 });
+    expect(s["M-RC2"]).toMatchObject({ terminal_reject: 1, e_needs_reply: 1, e_stale_run: 0 });
     expect(s["M-COST"]).toMatchObject({ usd: 4, input_tokens: 200, output_tokens: 40, cap_hits: 1 });
     expect(s["M-TURN"]).toEqual({ thread_turns_per_run: 2, thread_done_wall_ms_p50: 10_000 });
   });

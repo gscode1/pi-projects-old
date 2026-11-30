@@ -1,5 +1,5 @@
 // `thread_restart` (01 T17; a failed thread is refused, D293) and `thread_cancel` (T24), each one "DB tool call"
-// transaction (02 §7.1) with its operation row and acks, and the T27 close body that `pp thread close` runs; what must
+// transaction (02 §7.1) with its operation row, and the T27 close body that `pp thread close` runs; what must
 // wait for the commit (a child's end, the snapshot after its reap, D67; the worktree removal) runs afterwards.
 
 import { PpError, type ToolArgs } from "@pp/protocol";
@@ -9,7 +9,7 @@ import { getThread, type ThreadRow, transitionThread } from "../../thread/state.
 import { hasOpenRun, workspaceRow } from "../../workspace/rows.ts";
 import type { Db } from "../../store/db.ts";
 import type { ToolRun } from "../tools.ts";
-import { ack, ackAgain, background, checkAcks, inboxCtx, opCall, type ThreadToolsEnv } from "./env.ts";
+import { background, opCall, type ThreadToolsEnv } from "./env.ts";
 
 function threadOf(db: Db, threadId: string): ThreadRow {
   const t = getThread(db, threadId);
@@ -26,9 +26,7 @@ export function threadRestartHandler(env: ThreadToolsEnv) {
   return (raw: Readonly<Record<string, unknown>>, run: ToolRun): unknown => {
     const args = raw as ToolArgs<"thread_restart">;
     const out = env.txns.tx("tool_call", (db) => {
-      const ctx = inboxCtx(env, db);
       const r = env.ops.runDb(db, opCall("thread_restart", raw, run), (opId) => {
-        checkAcks(db, run, "thread_restart", args.event_ids);
         const t = threadOf(db, args.thread_id);
         if (t.state === "failed") {
           throw new PpError(
@@ -54,11 +52,9 @@ export function threadRestartHandler(env: ThreadToolsEnv) {
           opId,
           detail: { reason: args.reason, from: t.state },
         });
-        const unacked = ack(ctx, run, "thread_restart", args.event_ids, opId);
-        return { thread_id: t.id, state: "ready" as const, unacked };
+        return { thread_id: t.id, state: "ready" as const };
       });
-      if (!r.replayed) return { ...r.result, replayed: false };
-      return { ...r.result, unacked: ackAgain(ctx, run, "thread_restart", args.event_ids, r.opId), replayed: true };
+      return { ...r.result, replayed: r.replayed };
     });
     if (!out.replayed) env.threads()?.kick();
     return out;
@@ -119,11 +115,8 @@ export function threadCancelHandler(env: ThreadToolsEnv) {
     const args = raw as ToolArgs<"thread_cancel">;
     let endChild: (() => Promise<void>) | undefined;
     const out = env.txns.tx("tool_call", (db) => {
-      const ctx = inboxCtx(env, db);
       const r = env.ops.runDb(db, opCall("thread_cancel", raw, run), (opId) => {
-        checkAcks(db, run, "thread_cancel", args.event_ids);
         const t = threadOf(db, args.thread_id);
-        let unacked: string[] = [];
         endChild = cancelThreadTx(env, db, t, "coordinator", () => {
           writeAudit(db, env.clock, {
             actor: "coordinator",
@@ -133,12 +126,10 @@ export function threadCancelHandler(env: ThreadToolsEnv) {
             opId,
             detail: { reason: args.reason, from: t.state },
           });
-          unacked = ack(ctx, run, "thread_cancel", args.event_ids, opId);
         });
-        return { thread_id: t.id, state: "cancelled" as const, unacked };
+        return { thread_id: t.id, state: "cancelled" as const };
       });
-      if (!r.replayed) return { ...r.result, replayed: false };
-      return { ...r.result, unacked: ackAgain(ctx, run, "thread_cancel", args.event_ids, r.opId), replayed: true };
+      return { ...r.result, replayed: r.replayed };
     });
     if (!out.replayed) {
       const tid = out.thread_id;

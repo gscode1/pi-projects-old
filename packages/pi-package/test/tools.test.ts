@@ -20,7 +20,6 @@ import { startPackage } from "../src/index.ts";
 import type { ToolDetails } from "../src/tools/index.ts";
 
 const E1 = `01J${"A".repeat(23)}`;
-const E2 = `01J${"B".repeat(23)}`;
 
 const BASE: Omit<WelcomePayload, "role" | "tool_names"> = {
   proto: "1.0",
@@ -143,7 +142,7 @@ describe("forwarding (04 §1.1, §2)", () => {
     const s = await boot(welcomeFor("coordinator"), () => ({
       e: errorBody("E_NEEDS_REPLY", `event ${E1} is from the operator; use reply`),
     }));
-    const res = await s.call("no_reply_needed", { event_ids: [E1], reason: "noise" });
+    const res = await s.call("no_reply_needed", {});
     expect(res.isError).toBe(true);
     expect(res.terminate).toBeUndefined();
     expect(text(res)).toBe(`E_NEEDS_REPLY: event ${E1} is from the operator; use reply`);
@@ -160,51 +159,12 @@ describe("forwarding (04 §1.1, §2)", () => {
     expect((await s.call("ask_coordinator", { question: "q?" })).terminate).toBeUndefined();
   });
 
-  it("an ack-taking result narrows the run's unacked ids; a non-ack result leaves them", async () => {
-    const s = await boot(welcomeFor("coordinator"), (m) =>
-      m === "thread_start"
-        ? {
-            r: {
-              thread_id: "t1",
-              state: "queued",
-              unacked: [E1],
-              workspace: {
-                kind: "none",
-                status: "active",
-                base_dirty: false,
-                dirty_count: 0,
-                includes_uncommitted: false,
-              },
-              replayed: false,
-            },
-          }
-        : m === "reply"
-          ? { r: { message_id: E2, unacked: [], replayed: false } }
-          : { r: { threads: [], replayed: false } },
-    );
-    s.ctx.run.start({
-      run_gen: 2,
-      delivered: [
-        { event_id: E1, origin: "operator" },
-        { event_id: E2, origin: "thread" },
-      ],
-    });
-    await s.call("thread_start", { event_ids: [E2], title: "Fix CI", type: "readonly", brief: "b" });
-    expect(s.ctx.run.unacked).toEqual([E1]);
-    await s.call("thread_list", {});
-    expect(s.ctx.run.unacked).toEqual([E1]);
-    const res = await s.call("reply", { event_ids: [E1], text: "done", kind: "outcome" });
-    expect(res.terminate).toBe(true);
-    expect(s.ctx.run.unacked).toEqual([]);
-  });
-
-  it("a result that fails its schema becomes E_INTERNAL and leaves unacked alone", async () => {
-    const s = await boot(welcomeFor("coordinator"), () => ({ r: { message_id: E1, replayed: false } }));
+  it("a result that fails its schema becomes E_INTERNAL", async () => {
+    const s = await boot(welcomeFor("coordinator"), () => ({ r: { replayed: false } }));
     s.ctx.run.start({ run_gen: 1, delivered: [{ event_id: E1, origin: "operator" }] });
-    const res = await s.call("reply", { event_ids: [E1], text: "x", kind: "info" });
+    const res = await s.call("reply", { text: "x", kind: "info" });
     expect(res.isError).toBe(true);
     expect(text(res)).toBe("E_INTERNAL: projectd returned an invalid reply result");
-    expect(s.ctx.run.unacked).toEqual([E1]);
   });
 
   it("uses the per-method timeout from welcome.limits and maps no answer to E_UNAVAILABLE", async () => {

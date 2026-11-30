@@ -1,6 +1,6 @@
 import { PpError } from "@pp/protocol";
 import { describe, expect, it } from "vitest";
-import { ackEvents } from "../src/inbox/acks.ts";
+import { ackAllDelivered } from "../src/inbox/acks.ts";
 import { commitDispatch } from "../src/inbox/dispatch.ts";
 import { acceptOperatorMessage } from "../src/inbox/events.ts";
 import { requeueOpenDispatches } from "../src/inbox/settle.ts";
@@ -107,8 +107,8 @@ describe("DB operations: replay, conflict, rollback (02 §2, D28)", () => {
     expect(caught(() => s.ops.runDb(s.db, call("report", { kind: "done", summary: "b" }), () => ({}))).code).toBe(
       "E_CONFLICT",
     );
-    const r1 = s.ops.runDb(s.db, call("reply", { event_ids: ["E"], text: "one", kind: "info" }), () => ({}));
-    const r2 = s.ops.runDb(s.db, call("reply", { event_ids: ["E"], text: "two", kind: "info" }), () => ({}));
+    const r1 = s.ops.runDb(s.db, call("reply", { text: "one", kind: "info" }), () => ({}));
+    const r2 = s.ops.runDb(s.db, call("reply", { text: "two", kind: "info" }), () => ({}));
     expect(r2.opId).not.toBe(r1.opId);
     s.ops.runDb(s.db, call("thread_start", { title: "Fix bug", type: "code", brief: "x" }), () => ({}));
     expect(
@@ -141,27 +141,23 @@ describe("DB operations: replay, conflict, rollback (02 §2, D28)", () => {
     const b = acceptOperatorMessage(s.ctx, { channel: "cli", externalId: "c2", text: "and this" }).eventId;
     const reply = (dispatchId: string, scope: string) =>
       s.txns.tx("reply", (db) =>
-        s.ops.runDb(
-          db,
-          { ...call("reply", { event_ids: [a], text: "hello", kind: "info" }, scope), dispatchId },
-          (opId) => {
-            const ack = ackEvents(s.ctx, { dispatchId, tool: "reply", eventIds: [a], opId });
-            const id = s.ids();
-            db.prepare(
-              `INSERT INTO messages (id, dir, channel, author, kind, text, op_id, created_at)
+        s.ops.runDb(db, { ...call("reply", { text: "hello", kind: "info" }, scope), dispatchId }, (opId) => {
+          const acked = ackAllDelivered(s.ctx, dispatchId, opId);
+          const id = s.ids();
+          db.prepare(
+            `INSERT INTO messages (id, dir, channel, author, kind, text, op_id, created_at)
                VALUES (?, 'out', 'cli', 'coordinator', 'info', 'hello', ?, ?)`,
-            ).run(id, opId, s.clock.wallMs());
-            return { message_id: id, unacked: ack.unacked };
-          },
-        ),
+          ).run(id, opId, s.clock.wallMs());
+          return { message_id: id, acked };
+        }),
       );
     const d1 = s.txns.tx("dispatch", () =>
-      commitDispatch(s.ctx, { owner: "coordinator", threadRunId: s.coordRun, mode: "initial", eventIds: [a, b] }),
+      commitDispatch(s.ctx, { owner: "coordinator", threadRunId: s.coordRun, mode: "initial", eventIds: [a] }),
     );
     const first = reply(d1.dispatchId, d1.scopeEventId);
-    expect(first.result.unacked).toEqual([b]);
-    // projectd restarts: the open dispatch is settled as `restart`; only the unacked id goes back to queued.
-    expect(requeueOpenDispatches(s.ctx, 5)).toEqual([b]);
+    expect(first.result.acked).toEqual([a]);
+    // projectd restarts: the open dispatch is settled as `restart`; its acked event stays acked.
+    expect(requeueOpenDispatches(s.ctx, 5)).toEqual([]);
     s.db.prepare(`UPDATE thread_runs SET run_state = 'settled' WHERE id = ?`).run(s.coordRun);
     const d2 = s.txns.tx("dispatch", () =>
       commitDispatch(s.ctx, {

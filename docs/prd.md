@@ -57,7 +57,7 @@ One vocabulary for the whole doc set. The full tables are [01 §0](design/01-run
 | **report** | A thread's run-end statement: `report(kind ∈ waiting, done, failed, checkpoint)` |
 | **checkpoint** | The last accepted report + HEAD sha + session entry id, stored by projectd |
 | **terminal tool** | Thread `report`; coordinator `reply`, `no_reply_needed`. Ends the run |
-| **ack** | A coordinator tool's `event_ids` argument; accepted only for ids delivered in the current run. An operator message is acked only by `reply` (D17, D287) |
+| **ack** | A delivered event marked handled. The run's accepted terminal tool acks every event it delivered (the coordinator's `reply` or `no_reply_needed`, a thread's `report`); an operator message needs `reply` in its run (D17, D303) |
 | **action** | A projectd operation on one child, run by that child's actor: admit, spawn, dispatch, `stop_run`, kill, reap, checkpoint steer |
 | **active time** | Time a thread spends in `running` or `stalled`. Drives deadlines, so waits pause them |
 | **project fault** | A project-wide start blocker (auth, model, config, extension, provider down). Pauses dispatch; burns no thread budget |
@@ -231,11 +231,11 @@ Rules in [03 §6.2-§6.4](design/03-process-security.md):
   `waiting_coordinator` entry, `done`, `failed`, a projectd card or a deadline extension; otherwise after a 5 min
   window or 10 hints. A `waiting_coordinator` expiry starts when its digest is dispatched
   ([01 §5.3](design/01-runtime.md)).
-- Membership is atomic, and acks are accepted only for ids delivered in the current run ([02 §1.2](design/02-store.md)).
+- Membership is atomic, and a run's terminal tool acks every event the run delivered ([02 §1.2](design/02-store.md), D303).
 - The **catch-up summary** is the operator-facing batch: daily, and on the first operator message after ≥ 1 h of
   silence.
-- Every operator message needs `reply`. `no_reply_needed` and the `thread_*` tools may ack only
-  internal events; listing an operator message in them is rejected (`E_NEEDS_REPLY`, D17). There is **no reply suppression in code** (D1); "report only what changed and matters" is
+- Every operator message needs `reply`: `no_reply_needed` is rejected in a run whose operator message has no reply
+  (`E_NEEDS_REPLY`, D17, D303). There is **no reply suppression in code** (D1); "report only what changed and matters" is
   guidance. `reply(kind ∈ outcome, info, question, ack)` labels each reply (D48). No presence or away mode in v1 (D2).
 
 ### 3.7 Decisions
@@ -419,16 +419,16 @@ Owned by [03 §2.1, §4](design/03-process-security.md) (D6, D35, D38):
 
 Owned by [01 §4](design/01-runtime.md):
 
-- **Thread:** a run must end with an accepted `report`. **Coordinator:** every event delivered in the run must be
-  acked by a visible action (`reply`, `no_reply_needed`, or `thread_start/send/restart/cancel` with `event_ids`).
-  Operator events are acked **only** by `reply`; any other tool that lists
-  one is rejected (`E_NEEDS_REPLY`), so no operator message can be acked without a visible answer (D17).
+- **Thread:** a run must end with an accepted `report`. **Coordinator:** a run must end with a visible action,
+  `reply` or `no_reply_needed`, which acks every event the run delivered (D303). A run that delivered an operator
+  message must end with `reply` (`no_reply_needed` is rejected, `E_NEEDS_REPLY`), so no operator message can be
+  acked without a visible answer (D17).
 - **Batch rule (D21):** a terminal tool must be alone in its batch (several coordinator terminal tools may share
   one). The package blocks siblings and any later call; projectd rejects late role calls with `E_STALE_RUN`.
 - **Check in projectd** on `agent_settled`; the in-child `agent_before_settle` nudge (one appended message per run,
-  fired while delivered ids are unacked) is help, not authority. Threads then get one re-prompt; the coordinator gets
-  one in-place re-prompt listing the unacked ids, and a second consecutive miss is a coordinator failure (rotate,
-  redeliver only the unacked ids, notify the operator if one of them is an operator message) (D16).
+  fired while no visible action was accepted) is help, not authority. Threads then get one re-prompt; the coordinator
+  gets one in-place re-prompt listing the run's events, and a second consecutive miss is a coordinator failure
+  (rotate, redeliver the unacked events, notify the operator if one of them is an operator message) (D16).
 - **Idempotency** ([02 §2](design/02-store.md)): each tool call has a per-tool identity in its scope; an identical
   repeat runs once and returns the first result, a different call with the same identity gets `E_CONFLICT`.
   Redelivery prompts list "actions already taken for this event".

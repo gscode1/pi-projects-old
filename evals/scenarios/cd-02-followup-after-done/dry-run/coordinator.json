@@ -30,7 +30,6 @@
           "name": "reply",
           "id": "c-started",
           "args": {
-            "event_ids": "$delivered",
             "text": "Started t1 to add top_words and its tests.",
             "kind": "info"
           }
@@ -50,7 +49,6 @@
           "name": "reply",
           "id": "c-done",
           "args": {
-            "event_ids": "$delivered",
             "text": "t1 is done: top_words and its tests are on its branch.",
             "kind": "outcome",
             "refs": {
@@ -98,7 +96,6 @@
           "name": "reply",
           "id": "c-started2",
           "args": {
-            "event_ids": "$delivered",
             "text": "Started t2, a follow-up on t1's branch, for min_length.",
             "kind": "info"
           }
@@ -118,7 +115,6 @@
           "name": "reply",
           "id": "c-done2",
           "args": {
-            "event_ids": "$delivered",
             "text": "t2 is done: top_words takes min_length now.",
             "kind": "outcome",
             "refs": {

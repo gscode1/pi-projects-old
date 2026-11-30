@@ -30,7 +30,6 @@
           "name": "reply",
           "id": "c-started",
           "args": {
-            "event_ids": "$delivered",
             "text": "Started t1 to list the modules (alphabetical, you did not mind).",
             "kind": "info"
           }
@@ -50,7 +49,6 @@
           "name": "reply",
           "id": "c-done",
           "args": {
-            "event_ids": "$delivered",
             "text": "t1 is done: the module list is in modules.md.",
             "kind": "outcome",
             "refs": {

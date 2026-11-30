@@ -51,7 +51,7 @@ async function operator(operatorScript: { steps: unknown[] }): Promise<Operator>
     join(s.fauxDir, "coordinator.json"),
     JSON.stringify({
       steps: Array.from({ length: 8 }, (_, i) =>
-        terminal("reply", { event_ids: "$delivered", text: `hello operator ${i}`, kind: "info" }, `r${i}`),
+        terminal("reply", { text: `hello operator ${i}`, kind: "info" }, `r${i}`),
       ),
     }),
   );

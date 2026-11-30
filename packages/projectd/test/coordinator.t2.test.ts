@@ -1,9 +1,9 @@
 // M3-7 (T2): the coordinator loop with a real pi 1.7.0 coordinator over pp-faux (plan §4 M3-7 acceptance): an operator
 // message gets an acked `reply` 20/20 (M-G4a); operator messages queued during a run are answered in one run (D62);
-// FS-14 (`thread_start` listing an operator id → `E_NEEDS_REPLY`, nudge, `reply`); FS-13 (K4b in-place re-prompt,
-// then K6 rotation, only unacked ids redelivered); a provider error stop is K8, not a failure (D64).
+// FS-14 (`no_reply_needed` in a run with an operator message → `E_NEEDS_REPLY`, nudge, `reply`); FS-13 (K4b in-place
+// re-prompt, then K6 rotation and one-event redelivery); a provider error stop is K8, not a failure (D64).
 
-import { error, slow, type Step, terminal, text, tool } from "@pp/faux/script";
+import { error, slow, type Step, terminal, text } from "@pp/faux/script";
 import { readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -12,8 +12,7 @@ import { promptStamp } from "../src/prompts/index.ts";
 import { readRunStamp } from "../src/trace/stamp.ts";
 import { type CoordHarness, startCoordinator } from "./coord-harness.ts";
 
-const reply = (id: string, ids: string | string[] = "$delivered", t = `answer ${id}`): Step =>
-  terminal("reply", { event_ids: ids, text: t, kind: "info" }, id);
+const reply = (id: string, t = `answer ${id}`): Step => terminal("reply", { text: t, kind: "info" }, id);
 
 const failures = (h: CoordHarness) => h.db.prepare("SELECT cause, dispatch_id FROM coord_failures").all();
 const runs = (h: CoordHarness) =>
@@ -70,7 +69,7 @@ describe("coordinator: operator message → acked reply", () => {
     { timeout: 60_000 },
     async () => {
       const h = await startCoordinator({
-        steps: [slow(20, reply("r0", "$delivered", "a deliberately long answer ".repeat(6))), reply("r1")],
+        steps: [slow(20, reply("r0", "a deliberately long answer ".repeat(6))), reply("r1")],
       });
       const a = h.send("first");
       await h.until(() => h.state() === "streaming", "first run streaming");
@@ -111,36 +110,40 @@ describe("coordinator: run stamp (04 §7.3, D213)", () => {
 });
 
 describe("run-end contract (01 §4)", () => {
-  it("FS-14: thread_start listing an operator id → E_NEEDS_REPLY, nudge, then reply", { timeout: 60_000 }, async () => {
-    const h = await startCoordinator({
-      steps: [
-        tool("thread_start", { event_ids: "$delivered", title: "Look into it", type: "readonly", brief: "b" }, "ts"),
-        text("I started a thread."),
-        reply("r0"),
-      ],
-    });
-    const ev = h.send("please look into it");
-    await h.until(() => h.event(ev).status === "acked" && h.state() === "idle", "reply after nudge");
-    // In-run: rejected with E_NEEDS_REPLY and no operation row; the package nudged once; one dispatch, passed.
-    expect(h.db.prepare("SELECT count(*) AS n FROM operations WHERE tool = 'thread_start'").get()).toEqual({ n: 0 });
-    expect(h.audit("nudge_fired")).toHaveLength(1);
-    expect(h.dispatches().map((d) => d.outcome)).toEqual(["passed"]);
-    expect(h.event(ev).attempts).toBe(0);
-    expect(sessionText(h)).toContain("E_NEEDS_REPLY: operator messages need reply;");
-  });
+  it(
+    "FS-14: no_reply_needed in a run with an operator message → E_NEEDS_REPLY, nudge, then reply",
+    { timeout: 60_000 },
+    async () => {
+      const h = await startCoordinator({
+        steps: [terminal("no_reply_needed", {}, "n0"), text("Nothing to say."), reply("r0")],
+      });
+      const ev = h.send("please look into it");
+      await h.until(() => h.event(ev).status === "acked" && h.state() === "idle", "reply after nudge");
+      // In-run: rejected with E_NEEDS_REPLY and no operation row; the package nudged once; one dispatch, passed.
+      expect(h.db.prepare("SELECT count(*) AS n FROM operations WHERE tool = 'no_reply_needed'").get()).toEqual({
+        n: 0,
+      });
+      expect(h.audit("nudge_fired")).toHaveLength(1);
+      expect(h.dispatches().map((d) => d.outcome)).toEqual(["passed"]);
+      expect(h.event(ev).attempts).toBe(0);
+      expect(sessionText(h)).toContain("E_NEEDS_REPLY: this run delivered operator message(s)");
+    },
+  );
 
   it(
-    "FS-13: K4b re-prompt after a first miss, K6 rotation after the second; only unacked ids redelivered",
+    "FS-13: K4b re-prompt after a first miss, K6 rotation after the second, then one event per run",
     {
       timeout: 90_000,
     },
     async () => {
       const h = await startCoordinator({
         steps: [
-          reply("r0", ["$delivered.0"]), // acks the first message only: run-end miss 1 → K4b
-          text("thinking"), // the re-prompt run ends without an ack (the package nudges once) …
-          text("still thinking"), // … miss 2 → K6: kill, rotate
-          reply("r1"), // the new session answers the unacked one
+          text("thinking"), // no visible action (the package nudges once) …
+          text("still thinking"), // … run-end miss 1 → K4b
+          text("thinking again"), // the re-prompt run ends without one either (nudged once) …
+          text("still thinking again"), // … miss 2 → K6: kill, rotate
+          reply("r1"), // the new session answers, one event per run (D62) …
+          reply("r2"), // … until a run has passed
         ],
       });
       const a = h.send("first");
@@ -149,7 +152,8 @@ describe("run-end contract (01 §4)", () => {
       const d = h.dispatches();
       expect(d.map((x) => [x.mode, x.delivered, x.outcome])).toEqual([
         ["initial", [a, b], "missed"],
-        ["nudge", [b], "missed"],
+        ["nudge", [a, b], "missed"],
+        ["initial", [a], "passed"],
         ["initial", [b], "passed"],
       ]);
       const r = runs(h);
@@ -159,12 +163,11 @@ describe("run-end contract (01 §4)", () => {
       expect(d[1]?.thread_run_id).toBe(r[0]?.id);
       expect(d[2]?.thread_run_id).toBe(r[1]?.id);
       expect(failures(h)).toEqual([{ cause: "run_end_miss", dispatch_id: d[1]?.id }]);
-      // The first dispatch delivered two events (never counted); the re-prompt delivered b alone (counted, D61).
+      // Both missed dispatches delivered two events, so nothing is counted (D61).
       expect(h.event(a)).toMatchObject({ status: "acked", attempts: 0 });
-      expect(h.event(b)).toMatchObject({ status: "acked", attempts: 1 });
+      expect(h.event(b)).toMatchObject({ status: "acked", attempts: 0 });
       const notices = h.posts().filter((p) => p.author === "projectd");
-      expect(notices).toHaveLength(1);
-      expect(notices[0]).toMatchObject({ kind: "notice", event_id: b });
+      expect(notices.map((n) => n.event_id).sort()).toEqual([a, b].sort());
       expect(notices[0]?.text).toMatch(/did not get an answer; retrying/);
       // The rotated session's first prompt carries the K1 handoff.
       const calls = readFileSync(join(h.project.paths.agents, r[1]?.id ?? "", "faux-calls.jsonl"), "utf8");

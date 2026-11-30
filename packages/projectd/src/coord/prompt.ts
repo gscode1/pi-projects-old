@@ -1,7 +1,8 @@
 // The coordinator's stdin prompt for one dispatch (01 §2.1 K3/K4b, 02 §1.1: every prompt is built from inbox events
 // with ids). Each delivered event is one `<event>` block whose attributes come from the store (id, kind, origin,
-// trust: 01 §5.4), so the model can name the ids it acks and tell authority from data. A K4b re-prompt redelivers the
-// unacked events under a header that lists them; the first prompt of a rotated session starts with the K1 handoff.
+// trust: 01 §5.4), so the model can cite ids (memory sources) and tell authority from data. A K4b re-prompt redelivers
+// the events of a run that ended without a visible action; the first prompt of a rotated session starts with the K1
+// handoff.
 
 import { escapeFenceBody } from "@pp/protocol";
 import type { Db } from "../store/db.ts";
@@ -108,9 +109,8 @@ export function renderEvent(e: PromptEvent): string {
         "Your reply is the real answer; do not repeat the template.";
 }
 
-const ACK_RULE =
-  "Ack every id before the run ends: an operator event only with reply, any other event with any visible action " +
-  "that lists it.";
+const END_RULE =
+  "End the run with reply or no_reply_needed; either acks every event delivered in it. An operator message needs reply.";
 
 export interface DispatchPrompt {
   mode: "initial" | "nudge";
@@ -128,8 +128,9 @@ export function renderDispatchPrompt(p: DispatchPrompt): string {
     .map((e) => (e.origin === "operator" ? `${e.id} (operator)` : e.id));
   parts.push(
     p.mode === "nudge"
-      ? `pp: run ${p.runGen} re-delivers events the last run ended without acking: ${ids.join(", ")}. ${ACK_RULE}`
-      : `pp: run ${p.runGen}, ${ids.length} event${ids.length === 1 ? "" : "s"} delivered. ${ACK_RULE}`,
+      ? `pp: run ${p.runGen} re-delivers events the last run ended without reply or no_reply_needed: ` +
+          `${ids.join(", ")}. ${END_RULE}`
+      : `pp: run ${p.runGen}, ${ids.length} event${ids.length === 1 ? "" : "s"} delivered. ${END_RULE}`,
   );
   for (const e of p.events) parts.push(renderEvent(e));
   return parts.join("\n\n");

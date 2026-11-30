@@ -45,19 +45,18 @@ const WORKSPACE: WorkspaceView = { kind: "worktree", status: "active", branch: "
 /** Per tool: the smallest valid args, a full valid args, and a valid result. */
 const EXAMPLES: Record<ToolName, { min: unknown; full: unknown; result: unknown }> = {
   reply: {
-    min: { event_ids: [E1], text: "done", kind: "outcome" },
-    full: { event_ids: [E1, E2], text: "done", kind: "ack", refs: { thread_ids: ["t1"], decision_ids: [E2] } },
-    result: { message_id: E1, unacked: [], replayed: false },
+    min: { text: "done", kind: "outcome" },
+    full: { text: "done", kind: "ack", refs: { thread_ids: ["t1"], decision_ids: [E2] } },
+    result: { message_id: E1, replayed: false },
   },
   no_reply_needed: {
-    min: { event_ids: [E1], reason: "noise" },
-    full: { event_ids: [E1], reason: "noise" },
-    result: { acked: [E1], unacked: [E2], replayed: true },
+    min: {},
+    full: {},
+    result: { replayed: true },
   },
   thread_start: {
     min: { title: "Fix CI", type: "readonly", brief: "look" },
     full: {
-      event_ids: [E1],
       title: "Fix the flaky test",
       type: "code",
       brief: "b",
@@ -68,7 +67,6 @@ const EXAMPLES: Record<ToolName, { min: unknown; full: unknown; result: unknown 
     result: {
       thread_id: "t4",
       state: "queued",
-      unacked: [],
       workspace: {
         kind: "worktree",
         status: "creating",
@@ -82,8 +80,8 @@ const EXAMPLES: Record<ToolName, { min: unknown; full: unknown; result: unknown 
   },
   thread_send: {
     min: { thread_id: "t1", text: "go on" },
-    full: { thread_id: "t1", text: "yes", ticket_id: "tk1", event_ids: [E1] },
-    result: { event_id: E1, thread_state: "ready", unacked: [], replayed: false },
+    full: { thread_id: "t1", text: "yes", ticket_id: "tk1" },
+    result: { event_id: E1, thread_state: "ready", replayed: false },
   },
   thread_read: {
     min: { thread_id: "t1" },
@@ -103,13 +101,13 @@ const EXAMPLES: Record<ToolName, { min: unknown; full: unknown; result: unknown 
   },
   thread_restart: {
     min: { thread_id: "t1", reason: "stuck" },
-    full: { thread_id: "t1", reason: "stuck", event_ids: [E1] },
-    result: { thread_id: "t1", state: "ready", unacked: [], replayed: false },
+    full: { thread_id: "t1", reason: "stuck" },
+    result: { thread_id: "t1", state: "ready", replayed: false },
   },
   thread_cancel: {
     min: { thread_id: "t1", reason: "moot" },
-    full: { thread_id: "t1", reason: "moot", event_ids: [E1] },
-    result: { thread_id: "t1", state: "cancelled", unacked: [E2], replayed: false },
+    full: { thread_id: "t1", reason: "moot" },
+    result: { thread_id: "t1", state: "cancelled", replayed: false },
   },
 
   memory_get: {
@@ -183,14 +181,13 @@ const EXAMPLES: Record<ToolName, { min: unknown; full: unknown; result: unknown 
 
 /** Per tool: args that must fail (bounds, patterns, enums, missing required fields). */
 const INVALID: [ToolName, string, unknown][] = [
-  ["reply", "no event ids", { event_ids: [], text: "x", kind: "info" }],
-  ["reply", "51 event ids", { event_ids: Array(51).fill(E1), text: "x", kind: "info" }],
-  ["reply", "non-ULID event id", { event_ids: ["e1"], text: "x", kind: "info" }],
-  ["reply", "text over 4000", { event_ids: [E1], text: "x".repeat(4001), kind: "info" }],
-  ["reply", "empty text", { event_ids: [E1], text: "", kind: "info" }],
-  ["reply", "unknown kind", { event_ids: [E1], text: "x", kind: "notice" }],
-  ["reply", "unknown refs field", { event_ids: [E1], text: "x", kind: "info", refs: { cards: [] } }],
-  ["no_reply_needed", "reason over 200", { event_ids: [E1], reason: "x".repeat(201) }],
+  ["reply", "event ids (D303)", { event_ids: [E1], text: "x", kind: "info" }],
+  ["reply", "text over 4000", { text: "x".repeat(4001), kind: "info" }],
+  ["reply", "empty text", { text: "", kind: "info" }],
+  ["reply", "unknown kind", { text: "x", kind: "notice" }],
+  ["reply", "unknown refs field", { text: "x", kind: "info", refs: { cards: [] } }],
+  ["no_reply_needed", "a reason (D303)", { reason: "noise" }],
+  ["thread_send", "event ids (D303)", { thread_id: "t1", text: "x", event_ids: [E1] }],
   ["ask_coordinator", "five options", { question: "q", options: ["a", "b", "c", "d", "e"] }],
   ["ask_coordinator", "option over 120", { question: "q", options: ["a", "b".repeat(121)] }],
   ["thread_start", "title under 3", { title: "ab", type: "code", brief: "b" }],
@@ -293,21 +290,10 @@ describe("role tools (04 §1.2, 03 §2.3)", () => {
     expect(TOOL_NAMES.filter((n) => TOOLS[n].terminal).sort()).toEqual(["no_reply_needed", "reply", "report"].sort());
   });
 
-  it("ack-taking tools are the 04 §1.1 list: event_ids in, unacked: string[] in every result", () => {
-    const acking = TOOL_NAMES.filter((n) => TOOLS[n].acks);
-    expect(acking.sort()).toEqual(
-      ["reply", "no_reply_needed", "thread_start", "thread_send", "thread_restart", "thread_cancel"].sort(),
-    );
+  it("no tool takes event ids or returns unacked: a terminal tool acks the whole run (D303)", () => {
     for (const n of TOOL_NAMES) {
-      const { args, result } = TOOLS[n];
-      expect("event_ids" in args.properties, n).toBe(TOOLS[n].acks);
-      expect("unacked" in result.properties, n).toBe(TOOLS[n].acks);
-      if (!TOOLS[n].acks) continue;
-      expect(result.required, n).toContain("unacked");
-      const ok = EXAMPLES[n].result as Record<string, unknown>;
-      const without = omit(ok, "unacked");
-      expect(Value.Check(result, without), `${n} without unacked`).toBe(false);
-      expect(Value.Check(result, { ...ok, unacked: [1] }), `${n} with non-string unacked`).toBe(false);
+      expect("event_ids" in TOOLS[n].args.properties, n).toBe(false);
+      expect("unacked" in TOOLS[n].result.properties, n).toBe(false);
     }
   });
 

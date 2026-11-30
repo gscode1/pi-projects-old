@@ -39,7 +39,7 @@ const BASE: Omit<WelcomePayload, "role" | "tool_names"> = {
 type Handler = (event: Record<string, unknown>, ctx?: unknown) => unknown;
 type Role = "coordinator" | "readonly" | "code";
 
-async function boot(role: Role, unackedAfterAck: string[] = []) {
+async function boot(role: Role) {
   const [childEnd, parentEnd] = duplexPair();
   const handlers = new Map<string, Handler[]>();
   const tools = new Map<string, ToolDefinition>();
@@ -63,7 +63,7 @@ async function boot(role: Role, unackedAfterAck: string[] = []) {
       const r =
         f.m === "report"
           ? { report_id: ULID("R"), accepted: true, replayed: false }
-          : { event_id: ULID("S"), thread_state: "running", unacked: unackedAfterAck, replayed: false };
+          : { event_id: ULID("S"), thread_state: "running", replayed: false };
       parentEnd.write(encodeFrame({ v: 1, id: f.id, t: "res", ok: true, r }));
     }
   });
@@ -271,9 +271,9 @@ describe("hooks in the package", () => {
     expect(await t.evts("run_label")).toEqual([{ kind: "nudge_fired" }, { kind: "nudge_fired" }]);
   });
 
-  it("coordinator nudge fires iff delivered ids are unacked, digest members included", async () => {
-    const [OP, DG, M1] = [ULID("A"), ULID("B"), ULID("C")];
-    const t = await boot("coordinator", [M1]);
+  it("coordinator nudge fires when a run delivered events and has no visible action; it names operator ids", async () => {
+    const [OP, M1] = [ULID("A"), ULID("C")];
+    const t = await boot("coordinator");
     const settle = () => t.emit("agent_before_settle", { entries: [] });
     // Nothing delivered.
     expect(await settle()).toBeUndefined();
@@ -282,22 +282,18 @@ describe("hooks in the package", () => {
       run_gen: 1,
       delivered: [
         { event_id: OP, origin: "operator" },
-        { event_id: DG, origin: "digest" },
         { event_id: M1, origin: "thread" },
       ],
     });
     await t.flush();
-    // An ack-taking tool result narrows the set to the digest member M1.
+    // A non-terminal tool does not end the run (D303).
     await t.tools
       .get("thread_send")
       ?.execute("s", { thread_id: "t1", text: "x" }, undefined, undefined, undefined as never);
-    expect(t.ctx.run.unacked).toEqual([M1]);
     const out = (await settle()) as { entries: { content: string }[] };
-    expect(out.entries[0]?.content).toContain(M1);
-    expect(out.entries[0]?.content).not.toContain(OP);
-    await t.emit("agent_settled", { aborted: false });
-    t.ctx.run.setUnacked([]);
-    expect(await settle()).toBeUndefined();
+    expect(out.entries[0]?.content).toContain(OP);
+    expect(out.entries[0]?.content).toContain("reply");
+    expect(out.entries[0]?.content).not.toContain(M1);
   });
 
   it("coordinator: cancels every compaction and reports it; threads keep pi compaction", async () => {
@@ -317,11 +313,17 @@ describe("hooks in the package", () => {
 
 describe("nudge text", () => {
   it("names operator ids and caps the list", () => {
-    const ids = Array.from({ length: NUDGE_MAX_IDS + 3 }, (_, i) => `e${i}`);
-    const s = nudgeText({ role: "coordinator", unacked: ids, delivered: [{ event_id: "e0", origin: "operator" }] });
-    expect(s).toContain("e0 (operator)");
+    const delivered = Array.from({ length: NUDGE_MAX_IDS + 3 }, (_, i) => ({
+      event_id: `e${i}`,
+      origin: "operator" as const,
+    }));
+    const s = nudgeText({ role: "coordinator", delivered });
+    expect(s).toContain("e0");
     expect(s).toContain("and 3 more");
     expect(s).not.toContain(`e${NUDGE_MAX_IDS}`);
     expect(s.includes("\n")).toBe(false);
+    expect(nudgeText({ role: "coordinator", delivered: [{ event_id: "h1", origin: "thread" }] })).toContain(
+      "no_reply_needed",
+    );
   });
 });

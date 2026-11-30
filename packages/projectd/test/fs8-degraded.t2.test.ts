@@ -10,8 +10,7 @@ import { describe, expect, it } from "vitest";
 import { type CoordHarness, startCoordinator } from "./coord-harness.ts";
 import { trials } from "./fs-trials.ts";
 
-const reply = (id: string): Step =>
-  terminal("reply", { event_ids: "$delivered", text: `answer ${id}`, kind: "info" }, id);
+const reply = (id: string): Step => terminal("reply", { text: `answer ${id}`, kind: "info" }, id);
 /** A coordinator failure on one event: the run ends without an ack twice (K4b, then K6). */
 const miss = (n: number): Step[] => [
   text(`thinking ${n}`),

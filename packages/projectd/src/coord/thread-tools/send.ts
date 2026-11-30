@@ -12,7 +12,7 @@ import type { Db } from "../../store/db.ts";
 import { TERMINAL_STATES, type ThreadState, type TransitionId } from "../../thread/machine.ts";
 import { getThread, type ThreadRow, transitionThread } from "../../thread/state.ts";
 import type { ToolRun } from "../tools.ts";
-import { ack, ackAgain, checkAcks, inboxCtx, opCall, type ThreadToolsEnv } from "./env.ts";
+import { inboxCtx, opCall, type ThreadToolsEnv } from "./env.ts";
 
 /** `waiting_operator` causes whose card alone resolves the wait (01 §1.6, P5). */
 const LIMIT_CAUSES = ["deadline", "thread_cost"];
@@ -39,7 +39,6 @@ export function threadSendHandler(env: ThreadToolsEnv) {
     return env.txns.tx("tool_call", (db) => {
       const ctx = inboxCtx(env, db);
       const r = env.ops.runDb(db, opCall("thread_send", raw, run), (opId) => {
-        checkAcks(db, run, "thread_send", args.event_ids);
         const t = getThread(db, args.thread_id);
         if (t === undefined) throw new PpError("E_NOT_FOUND", `no thread ${args.thread_id}`);
         if (TERMINAL_STATES.includes(t.state)) {
@@ -79,11 +78,9 @@ export function threadSendHandler(env: ThreadToolsEnv) {
         const answersCard = card !== undefined && resolveByCoordinator(ctx, card, { threadId: t.id, seq: t.seq, opId });
         const next = wake(t, answersCard);
         if (next !== undefined) transitionThread(db, env.clock, { threadId: t.id, row: next.row, to: next.to });
-        const unacked = ack(ctx, run, "thread_send", args.event_ids, opId);
-        return { event_id: eventId, thread_state: next?.to ?? t.state, unacked };
+        return { event_id: eventId, thread_state: next?.to ?? t.state };
       });
-      if (!r.replayed) return { ...r.result, replayed: false };
-      return { ...r.result, unacked: ackAgain(ctx, run, "thread_send", args.event_ids, r.opId), replayed: true };
+      return { ...r.result, replayed: r.replayed };
     });
   };
 }

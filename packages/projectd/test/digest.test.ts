@@ -1,7 +1,7 @@
 // M4-6: hints and the digest flush rules (01 §5.3, 02 §1.2; D106-D108), driven by the fake clock.
 
 import { describe, expect, it } from "vitest";
-import { ackEvents } from "../src/inbox/acks.ts";
+import { ackAllDelivered } from "../src/inbox/acks.ts";
 import { commitDispatch, coordinatorDeliverable, selectCoordinatorEvents } from "../src/inbox/dispatch.ts";
 import {
   addHint,
@@ -47,14 +47,10 @@ function dispatch(s: Store, eventIds: string[]) {
   return commitDispatch(s.ctx, { owner: "coordinator", threadRunId: s.coordRun, mode: "initial", eventIds });
 }
 
-function ackAll(s: Store, dispatchId: string, scope: string, ids: string[]) {
+function ackAll(s: Store, dispatchId: string, scope: string) {
   const ops = new Operations({ txns: s.txns, clock: s.clock, ids: s.ids });
-  const opId = ops.runDb(
-    s.db,
-    { scope, tool: "no_reply_needed", args: { ids }, actor: "coordinator" },
-    () => ({}),
-  ).opId;
-  return ackEvents(s.ctx, { dispatchId, tool: "no_reply_needed", eventIds: ids, opId });
+  const opId = ops.runDb(s.db, { scope, tool: "no_reply_needed", args: {}, actor: "coordinator" }, () => ({})).opId;
+  return ackAllDelivered(s.ctx, dispatchId, opId);
 }
 
 function store(): Store {
@@ -189,12 +185,12 @@ describe("one digest (02 §1.2, D106)", () => {
     const a = hint(s);
     const b = hint(s, "x", { flush: "done" });
     const d = dispatch(s, [b.digestId as string]);
-    ackAll(s, d.dispatchId, d.scopeEventId, [a.hintId]);
+    // No terminal tool: the run acks nothing (D303).
     settleDispatch(s.ctx, { dispatchId: d.dispatchId, cause: "run_end_miss", deadAfterAttempts: 5 });
-    expect(s.event(b.hintId).status).toBe("queued");
+    expect([s.event(a.hintId).status, s.event(b.hintId).status]).toEqual(["queued", "queued"]);
     // The member still carries its trigger: it is due again at once.
     const next = flushDigest(s.ctx, LIMITS) as string;
-    expect(members(s, next)).toEqual([b.hintId]);
+    expect(members(s, next)).toEqual([a.hintId, b.hintId]);
   });
 });
 
@@ -215,7 +211,7 @@ describe("one-event mode (D62, D87, D106)", () => {
       const d = dispatch(s, [dg]);
       expect(d.delivered).toHaveLength(2);
       order.push((d.delivered[1] as { event_id: string }).event_id);
-      ackAll(s, d.dispatchId, d.scopeEventId, [dg]);
+      ackAll(s, d.dispatchId, d.scopeEventId);
       settleDispatch(s.ctx, { dispatchId: d.dispatchId, cause: "passed", deadAfterAttempts: 5 });
       // Back in normal mode only after a passed run; keep one-event mode for the whole drain.
       s.db.prepare(`INSERT INTO coord_failures (at, cause) VALUES (?, 'rpc_exit')`).run(s.clock.wallMs());

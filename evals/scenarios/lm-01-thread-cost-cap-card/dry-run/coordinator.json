@@ -30,7 +30,6 @@
           "name": "reply",
           "id": "c-started",
           "args": {
-            "event_ids": "$delivered",
             "text": "Started t1 to summarise every file.",
             "kind": "info"
           }
@@ -49,10 +48,7 @@
         {
           "name": "no_reply_needed",
           "id": "c-n1",
-          "args": {
-            "event_ids": "$delivered",
-            "reason": "The card is the operator's to answer."
-          }
+          "args": {}
         }
       ]
     },
@@ -62,10 +58,7 @@
         {
           "name": "no_reply_needed",
           "id": "c-n2",
-          "args": {
-            "event_ids": "$delivered",
-            "reason": "Nothing to add."
-          }
+          "args": {}
         }
       ]
     },
@@ -75,10 +68,7 @@
         {
           "name": "no_reply_needed",
           "id": "c-n3",
-          "args": {
-            "event_ids": "$delivered",
-            "reason": "Nothing to add."
-          }
+          "args": {}
         }
       ]
     }
