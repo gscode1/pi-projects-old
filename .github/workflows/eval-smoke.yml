@@ -7,6 +7,8 @@ name: Eval smoke
 #
 # Needs the repository secret PP_EVAL_AUTH_JSON: the contents of the operator's pi auth.json for the pinned provider.
 # Optional repository variables SUT_COORD, SUT_FAST and SUT_STRONG (`provider/model`) override D82's default model.
+# The secret is set only on the two steps that read it, never job-wide. The trigger is `pull_request`, not
+# `pull_request_target`, so a fork PR never receives it. Actions are pinned to commit SHAs.
 # Without the secret (fork PRs, and every repository until it is added) the job skips with a notice and passes.
 
 on:
@@ -38,13 +40,14 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     env:
-      PP_EVAL_AUTH_JSON: ${{ secrets.PP_EVAL_AUTH_JSON }}
       SUT_COORD: ${{ vars.SUT_COORD }}
       SUT_FAST: ${{ vars.SUT_FAST }}
       SUT_STRONG: ${{ vars.SUT_STRONG }}
     steps:
       - name: Check for the provider secret
         id: gate
+        env:
+          PP_EVAL_AUTH_JSON: ${{ secrets.PP_EVAL_AUTH_JSON }}
         run: |
           if [ -z "$PP_EVAL_AUTH_JSON" ]; then
             msg="T3 smoke skipped: the repository secret PP_EVAL_AUTH_JSON is not available (a fork PR, or the secret is not set). No model was called."
@@ -54,11 +57,11 @@ jobs:
           else
             echo "run=true" >> "$GITHUB_OUTPUT"
           fi
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         if: steps.gate.outputs.run == 'true'
-      - uses: pnpm/action-setup@v4
+      - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v4.4.0
         if: steps.gate.outputs.run == 'true'
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         if: steps.gate.outputs.run == 'true'
         with:
           node-version: "22"
@@ -68,6 +71,8 @@ jobs:
       - name: Run the smoke
         id: smoke
         if: steps.gate.outputs.run == 'true'
+        env:
+          PP_EVAL_AUTH_JSON: ${{ secrets.PP_EVAL_AUTH_JSON }}
         run: |
           umask 077
           printf '%s' "$PP_EVAL_AUTH_JSON" > "$RUNNER_TEMP/auth.json"
@@ -85,9 +90,13 @@ jobs:
           else
             echo "No report.md: the run stopped before it could write one." >> "$GITHUB_STEP_SUMMARY"
           fi
+      - name: Remove the credential file
+        # The runner is discarded, but the file never outlives the step that needed it.
+        if: always() && steps.gate.outputs.run == 'true'
+        run: rm -f "$RUNNER_TEMP/auth.json"
       - name: Keep the trials as an artefact
         if: always() && steps.gate.outputs.run == 'true'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: eval-smoke-${{ github.run_id }}
           path: ${{ runner.temp }}/eval-smoke
