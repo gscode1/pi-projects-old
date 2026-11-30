@@ -2,6 +2,7 @@
 // Only the methods M3 serves are typed here; later milestones add theirs next to them (additive minors, 04 §2).
 
 import Type, { type Static } from "typebox";
+import type { MemoryMethods } from "./opsock-memory.ts";
 import type { OperatorVerbMethods } from "./opsock-verbs.ts";
 import { Tid } from "./tools/common.ts";
 import { DecisionStatus, type DecisionView, type MessageView, type StatusView } from "./tools/views.ts";
@@ -92,7 +93,7 @@ export interface AttachInputResult {
 }
 
 /** Params and result per typed method, for `pp/client`'s typed calls. */
-export interface OpMethods extends OperatorVerbMethods {
+export interface OpMethods extends OperatorVerbMethods, MemoryMethods {
   status: { params: StatusParams; result: StatusView };
   "message.send": { params: MessageSendParams; result: MessageSendResult };
   "replies.pull": { params: RepliesPullParams; result: RepliesPullResult };
