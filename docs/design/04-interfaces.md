@@ -265,8 +265,11 @@ authoritative; a remote host would add partition handling, D24).
   (D90), so `WHERE dir='out' AND id > ? ORDER BY id` is complete and gap-free.
   Without `cursor` the server starts at the oldest unseen row; an empty page returns the request's cursor, or without
   one the newest post's cursor (`null` before the first post). `mark_seen` sets `seen_at` on returned rows (global
-  unseen count; each client keeps its own cursor in `$XDG_STATE_HOME/pi-projects/<project-id>/cursor`). Duplicates are
-  impossible by construction; a client that loses its cursor re-reads from the oldest unseen.
+  unseen count; each client keeps its own cursor in `$XDG_STATE_HOME/pi-projects/<project-id>/cursor`). Concurrent
+  readers can show the same page; cursor updates are serialized and never move backwards. `pp inbox --all` paginates
+  independently from the beginning without rewinding the shared cursor. A client that loses its cursor re-reads from
+  the oldest unseen. Cursor updates use a sibling `cursor.lock` directory; if a process dies during the short update,
+  subsequent writers fail after five seconds. Once all clients have stopped, remove that abandoned directory to recover.
 - **Errors:** `e.code` from §7.1; protocol-level: `E_PROTO` (major mismatch: "upgrade pp"/"restart projectd"),
   `E_UNKNOWN_METHOD`, `E_ANCESTRY`, `E_SCHEMA`. Versioning as §2 (major in `v`, additive minors, `caps`
   lists optional methods). `pp` and projectd ship together; `pp doctor` warns on any `pkg_version` skew.

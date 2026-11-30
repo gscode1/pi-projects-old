@@ -127,7 +127,7 @@ export function createOperator<P extends { id: string }>(pi: ExtensionAPI, deps:
     } catch (e) {
       check();
       if (!isUnavailable(e)) throw e;
-      if (client === used) dropClient();
+      if (used !== undefined && client === used) dropClient();
       const c = await getClient(p, gen);
       check();
       const result = await fn(c, check);
@@ -203,8 +203,9 @@ export function createOperator<P extends { id: string }>(pi: ExtensionAPI, deps:
       let lastError = "";
       try {
         while (gen === generation) {
+          let c: OperatorClient | undefined;
           try {
-            const c = await getClient(p, gen);
+            c = await getClient(p, gen);
             await pullFromCursor(
               c,
               deps.cursorFile(p),
@@ -222,7 +223,7 @@ export function createOperator<P extends { id: string }>(pi: ExtensionAPI, deps:
             if (text !== lastError && (failures > 1 || fatalForPoll(e))) note(`replies: ${text}`, "error");
             lastError = text;
             if (fatalForPoll(e)) break;
-            dropClient();
+            if (c !== undefined && client === c) dropClient();
             await sleep(backoff, gen);
             backoff = Math.min(backoff * 2, BACKOFF_MAX_MS);
           }
