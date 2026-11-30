@@ -68,6 +68,7 @@ describe("activity footer presentation", () => {
       expect(visibleWidth(formatActivity("项目-very-long-project-id", a, width))).toBeLessThanOrEqual(width);
     }
     expect(formatActivity("p", a, 30)).toContain("1 stalled");
+    expect(formatActivity("a-very-long-project-id", a, 30)).toContain("1 stalled");
     expect(formatActivity("p\u001b[31m", a, 100)).not.toContain("\u001b");
   });
 });
