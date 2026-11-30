@@ -15,6 +15,8 @@ export const AGENT_FRAMES = [
   "run_start",
   "shell_start",
   "shell_exit",
+  "shell_output",
+  "shell_stop",
   "compaction_blocked",
   "run_label",
   "log",
@@ -33,7 +35,6 @@ export const WelcomeLimits = Type.Object({
   req_timeout_ms: U32,
   req_timeout_ms_by_method: Type.Record(Type.String(), U32),
   gate_ack_timeout_ms: U32,
-  bash_default_timeout_s: U32,
   bash_max_timeout_s: U32,
   shell_kill_grace_ms: U32,
   log_max_per_run: U32,
@@ -83,7 +84,12 @@ export const ToolReqParams = Type.Object({
 });
 export type ToolReqParams = Static<typeof ToolReqParams>;
 
-export const ShellStartParams = Type.Object({ tool_call_id: Str(128), pgid: Type.Integer({ minimum: 1 }) });
+export const ShellStartParams = Type.Object({
+  tool_call_id: Str(128),
+  pgid: Type.Integer({ minimum: 1 }),
+  /** The model's explicit `timeout` (already clamped to `bash.max_timeout`): a declared wait, so the stuck detector is off (D278). */
+  timeout_s: Type.Optional(Type.Integer({ minimum: 1 })),
+});
 export type ShellStartParams = Static<typeof ShellStartParams>;
 
 export const ShellExitPayload = Type.Object({
@@ -92,6 +98,22 @@ export const ShellExitPayload = Type.Object({
   signal: Type.Optional(Type.String()),
 });
 export type ShellExitPayload = Static<typeof ShellExitPayload>;
+
+/** Child → projectd, at most every 15 s and only when it changed: cumulative stdout+stderr bytes of the shell (D278). */
+export const ShellOutputPayload = Type.Object({
+  pgid: Type.Integer({ minimum: 1 }),
+  bytes: Type.Integer({ minimum: 0 }),
+});
+export type ShellOutputPayload = Static<typeof ShellOutputPayload>;
+
+/** projectd → child: stop this shell's group (the package does TERM, grace, KILL) and fail the tool (D278). */
+export const ShellStopPayload = Type.Object({
+  pgid: Type.Integer({ minimum: 1 }),
+  reason: Type.Literal("stuck"),
+  /** How long the shell was quiet, for the tool error's text (default `bash.stuck_after`, 10 min). */
+  quiet_s: Type.Optional(Type.Integer({ minimum: 1 })),
+});
+export type ShellStopPayload = Static<typeof ShellStopPayload>;
 
 export const CompactionBlockedPayload = Type.Object({ reason: Type.String() });
 export type CompactionBlockedPayload = Static<typeof CompactionBlockedPayload>;

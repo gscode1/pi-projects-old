@@ -88,7 +88,9 @@ export const CONFIG_KEYS: Readonly<Record<string, ConfigKey>> = {
   ...perType(THREADS, "restart_budget", Count(), [2, 2], "live"),
   ...perType(THREADS, "free_resumes", Count(), [3, 3], "live"),
   "limits.deadline_extension_pct": key(Pct(), 50, "live"),
-  "bash.default_timeout": key(Duration, "10m", "spawn"),
+  "bash.stuck_after": key(Duration, "10m", "live"),
+  "bash.stuck_cpu": key(Duration, "3s", "live"),
+  "bash.max_timeout": key(Duration, "2h", "spawn"),
   "bash.gate_ack_timeout": key(Duration, "10s", "spawn"),
   "threads.max_running": key(Count(1), 10, "live"),
   "threads.starts_per_24h": key(CapCount(), NONE, "live"),
@@ -174,6 +176,18 @@ export const CONFIG_KEYS: Readonly<Record<string, ConfigKey>> = {
   "log.failed_agent_dir_days": key(Count(1), 7, "live"),
   "watchdog.interval": key(Duration, "60s", "restart"),
   "watchdog.hang_after": key(Duration, "3m", "restart"),
+};
+
+/**
+ * Keys that were removed (D281). A project file, a global file or a `settings` row that still carries one loads with a
+ * warning that names the decision (never exit 78); `pp doctor` lists them and `pp config set` refuses them. Drop an
+ * entry one release after it was added.
+ */
+export const REMOVED_KEYS: Readonly<Record<string, { decision: string; why: string }>> = {
+  "bash.default_timeout": {
+    decision: "D278",
+    why: "bash has no default timeout; a command is stopped only when it shows no output, no CPU and no process change for bash.stuck_after",
+  },
 };
 
 const UNIT_MS: Record<string, number> = { ms: 1, s: 1000, m: 60_000, h: 3_600_000, d: 86_400_000 };
