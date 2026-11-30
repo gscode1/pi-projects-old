@@ -17,7 +17,7 @@ describe("<capabilities> (D273 rule 4)", () => {
 
   it("the coordinator text, snapshot", () => {
     expect(renderCapabilities("coordinator", LOCAL)).toMatchInlineSnapshot(`
-      "You (coordinator): tools reply, no_reply_needed, thread_start, thread_send, thread_read, thread_list, thread_restart, thread_cancel, thread_close, memory_get, memory_set, memory_delete, files_list, files_read, wake_me. No shell, no files of your own, no network.
+      "You (coordinator): tools reply, no_reply_needed, thread_start, thread_send, thread_read, thread_list, thread_restart, thread_cancel, memory_get, memory_set, memory_delete, files_list, files_read, wake_me. No shell, no files of your own, no network.
       Thread types you can start:
       - readonly thread: tools memory_get, files_list, files_read, files_put, wake_me, report, ask_coordinator, propose_fact, web_fetch. No shell, no repository edits, no workspace (it reads the project root). Web: web_fetch only (public http(s) GET, no credentials, at most 256 KiB).
       - code thread: tools memory_get, files_list, files_read, files_put, wake_me, report, ask_coordinator, propose_fact, plus a shell (bash) in its own git worktree on its own branch (the project root itself if the project is not a git repository). Its shell runs as the operator's OS user, so what that user can reach is reachable: files, the network, and the credentials in HOME (for example \`gh\` auth and git credential helpers). The operator's SSH agent socket is passed to it. No extra environment variables are passed. Whether a given remote or service accepts it is unverified until a thread tries.

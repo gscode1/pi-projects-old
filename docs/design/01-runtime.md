@@ -62,7 +62,7 @@ comes from `ChildHost`); `tool.*` role tools on the agent stream; `cmd.*` coordi
 | `waiting_timer` | no | no | Leaves on `tm.wake_due` (timer ≤ 24 h) or any waking inbox event |
 | `waiting_coordinator` | no | no | Leaves on a coordinator answer; `tm.wait_expiry` 30 min after **delivery** to the coordinator (after entry while `capped` or under a project fault, D72) → `waiting_operator` |
 | `waiting_operator` | no | no | **Waits for the operator, with reminders** at 1 h, 4 h, 24 h, then daily in the catch-up summary. Cards never expire (D10). Causes include `provider_error` (D64) |
-| `done` | no | no | Terminal outcome (D11). Exit only `close` (operator, coordinator, or `tm.retention` after `workspace.retention_days`, T27) |
+| `done` | no | no | Terminal outcome (D11). Exit only `close` (operator, or `tm.retention` after `workspace.retention_days`, T27) |
 | `failed` | no | no | Terminal outcome. Exit: operator restart card or `close` (as `done`) |
 | `cancelled` | no | no | Terminal. Exit only `close` (as `done`) |
 | `closed` | no | no | Archival: worktree removed, branch kept. Final |
@@ -107,7 +107,7 @@ the slot is released only by `int.reaped`.
 | T24 | any non-terminal | `cmd.thread_cancel` / `op.thread_cancel` / cancel option of a projectd card | — | if process: `stop_run(cancel)`, which CAS-replaces any pending successor (D71); obligations and cards → `cancelled`; `worktree_snapshot` op `pending` in this transaction, `WorkspaceProvider.collect` (snapshot only, no push) after `int.reaped` (D67) | `cancelled` | co/op |
 | T25 | `failed` | `cmd.thread_restart` | — | projectd card "restart X? cause" (blocking, operator-only) | `failed` | co |
 | T26 | `failed` | restart card answered yes / `op.thread_restart` | — | reset `restarts_used`, `free_resumes` | `ready` | op |
-| T27 | `done`/`failed`/`cancelled` | `cmd.thread_close` / `op.thread_close` / `tm.retention` (`workspace.retention_days` after the terminal state, owner pd) | no running child | `WorkspaceProvider.cleanup`: remove worktree, keep branch `pp/<id>-<slug>` | `closed` | co/op |
+| T27 | `done`/`failed`/`cancelled` | `op.thread_close` (`pp thread close`) / `tm.retention` (`workspace.retention_days` after the terminal state) | no running child | `WorkspaceProvider.cleanup`: remove worktree, keep branch `pp/<id>-<slug>` (D291: the coordinator has no close tool) | `closed` | op/pd |
 | T28 | `done`/`failed`/`cancelled`/`closed` | `cmd.thread_send` | — | reject `E_STATE` "use thread_start(follows=…)" (D11) | unchanged | co |
 | T29 | `waiting_operator` (cause `deadline` or `thread_cost`) | `cmd.thread_send` | — | reject `E_OVER_LIMIT` with cause (P5); only the card resolves it | unchanged | co |
 | T30 | `queued(workspace_creating)` | `int.workspace_failed` (`git worktree add` failed, D68) | — | brief → `superseded`; operator post "t<n> could not start: worktree: error"; hint (flush); a later restart (T26) starts the `worktree_create` operation again | `failed` | pd |

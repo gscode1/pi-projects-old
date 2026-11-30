@@ -1,4 +1,4 @@
-// The 20 role tools (04 §1.2-§1.3, 03 §2.3): argument and result schemas, roles, terminal and ack flags. Draft until
+// The 19 role tools (04 §1.2-§1.3, 03 §2.3): argument and result schemas, roles, terminal and ack flags. Draft until
 // the M4 real-model gate freezes them (D55). The package registers exactly these; projectd re-validates `args` with
 // the same objects. A result here is the tool's own object plus `replayed` (02 §2 identical repeat, 04 §1.1).
 
@@ -109,13 +109,6 @@ export const ThreadRestartResult = Result({
 
 export const ThreadCancelArgs = Args({ thread_id: Tid, reason: Str(300), event_ids: Type.Optional(Ids) });
 export const ThreadCancelResult = Result({ thread_id: Tid, state: Type.Literal("cancelled"), unacked: Unacked });
-
-export const ThreadCloseArgs = Args({ thread_id: Tid });
-export const ThreadCloseResult = Result({
-  thread_id: Tid,
-  state: Type.Literal("closed"),
-  branch: Type.Optional(Type.String()),
-});
 
 export const MemorySetArgs = Args({
   key: KeyPat,
@@ -328,14 +321,6 @@ export const TOOLS = {
     terminal: false,
     acks: true,
     description: "Cancel a thread: its run is stopped and its workspace kept as a snapshot.",
-  },
-  thread_close: {
-    args: ThreadCloseArgs,
-    result: ThreadCloseResult,
-    roles: C,
-    terminal: false,
-    acks: false,
-    description: "Close a finished thread (done, failed or cancelled) and release its workspace.",
   },
   memory_get: {
     args: MemoryGetArgs,

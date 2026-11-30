@@ -292,7 +292,7 @@ the channel's bound `(role, thread_type)` [code], so a mis-registered tool still
 | Tool (fd-3 method) | Coordinator | Thread `readonly` | Thread `code` |
 |---|---|---|---|
 | `reply no_reply_needed` | yes | — | — |
-| `thread_start thread_send thread_read thread_list thread_restart thread_cancel thread_close` | yes | — | — |
+| `thread_start thread_send thread_read thread_list thread_restart thread_cancel` | yes | — | — |
 | `memory_get` | yes | yes (read only) | yes (read only) |
 | `memory_set memory_delete` (non-reserved keys only, §6.3) | yes | — | — |
 | `files_list files_read` | yes | yes | yes |

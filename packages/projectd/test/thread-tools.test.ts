@@ -3,7 +3,7 @@
 // FakeChildHost + FakeBackend. Covers T1 (`thread_start` returns before the worktree exists; T30/T31 after it), D11
 // follow-ups, the rolling start budget (D52, D118), `thread_send` (T17, T20, T21, T21b, T28, T29, E_NO_TICKET),
 // `thread_read`/`thread_list`, `thread_restart` (T17, T25), `thread_cancel` (T24 with a live child, D117) and
-// `thread_close` (T27).
+// the operator's close body (T27, `pp thread close`; the coordinator's `thread_close` is gone, D291).
 
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
@@ -17,6 +17,7 @@ import {
   threadCoordinatorHandlers,
   type ThreadToolsWiring,
 } from "../src/coord/thread-tools/index.ts";
+import { closeThreadTx, finishClose } from "../src/coord/thread-tools/lifecycle.ts";
 import { CoordinatorTools, type ToolRun } from "../src/coord/tools.ts";
 import { commitDispatch } from "../src/inbox/dispatch.ts";
 import { acceptOperatorMessage, enqueueEvent } from "../src/inbox/events.ts";
@@ -28,7 +29,7 @@ import { FakeWorkspaceProvider } from "../src/testing/fake-workspace-provider.ts
 import { reportRunEnd } from "../src/thread/report/outcomes.ts";
 import { restartCard } from "../src/cards/thread-tools.ts";
 import { ThreadScheduler } from "../src/thread/scheduler.ts";
-import { transitionThread } from "../src/thread/state.ts";
+import { getThread, transitionThread } from "../src/thread/state.ts";
 import { ThreadTools } from "../src/thread/tools.ts";
 import { threadWorkspaceHooks } from "../src/thread/workspace-hooks.ts";
 import { BUILD, PI_PIN, PKG_VERSION } from "../src/version.ts";
@@ -70,6 +71,8 @@ interface Rig {
   setRun(r: ToolRun | undefined): void;
   /** Every welcome a spawned thread was sent, in spawn order. */
   welcomes: WelcomeBody[];
+  /** The `thread.close` verb's body (T27): the transition, then the snapshot and worktree removal after the commit. */
+  close(tid: string): string | null;
 }
 
 function rig(o: { toml?: string; vcs?: "git" | "none"; wiring?: Partial<ThreadToolsWiring> } = {}): Rig {
@@ -205,6 +208,18 @@ function rig(o: { toml?: string; vcs?: "git" | "none"; wiring?: Partial<ThreadTo
     ws: (tid) => s.db.prepare("SELECT * FROM workspaces WHERE thread_id = ?").get(tid) as never,
     setRun: (r) => (current = r),
     welcomes,
+    close: (tid) => {
+      const branch = s.txns.tx("tool_call", (db) => {
+        const t = getThread(db, tid);
+        if (t === undefined) throw new Error(`no thread ${tid}`);
+        return closeThreadTx({ clock: s.clock, workspace, threads: () => scheduler }, db, t, {
+          deleteBranch: false,
+          cause: "operator",
+        });
+      });
+      tasks.push(finishClose({ workspace }, tid));
+      return branch;
+    },
   };
 }
 
@@ -634,7 +649,7 @@ describe("thread_restart", () => {
   });
 });
 
-describe("thread_cancel and thread_close", () => {
+describe("thread_cancel and the operator's close (T27)", () => {
   it("cancels a running code thread: child ended, dispatch settled, events superseded, snapshot after reap", async () => {
     const r = rig();
     await ok(r.call("thread_start", start("Fix the parser", { type: "code" })));
@@ -661,18 +676,14 @@ describe("thread_cancel and thread_close", () => {
     // Same scope, same thread, other args: one operation per thread (02 §2).
     expect(await code(r.call("thread_cancel", { thread_id: "t1", reason: "again?" }))).toBe("E_CONFLICT");
 
-    // Close: the worktree goes, the branch stays.
-    expect(await ok(r.call("thread_close", { thread_id: "t1" }))).toEqual({
-      thread_id: "t1",
-      state: "closed",
-      branch: "pp/t1-fix-the-parser",
-      replayed: false,
-    });
+    // Close: the worktree goes, the branch stays; the coordinator has no close tool (D291).
+    expect(await code(r.call("thread_close", { thread_id: "t1" }))).toBe("E_UNKNOWN_METHOD");
+    expect(r.close("t1")).toBe("pp/t1-fix-the-parser");
+    expect(r.s.state("t1")).toMatchObject({ state: "closed", state_cause: "operator" });
     await r.settle();
     expect(r.ws("t1")).toMatchObject({ status: "removed" });
     expect(r.provider.worktrees.has(path)).toBe(false);
     expect(r.provider.branches.has("pp/t1-fix-the-parser")).toBe(true);
-    expect(await ok(r.call("thread_close", { thread_id: "t1" }))).toMatchObject({ state: "closed", replayed: true });
   });
 
   it("cancels a queued thread and its obligations; close refuses a live or open thread", async () => {
@@ -702,7 +713,7 @@ describe("thread_cancel and thread_close", () => {
         "INSERT INTO timers (id, owner, target_key, fire_at, status, created_at) VALUES ('W1', 't1', 'x', 9, 'open', 0)",
       )
       .run();
-    expect(await code(r.call("thread_close", { thread_id: "t1" }))).toBe("E_STATE");
+    expect(() => r.close("t1")).toThrow(/only a done, failed or cancelled thread closes/);
     expect(await code(r.call("thread_cancel", { thread_id: "t2", reason: "drop" }))).toBe("E_STATE");
     await ok(r.call("thread_cancel", { thread_id: "t1", reason: "drop" }));
     expect(r.s.db.prepare("SELECT status FROM decisions").get()).toEqual({ status: "cancelled" });
@@ -715,16 +726,10 @@ describe("thread_cancel and thread_close", () => {
        VALUES ('R1', 'thread', 't1', 'ending', 'alive', '/x', ?, 0)`,
       )
       .run(r.s.bootId);
-    expect(await r.call("thread_close", { thread_id: "t1" })).toMatchObject({
-      ok: false,
-      e: { code: "E_STATE", message: expect.stringContaining("still stopping") },
-    });
+    expect(() => r.close("t1")).toThrow(/still stopping/);
     r.s.db.prepare("UPDATE thread_runs SET run_state = 'ended' WHERE id = 'R1'").run();
-    expect(await ok(r.call("thread_close", { thread_id: "t1" }))).toEqual({
-      thread_id: "t1",
-      state: "closed",
-      replayed: false,
-    });
+    expect(r.close("t1")).toBeNull();
+    expect(r.s.state("t1").state).toBe("closed");
   });
 });
 

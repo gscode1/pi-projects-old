@@ -117,7 +117,7 @@ Identity fields (provisional; `04-interfaces.md` owns the final schemas):
 
 | Tool | Identity fields | Effect if args differ |
 |---|---|---|
-| `thread_start` (normalised title: NFC, trimmed, inner whitespace collapsed, lower-cased); `ask_coordinator` (question); `memory_set`/`_delete` (key, expected_revision); `thread_restart`/`_cancel`/`_close` (thread_id); `wake_me` (target or `"none"`; in another scope, an open timer with that target is re-armed, D76) | as listed | conflict (no second thread, card or write) |
+| `thread_start` (normalised title: NFC, trimmed, inner whitespace collapsed, lower-cased); `ask_coordinator` (question); `memory_set`/`_delete` (key, expected_revision); `thread_restart`/`_cancel` (thread_id); `wake_me` (target or `"none"`; in another scope, an open timer with that target is re-armed, D76) | as listed | conflict (no second thread, card or write) |
 | `report`, `no_reply_needed` | none (one per scope) | conflict |
 | `reply`, `thread_send`, `files_put`, `propose_fact` | all args (`files_put`: path + content sha256) | never (different args are a new operation) |
 
@@ -768,7 +768,7 @@ the same PR. † = no writer yet: the `detail` shown is the target shape, and th
 | `start_budget_posted`, `start_budget_refused` | — | `{count, limit, until}` | a `thread_start` refused by `threads.starts_per_24h`; `_posted` when it also posted the operator notice (01 T1, D118) |
 | `thread_restart` | thread id | `{reason, from, decision_id?}` (`op_id`, `run_gen` columns); by `pp thread restart` (T26, actor `operator`): `{from}`, no op | `thread_restart` (01 T17, T25), `pp thread restart` (01 T26, D195) |
 | `thread_cancel` | thread id | `{reason, from}` (`op_id`, `run_gen` columns); by `pp thread cancel` (actor `operator`): `{from}`, no op | `thread_cancel` (01 T24, D117), `pp thread cancel` (D195) |
-| `thread_close` | thread id | — (`op_id`, `run_gen` columns); by `pp thread close` (actor `operator`): `{from, delete_branch}`, no op | `thread_close` (01 T27, D47), `pp thread close` (D195) |
+| `thread_close` | thread id | `{from, delete_branch}` (actor `operator`, no op) | `pp thread close` (01 T27, D195, D291) |
 | `run_forget` | run id | `{reason, role, thread_id}` (actor `operator`) | `pp run forget` (04 §5, D40, D194) |
 | `config_set` | config key | `{revision, value, reload}` (actor `operator`) | `pp config set` (04 §6, D196) |
 | `config_reload` | — | `{changed, reload}` (actor `operator`) | `pp config reload` (04 §6, D196) |

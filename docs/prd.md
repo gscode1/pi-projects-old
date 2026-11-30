@@ -527,12 +527,12 @@ Owned by [03 §1](design/03-process-security.md):
 
 ### 7.3 Tool sets
 
-Schemas, errors and identity fields for all 20 tools: [04 §1](design/04-interfaces.md). `react` and
+Schemas, errors and identity fields for all 19 tools: [04 §1](design/04-interfaces.md). `react` and
 `thread_retitle` are cut (D47); the tool schemas freeze at the M4 real-model gate (D55).
 
 | Role | Tools |
 |---|---|
-| Coordinator | `reply`, `no_reply_needed`, `thread_start`, `thread_send`, `thread_read`, `thread_list`, `thread_restart`, `thread_cancel`, `thread_close` (D47), `memory_get/set/delete`, `files_list/read`, `wake_me`; built-ins `read, grep, find` on the project tree |
+| Coordinator | `reply`, `no_reply_needed`, `thread_start`, `thread_send`, `thread_read`, `thread_list`, `thread_restart`, `thread_cancel`, `memory_get/set/delete`, `files_list/read`, `wake_me`; built-ins `read, grep, find` on the project tree |
 | Thread `readonly` | `report`, `ask_coordinator`, `propose_fact`, `files_put`, `files_list/read`, `memory_get`, `wake_me`, `web_fetch` (D58); built-ins `read, grep, find, ls` |
 | Thread `code` | The same role tools without `web_fetch`; built-ins `read, grep, find, ls, edit, write, bash` |
 

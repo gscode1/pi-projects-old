@@ -1193,44 +1193,6 @@
       }
     },
     {
-      "name": "thread_close",
-      "description": "Close a finished thread (done, failed or cancelled) and release its workspace.",
-      "roles": ["coordinator"],
-      "terminal": false,
-      "acks": false,
-      "parameters": {
-        "type": "object",
-        "required": ["thread_id"],
-        "properties": {
-          "thread_id": {
-            "type": "string",
-            "pattern": "^t[0-9]+$"
-          }
-        },
-        "additionalProperties": false
-      },
-      "result": {
-        "type": "object",
-        "required": ["thread_id", "state", "replayed"],
-        "properties": {
-          "thread_id": {
-            "type": "string",
-            "pattern": "^t[0-9]+$"
-          },
-          "state": {
-            "type": "string",
-            "const": "closed"
-          },
-          "branch": {
-            "type": "string"
-          },
-          "replayed": {
-            "type": "boolean"
-          }
-        }
-      }
-    },
-    {
       "name": "memory_get",
       "description": "Read project memory rows by keys or key prefix, with their provenance.",
       "roles": ["coordinator", "readonly", "code"],

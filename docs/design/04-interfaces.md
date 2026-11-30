@@ -60,7 +60,7 @@ reminder, with `decision_id`, D65). `author` tells the coordinator's `ack` from 
 - Limits a schema cannot express (byte lengths: `report.summary` ≤ 1024 bytes) are checked by the handler before the
   transaction (`E_TOO_LARGE`); a store constraint error is `E_INTERNAL` (02 §1.4, D81).
 
-### 1.2 Tool table (20 tools)
+### 1.2 Tool table (19 tools)
 
 C = coordinator, R = thread `readonly`, K = thread `code`. Identity fields are 02 §2's; "txn" names a row of 02 §7.1.
 
@@ -74,7 +74,6 @@ C = coordinator, R = thread `readonly`, K = thread `code`. Identity fields are 0
 | `thread_list` | C | no | — (read) | — | — |
 | `thread_restart` | C | no | `thread_id` | DB tool call (T17 / T25 card) | `E_NEEDS_REPLY`, `E_STATE` |
 | `thread_cancel` | C | no | `thread_id` | DB tool call + `stop_run` step 1 + Snapshot | `E_NEEDS_REPLY`, `E_STATE` (terminal) |
-| `thread_close` | C | no | `thread_id` | DB tool call + Snapshot / remove worktree | `E_STATE` (not terminal or child running) |
 | `memory_get` | C R K | no | — (read) | — | — |
 | `memory_set` | C | no | `key`, `expected_revision` | DB tool call | `E_RESERVED`, `E_SECRET`, `E_CAP`, `E_STALE_REVISION`, `E_INVALID_SOURCE` |
 | `memory_delete` | C | no | `key`, `expected_revision` | DB tool call | `E_RESERVED`, `E_STALE_REVISION`, `E_NOT_FOUND` |
@@ -88,7 +87,7 @@ C = coordinator, R = thread `readonly`, K = thread `code`. Identity fields are 0
 | `web_fetch` | R | no | — (read; executed by projectd, 03 §2.3, D58) | — | `E_FETCH` (network, status, timeout, redirects, content type, refused address; D109-D111), `E_SCHEMA` (scheme, credentials); an oversize page is cut and marked `truncated`, never `E_TOO_LARGE` (D109) |
 
 Common errors for every tool: `E_SCHEMA`, `E_NOT_ALLOWED`, `E_STALE_RUN`, `E_CONFLICT`, `E_UNCERTAIN`, `E_STORE`,
-`E_UNAVAILABLE` (package side). `thread_close` (01 T27, D47) is in 03 §2.3's coordinator row. `react` and
+`E_UNAVAILABLE` (package side). Closing a thread (01 T27) is the operator's `pp thread close` and the retention sweep (D291). `react` and
 `thread_retitle` are cut (D47, Fable FB21); `web_fetch` is added for `readonly` threads (D58). `decision_request` and
 `decision_close` are removed (D287): the coordinator asks the operator with `reply(kind=question)` and every card is
 projectd's.
@@ -123,7 +122,6 @@ thread_read      { thread_id: Tid, reports?: Int(0..10) /* 3 */, include_brief?:
 thread_list      { states?: ThreadState[], limit?: Int(1..100) /* 30 */ }              → { threads: ThreadView[] }
 thread_restart   { thread_id: Tid, reason: Str(300), event_ids?: Ids }                → { thread_id, state, decision_id?, unacked }
 thread_cancel    { thread_id: Tid, reason: Str(300), event_ids?: Ids }                → { thread_id, state: "cancelled", unacked }
-thread_close     { thread_id: Tid }                                                    → { thread_id, state: "closed", branch? }
 memory_set       { key: KeyPat, value: Str(300), source_id: string, expected_revision: Int(≥0) /* 0 = new */,
                    expires_at?: number }                                               → { key, revision }
 memory_delete    { key: KeyPat, expected_revision: Int(≥1), source_id: string }       → { key, deleted: true }
@@ -754,7 +752,7 @@ model needs (D7), and an `env` with `PP_TEST_FAUX_DIR`, `PP_TEST_EXTENSIONS=pp-f
 | P-ID | Resolution | Where |
 |---|---|---|
 | P52 | Resolved: agent-channel and operator-socket framing, frame types, handshake, versioning (major in `v`, additive minors, `caps`), error shape; envelope fields are 02's `events` (origin enum, trust, dedupe) | §2, §3 |
-| P53 | Resolved: 23 role tools (22 after the D47 cuts, plus `web_fetch`, D58; 21 after D287; 20 after D289) with schemas, results, errors, roles, terminal flag, identity fields, transaction | §1 |
+| P53 | Resolved: 23 role tools (22 after the D47 cuts, plus `web_fetch`, D58; 21 after D287; 20 after D289; 19 after D291) with schemas, results, errors, roles, terminal flag, identity fields, transaction | §1 |
 | P55 | Resolved: 22 commands with flags, exit codes, human/`--json` output; chat view (pinned input line, long-poll); attach to a terminal thread refused; behaviour when projectd is down (start on demand, `--no-start`, read-only fallback) | §5 |
 | P56 | Resolved: TOML, file locations, precedence, validation, defaults table, `pp config show --defaults` | §6 |
 | P57 | Resolved: error catalogue with retryability; JSON logs with correlation ids; `pp logs`; crash ring | §7.1, §7.2 |

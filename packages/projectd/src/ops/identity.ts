@@ -38,7 +38,6 @@ export const OP_TOOL_IDENTITY = {
   thread_send: allArgs,
   thread_restart: fields("thread_id"),
   thread_cancel: fields("thread_id"),
-  thread_close: fields("thread_id"),
   memory_set: fields("key", "expected_revision"),
   memory_delete: fields("key", "expected_revision"),
   files_put: filesPutIdentity,

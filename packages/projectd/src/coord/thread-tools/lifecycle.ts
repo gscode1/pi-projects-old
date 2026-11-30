@@ -1,6 +1,6 @@
-// `thread_restart` (01 T17, T25), `thread_cancel` (T24) and `thread_close` (T27, D47): each is one "DB tool call"
-// transaction (02 §7.1) with its operation row and acks; what must wait for the commit (a child's end, the snapshot
-// after its reap, D67; the worktree removal) runs afterwards.
+// `thread_restart` (01 T17, T25) and `thread_cancel` (T24), each one "DB tool call" transaction (02 §7.1) with its
+// operation row and acks, and the T27 close body that `pp thread close` runs; what must wait for the commit (a child's
+// end, the snapshot after its reap, D67; the worktree removal) runs afterwards.
 
 import { PpError, type ToolArgs } from "@pp/protocol";
 import { writeAudit } from "../../audit/audit.ts";
@@ -163,7 +163,7 @@ export function threadCancelHandler(env: ThreadToolsEnv) {
 }
 
 /**
- * T27 body (D47), inside the caller's transaction: `closed` from `done`/`failed`/`cancelled` once no child of the
+ * T27 body (`pp thread close`; the coordinator's `thread_close` is gone, D291), inside the caller's transaction: `closed` from `done`/`failed`/`cancelled` once no child of the
  * thread is open. The `worktree_remove` op is armed here; run `finishClose` after the commit. The branch is kept
  * unless `deleteBranch` (02 §5). Returns the kept branch, if any.
  */
@@ -171,7 +171,7 @@ export function closeThreadTx(
   deps: LifecycleDeps,
   db: Db,
   t: ThreadRow,
-  opts: { deleteBranch: boolean; cause: "coordinator" | "operator" },
+  opts: { deleteBranch: boolean; cause: "operator" },
 ): string | null {
   if (t.state !== "done" && t.state !== "failed" && t.state !== "cancelled") {
     throw new PpError("E_STATE", `t${t.seq} is ${t.state}; only a done, failed or cancelled thread closes`, {
@@ -193,30 +193,4 @@ export function closeThreadTx(
 export async function finishClose(deps: Pick<LifecycleDeps, "workspace">, threadId: string): Promise<void> {
   await deps.workspace.snapshot(threadId);
   await deps.workspace.remove(threadId);
-}
-
-export function threadCloseHandler(env: ThreadToolsEnv) {
-  return (raw: Readonly<Record<string, unknown>>, run: ToolRun): unknown => {
-    const args = raw as ToolArgs<"thread_close">;
-    const out = env.txns.tx("tool_call", (db) => {
-      const r = env.ops.runDb(db, opCall("thread_close", raw, run), (opId) => {
-        const t = threadOf(db, args.thread_id);
-        const branch = closeThreadTx(env, db, t, { deleteBranch: false, cause: "coordinator" });
-        writeAudit(db, env.clock, {
-          actor: "coordinator",
-          action: "thread_close",
-          runGen: run.runGen,
-          subject: t.id,
-          opId,
-        });
-        return { thread_id: t.id, state: "closed" as const, ...(branch === null ? {} : { branch }) };
-      });
-      return { ...r.result, replayed: r.replayed };
-    });
-    if (!out.replayed) {
-      const tid = out.thread_id;
-      background(env, `close:${tid}`, () => finishClose(env, tid));
-    }
-    return out;
-  };
 }

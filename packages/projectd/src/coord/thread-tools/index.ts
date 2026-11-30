@@ -3,7 +3,7 @@
 import type { ToolName } from "@pp/protocol";
 import type { CoordinatorToolHandler } from "../tools.ts";
 import type { ThreadToolsEnv } from "./env.ts";
-import { threadCancelHandler, threadCloseHandler, threadRestartHandler } from "./lifecycle.ts";
+import { threadCancelHandler, threadRestartHandler } from "./lifecycle.ts";
 import { threadSendHandler } from "./send.ts";
 import { threadStartHandler } from "./start.ts";
 import { threadList, threadRead } from "./views.ts";
@@ -18,6 +18,5 @@ export function threadCoordinatorHandlers(env: ThreadToolsEnv): [ToolName, Coord
     ["thread_list", (args) => threadList(env, args)],
     ["thread_restart", threadRestartHandler(env)],
     ["thread_cancel", threadCancelHandler(env)],
-    ["thread_close", threadCloseHandler(env)],
   ];
 }
