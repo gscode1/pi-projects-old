@@ -64,7 +64,7 @@ the DB are a small, closed set (§1.4). Each one is bracketed by an **operation 
 - **Push channels are external.** ntfy (and Telegram in v1.1) get an `outbox` row in the same transaction as the
   `messages` row. Lifecycle: `pending` → `sending` (attempts + 1, committed before the HTTP call) → `sent`; on error back
   to `pending` with `last_error` and a backoff of 30 s, 2, 10 and 30 min, then hourly; `dead` after 24 h, with an audit
-  row and a `pp status` flag. Total channel failure is a documented gap (G3 wording, P43).
+  row and a `pp status` flag (D237-D240). Total channel failure is a documented gap (G3 wording, P43).
 - After a crash, a `sending` row returns to `pending` if `idempotent=1` (ntfy: content-free, a duplicate is harmless),
   else it becomes `uncertain` (§1.5).
 
@@ -719,6 +719,8 @@ the same PR. † = no writer yet: the `detail` shown is the target shape, and th
 | `unkillable` | run id | `{thread, survivors}` | a run whose group survived SIGKILL: stays `ending`, slot held (§3, D40, D152) |
 | `launch_stranded` | thread id | `{why}` | an admission that committed but whose caller then failed (disk full): the run is ended `never_started` (D153) |
 | `outbox_reconciled` | — | `{requeued, uncertain}` | startup step 6, `sending` push rows (D152) |
+| `outbox_dead` | outbox id | `{outbox_id, channel, attempts}` | a push row failed at or past 24 h (§1.3, D239) |
+| `outbox_cancelled` | — | `{channel, rows}` | waiting push rows when the channel is turned off (D239) |
 | `expiries_deferred` | — | `{waits, reminders, until}` | startup step 8: wait expiries and reminders already due moved to now + 5 min |
 | `worktree_orphaned` | path | — | startup step 7: a worktree dir no `workspaces` row names (never deleted) |
 | `safe_entered`, `safe_exited` | — | `{cause}` | `safe` mode on a store write failure, entry and the first write that works again (§4, D154) |

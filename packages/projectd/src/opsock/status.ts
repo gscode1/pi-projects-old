@@ -63,7 +63,7 @@ export function readStatus(
       push_failing:
         count(
           `SELECT count(*) AS n FROM outbox
-           WHERE status = 'dead' OR (status = 'pending' AND last_error IS NOT NULL)`,
+           WHERE status = 'dead' OR (status = 'pending' AND last_error IS NOT NULL AND attempts >= 5)`,
         ) > 0,
       uncertain_ops: count("SELECT count(*) AS n FROM operations WHERE status = 'uncertain'"),
       unkillable_runs: count("SELECT count(*) AS n FROM thread_runs WHERE proc_status = 'unkillable'"),

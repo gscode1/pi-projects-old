@@ -26,7 +26,7 @@ import { deferCardReminders, remindCards } from "./cards/reminders.ts";
 import { CoordinatorActor } from "./coord/actor.ts";
 import { reconcileFilesPuts, sweepFilesTmp } from "./files/recover.ts";
 import { postStartupNotice, recoverRuns } from "./recover/index.ts";
-import { directNtfy } from "./recover/notify.ts";
+import { directNtfy, type NtfyTarget, sendDueOutbox } from "./outbox/index.ts";
 import { SafeMode } from "./recover/safe.ts";
 import { auditOrphanWorktrees, deferDueExpiries, reconcileOutbox, sweepAgentDirs } from "./recover/sweep.ts";
 import { restartCard } from "./cards/thread-tools.ts";
@@ -345,6 +345,13 @@ export async function main(argv: readonly string[], env: Env): Promise<number> {
   const ids = createIdGen(clock, undefined, lastMessage.id === null ? {} : { after: lastMessage.id });
   // `safe` mode on a store failure (02 §4, D154): every `Txns` transaction answers `E_STORE` while it holds.
   const push = () => config.boolean("channels.ntfy.enabled");
+  // One target for both senders of the one ntfy channel: the outbox loop and `safe` mode's direct push (D237).
+  const ntfyTarget = (): NtfyTarget => ({
+    enabled: config.boolean("channels.ntfy.enabled"),
+    url: config.string("channels.ntfy.url"),
+    topic: config.string("channels.ntfy.topic"),
+    tokenFile: config.string("channels.ntfy.token_file"),
+  });
   const opsockRef: { current?: OperatorSocket } = {};
   const safeMode = new SafeMode({
     db,
@@ -352,12 +359,7 @@ export async function main(argv: readonly string[], env: Env): Promise<number> {
     ids,
     push,
     retryMs: config.durationMs("safe.retry"),
-    notify: directNtfy(() => ({
-      enabled: config.boolean("channels.ntfy.enabled"),
-      url: config.string("channels.ntfy.url"),
-      topic: config.string("channels.ntfy.topic"),
-      tokenFile: config.string("channels.ntfy.token_file"),
-    })),
+    notify: directNtfy(ntfyTarget),
     stderr: err,
     onOutbound: () => opsockRef.current?.notifyOutbound(),
     onChange: (active, cause) => logger.error(active ? "safe.entered" : "safe.exited", { cause: safe(cause) }),
@@ -637,6 +639,7 @@ export async function main(argv: readonly string[], env: Env): Promise<number> {
         logger.error("cost.tick_failed", {}, e);
       }
     }
+    void sendDueOutbox({ db, txns, clock, target: ntfyTarget });
     coordinator?.tick();
     threads?.tick();
     if (threads !== undefined) {
