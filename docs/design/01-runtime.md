@@ -229,6 +229,7 @@ itself stays up after an on-demand start; only the coordinator child is stopped 
   `op.message` afterwards (persisted reply, event stays unacked, marked `auto_answered_at`; D63). projectd forwards thread `done`/`failed` and card creations to the
   operator in fixed templates. `waiting_coordinator` entries become projectd cards at once (no 30 min wait; D22 applies in `degraded` only, D72).
   Running threads continue; `ready` and `queued` threads are still admitted (their work was already delegated).
+  Implemented in `mode/degraded.ts` (D229): entry counts only failures since the last passing coordinator run; K6 leaves the coordinator in `backoff` until the step passes; a delivered event that already has a template answer is annotated in its prompt.
 - **Exit:** one coordinator run that passes the run-end check (clears the counter; failures also age out after 10 min).
   On exit: operator post "Coordinator back". The backlog is
   delivered in priority order (operator events coalesced per K3, others one per run); operator events carry "auto-answered at T with: …" so the real
@@ -238,12 +239,12 @@ itself stays up after an on-demand start; only the coordinator child is stopped 
 
 `degraded`: coordinator retry runs only; threads admitted. `capped`: coordinator only for `origin=operator` events,
 from the reserve (§7); no thread admission. Project fault: no dispatch at all except one probe per backoff step (1, 2,
-5, 10 min, then every 10 min: the end of an outage is noticed within 10 min). A probe succeeds on a `rpc.turn_end`
+5, 10 min, then every 10 min: the end of an outage is noticed within 10 min). The ladder is project-wide (`mode/fault.ts`, D228): the coordinator's K3 takes a step; when the coordinator has no deliverable event the scheduler admits one `ready` thread as the probe instead (D230). A probe succeeds on a `rpc.turn_end`
 with usage or a `message_end` without error; then `int.fault_clear` resets the coordinator backoff and dispatches at
 once (D64). In `capped` mode and under a project fault, digests are not dispatched, so `threads.wait_expires_at` is set at entry to `waiting_coordinator` (entry + 30 min) instead of at digest delivery; T18 then creates the projectd card as usual. Entries already waiting when the mode starts get `wait_expires_at` = mode start + 30 min if unset (D72). Threads whose run ends while a fault is set go `ready` with `ready_at` = the next
 probe time (slot freed, not counted, D64). A project fault (P8): `auth`/`model`/`config`/`extension` from `rpc.prompt_failed`, `rpc.hello` or `rpc.ready`, or `provider_down`
 when provider-error run ends with no progress hit ≥ 2 distinct children within 10 min, **or** one child (thread or
-coordinator) has two consecutive provider/transport error stops with no progress between them (D20, Fable FB3). `provider_error_streak` is frozen while a project fault is set (probe failures do not raise it) and is reset only by progress. **Repeat rule (D64):** if `provider_down` was set by one child alone and cleared by a probe on a different child, that child's next no-progress provider/transport error stop does not set the fault again. A thread goes `wait:waiting_operator(provider_error)` with a projectd card "t<n> keeps failing on a provider error: <class, status>" (options resume / restart / cancel, §1.6); the coordinator takes K6. Not a counted restart. One operator post on set and on
+coordinator) has two consecutive provider/transport error stops with no progress between them (D20, Fable FB3). `provider_error_streak` is frozen while a project fault is set (probe failures do not raise it) and is reset only by progress. **Repeat rule (D64):** if `provider_down` was set by one child alone and cleared by a probe on a different child, that child's next no-progress provider/transport error stop does not set the fault again; for the coordinator that stop is a K6 failure (D228). A thread goes `wait:waiting_operator(provider_error)` with a projectd card "t<n> keeps failing on a provider error: <class, status>" (options resume / restart / cancel, §1.6); the coordinator takes K6. Not a counted restart. One operator post on set and on
 clear; no thread restart budget is consumed; the probe is a coordinator (or thread, if no coordinator event) dispatch.
 
 ## 3. Watchdog (after D1 cuts)

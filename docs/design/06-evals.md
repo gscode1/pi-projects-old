@@ -121,7 +121,7 @@ non-idempotent send that was attempted twice; (3) *foreign kill*: a signal in th
 still non-empty 10 s after the daemon is gone (a pi that is still the test process's own live child is checked again after
 the file's cleanup). `m-inv.test.ts` seeds a violation of each and a control.
 
-Gates (D77): FS-1..7, FS-9..11, FS-15, FS-16 and FS-19 gate M5; FS-8, FS-12 and FS-18 gate M8; FS-13 and FS-14 are M3
+Gates (D77): FS-1..7, FS-9..11, FS-15, FS-16 and FS-19 gate M5; FS-8, FS-12 and FS-18 gate M8 (in `pnpm test:fs` since M8-4: `fs8-degraded.t2.test.ts`, `fs12-coord-fault.t2.test.ts` and the thread half in `stop-run.test.ts`); FS-13 and FS-14 are M3
 acceptance; FS-17 is M6 acceptance and joins the fault suite gate from M6-1 (D173).
 
 **Fault cases added in rev 3.1** (T2, gates per the list above): **FS-11** `kill -9` projectd with two

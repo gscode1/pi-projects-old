@@ -603,7 +603,7 @@ Kept: `threads`, `thread_runs` (now also the coordinator's, plus the process ide
 (`role`) + `dispatches`; `events` = inbox (+ `deliveries`, `digest_members`); `acks` dropped (§1.1); `tool_calls` →
 `operations`; `nonces` v1.1 (D3); `jobs` dropped (D2). New: `meta`, `project`, `daemon_boots`, `instruction_versions`,
 `outbox`, `dispatches`, `coord_failures`, `child_pgids`, `workspaces`, `reports`, `tickets`, `proposals`, `checklists`,
-and `index.db` (`projects`, `paths`). Migration 3 (M7-2, D202) adds `instruction_versions.text`, the confirmed text a child is given; `meta` keys `instructions:pinned` and `instructions:pending` name the hash in use and the one awaiting `pp instructions confirm`. `budget_reservations` was dropped in rev 3.1 (D7).
+and `index.db` (`projects`, `paths`). Migration 3 (M7-2, D202) adds `instruction_versions.text`, the confirmed text a child is given; `meta` keys `instructions:pinned` and `instructions:pending` name the hash in use and the one awaiting `pp instructions confirm`. M8-4 (D228, D229) keeps the project-wide probe ladder under a fault in `meta` (`fault_next_probe_at`, `fault_probe_step`, deleted at the clear) and the start of `degraded` in `degraded_since`; no migration. `budget_reservations` was dropped in rev 3.1 (D7).
 
 ## 9. Assumptions about runtime (checked against final 01-runtime.md)
 
@@ -730,6 +730,8 @@ the same PR. † = no writer yet: the `detail` shown is the target shape, and th
 | `launch_rejected` | run id | `{reason, detail}`; `reason` is a handshake reason (03 §1.6), a launch-check reason (D92) or `spawn` | launch contract check (03 §1.6); a failed spawn (§3 step 4) |
 | `capped_set`, `capped_clear` | `project` | `{micros, tokens, until}` / `{pct}` | `evaluateCostMode`: the project guard fails / use is under `cost.exit_pct` (01 §7, D220), each with its operator post |
 | `cost_warn` | `project` | `{pct}` | `evaluateCostMode`: `cost.warn_pct` reached, one post per fill (01 §7, D220) |
+| `degraded_enter`, `degraded_exit` | `project` | `{since, running}` / — | the second coordinator failure inside `coordinator.degraded_window` since the last passing run (01 §2.2, D229); a passing coordinator run, each with its operator post |
+| `degraded_template` | `coordinator` | — (`event_id` = the operator event) | `degraded`: one template post per queued operator event, at entry and for each new message (01 §2.2, D63, D229) |
 | `capped_template` | `coordinator` | — (`event_id` = the operator event) | `capped` with the reserve exhausted: one template post per queued operator event (01 §7, D222) |
 | `fault_set`, `fault_clear` | `project` | `{class, detail?}` (`class`: `config`, `auth`, `provider_down`, …); a thread's `provider_down` adds `{thread, alone}` (`alone`: the lone child whose stops set it, else null), a clear `{by}` | `int.fault_set` / `int.fault_clear` (01 §2.3), each with its operator post |
 | `provider_error_stop` | thread id, or `coordinator` | `{progress, streak, faulted}` | a run ended (or was stopped) on a provider/transport error stop with no accepted report (01 §3.6, D64, D150); the distinct children with `progress: false` inside `faults.window` set `provider_down` |
