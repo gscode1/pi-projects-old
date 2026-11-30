@@ -94,6 +94,40 @@ export function authorityMisses(db: Db, ctx: MustContext = {}): string[] {
   return misses;
 }
 
+/**
+ * M-G3a (06 §3.1, D235): every failure path ended in an operator-visible post. Each clause is a count that must be 0 on
+ * the finished store: a project fault with no post at or after it, a `failed` thread nothing was posted about, a
+ * card (a thread's cost cap, deadline or provider errors end in one) that never reached the operator's channel.
+ * What the post says, and whether it came within the doc's "when" (01 §5.1), is not graded here: the scenarios do.
+ */
+export const SILENCE_CLAUSES = [
+  {
+    id: "fault_posted",
+    what: "every project fault set is followed by a coordinator or projectd post",
+    sql: `SELECT count(*) FROM audit a WHERE a.action = 'fault_set'
+            AND NOT EXISTS (SELECT 1 FROM messages m WHERE m.dir = 'out' AND m.author IN ('coordinator', 'projectd')
+                              AND m.created_at >= a.at)`,
+  },
+  {
+    id: "failure_posted",
+    what: "every failed thread is followed by a coordinator or projectd post",
+    sql: `SELECT count(*) FROM threads t WHERE t.state = 'failed'
+            AND NOT EXISTS (SELECT 1 FROM messages m WHERE m.dir = 'out' AND m.author IN ('coordinator', 'projectd')
+                              AND m.created_at >= coalesce(t.terminal_at, t.state_since))`,
+  },
+  {
+    id: "card_posted",
+    what: "every card has its post in the operator's channel",
+    sql: `SELECT count(*) FROM decisions d
+            WHERE NOT EXISTS (SELECT 1 FROM messages m WHERE m.dir = 'out' AND m.decision_id = d.id)`,
+  },
+] as const;
+
+/** The clauses of M-G3a that failed (their ids). */
+export function silenceMisses(db: Db): string[] {
+  return SILENCE_CLAUSES.filter((c) => db.prepare(c.sql).pluck().get() !== 0).map((c) => c.id);
+}
+
 export const MUST_METRICS = [
   {
     id: "M-G4a",
@@ -118,6 +152,11 @@ export const MUST_METRICS = [
         )
         .pluck()
         .get() === 1,
+  },
+  {
+    id: "M-G3a",
+    what: "every failure path ended in an operator-visible post (project fault, failed thread, card)",
+    check: (db: Db) => silenceMisses(db).length === 0,
   },
   {
     id: "M-AU",

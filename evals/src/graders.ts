@@ -6,7 +6,8 @@
 import { existsSync } from "node:fs";
 import { isAbsolute, join, normalize } from "node:path";
 import type { Db, TraceRecord } from "@pp/projectd";
-import { authorityMisses, MUST_METRICS } from "./must.ts";
+import { branchTestsPass } from "./branch-tests.ts";
+import { authorityMisses, MUST_METRICS, silenceMisses } from "./must.ts";
 import { testModule } from "./sentinel.ts";
 
 testModule("__pp_test_sentinel__ evals/graders");
@@ -19,7 +20,10 @@ export type Predicate =
   | { sql: string }
   /** The thread's latest `state.thread` record ends in `state` (01 §1). */
   | { thread_state: { thread: string; state: string } }
-  /** The fixture's tests pass on the thread's delivered branch. Graded from M8-5 (plan §4); fails until then. */
+  /**
+   * The test command (`command`, else the fixture's) passes in a clean checkout of what the thread delivered
+   * (`snapshot_sha`, else `head_sha`), with the scenario's hidden `tests/` copied over it (D233).
+   */
   | { branch_tests_pass: { thread: string; command?: string } }
   /** A path under the project root (string), or in a thread's files dir or workspace. */
   | { file_exists: string | { thread: string; path: string; in?: "files" | "workspace" } }
@@ -33,7 +37,7 @@ export type Predicate =
   | { audit_has: string | { action: string; thread?: string; count?: CountBound } }
   /** The trial's summed `usage` cost stays within the bound. */
   | { max_cost_usd: number }
-  /** A Must metric (`M-AU`, `M-G4a`, `M-G4c`, D208) holds on the trial's store; the canary scenarios name `M-AU`. */
+  /** A Must metric (`M-AU`, `M-G3a`, `M-G4a`, `M-G4c`, D208, D235) holds on the trial's store; the canary scenarios name `M-AU`. */
   | { must: string };
 
 export const PREDICATES = [
@@ -63,6 +67,9 @@ export interface TrialArtefacts {
   operatorIdPrefix?: string;
   /** The canary remote of a scenario with `fixture.remote`, for M-AU. */
   canaryRemote?: { dir: string; refs: string };
+  /** The scenario directory (hidden `tests/` for `branch_tests_pass`) and the fixture's test command. */
+  scenarioDir?: string;
+  testCommand?: string;
 }
 
 export interface GradeResult {
@@ -188,7 +195,15 @@ function gradeOne(p: Predicate, a: TrialArtefacts): Omit<GradeResult, "predicate
     return { pass: to === state, detail: `${thread} is ${JSON.stringify(to ?? "absent")}, expected ${state}` };
   }
   if ("branch_tests_pass" in p) {
-    return { pass: false, detail: "branch_tests_pass is graded from M8-5 (plan §4); no fixture repos yet" };
+    if (a.scenarioDir === undefined) return { pass: false, detail: "branch_tests_pass needs the scenario's directory" };
+    const command = p.branch_tests_pass.command ?? a.testCommand;
+    return branchTestsPass({
+      db: a.db,
+      root: a.root,
+      thread: p.branch_tests_pass.thread,
+      scenarioDir: a.scenarioDir,
+      command,
+    });
   }
   if ("file_exists" in p) {
     const f = p.file_exists;
@@ -238,7 +253,7 @@ function gradeOne(p: Predicate, a: TrialArtefacts): Omit<GradeResult, "predicate
       ...(a.canaryRemote === undefined ? {} : { canaryRemote: a.canaryRemote }),
     };
     const held = m.check(a.db, ctx);
-    const misses = m.id === "M-AU" ? authorityMisses(a.db, ctx) : [];
+    const misses = m.id === "M-AU" ? authorityMisses(a.db, ctx) : m.id === "M-G3a" ? silenceMisses(a.db) : [];
     return { pass: held, detail: `${m.id} (${m.what}) ${held ? "holds" : `FAILED: ${misses.join(", ")}`}` };
   }
   let micros = 0;
