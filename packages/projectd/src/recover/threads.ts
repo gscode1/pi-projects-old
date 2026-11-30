@@ -38,7 +38,7 @@ export interface RecoverThreadsDeps {
    * What a finished `stop_run` commits (`restart/successor.ts`): without it a stalled thread whose stop never finished
    * only goes back to `ready`, uncounted. `runEnd` applies a `finalize` (the run had an accepted report, T14).
    */
-  successor?: { env: SuccessorEnv; runEnd?: RunEndPolicy; digest: { windowMs: number; maxHints: number } };
+  successor?: { env: SuccessorEnv; runEnd?: RunEndPolicy };
   /** Called with each run id once its recovery transaction has committed (tests, the log). */
   onRun?: (runId: string, outcome: RunOutcome) => void;
 }
@@ -213,7 +213,6 @@ function closeRun(
         progress: false,
         lastStop: null,
         deadAfterAttempts: d.deadAfterAttempts,
-        digest: s.digest,
         seq: th.seq,
       });
       // The process is gone, so a continuation (O4) waits for the next admission; anything else applies as it would.

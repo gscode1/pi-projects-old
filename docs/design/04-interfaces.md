@@ -414,7 +414,7 @@ reason), on `reload` (invalid → keep the old config, `E_CONFIG`), and by `pp c
 (default, D275, D276): TOML has no null, and a project file must be able to undo a global cap. Cross-field rules:
 `limits.<t>.checkpoint_lead < deadline`; `cost.thread_cap ≤
 cost.project_cap` only when both are numbers (D275; the old rule that an unpriced model requires token caps is gone);
-`coordinator.degraded_window > 2 × limits.coordinator.run_deadline` (D279). (The old rule `bash.default_timeout ≤ limits.code.per_tool − 1m` is gone with the key, D278; the 1 min margin of R2 is fixed in code.) **Removed keys (D281):** `bash.default_timeout` (D278), `deliver.push` (D280), `memory.proposal_ttl` (D290), `waits.wake_backoff` and `waits.wake_escalate_after` (D292), `cost.operator_reserve`, `cost.operator_reserve_tokens`, `cost.warn_pct` and `cost.exit_pct` (D294) are in `REMOVED_KEYS`; a file or `settings` row that still holds one loads with a warning naming the decision. A
+`coordinator.degraded_window > 2 × limits.coordinator.run_deadline` (D279). (The old rule `bash.default_timeout ≤ limits.code.per_tool − 1m` is gone with the key, D278; the 1 min margin of R2 is fixed in code.) **Removed keys (D281):** `bash.default_timeout` (D278), `deliver.push` (D280), `memory.proposal_ttl` (D290), `waits.wake_backoff` and `waits.wake_escalate_after` (D292), `cost.operator_reserve`, `cost.operator_reserve_tokens`, `cost.warn_pct` and `cost.exit_pct` (D294), `digest.window` and `digest.max_hints` (D306) are in `REMOVED_KEYS`; a file or `settings` row that still holds one loads with a warning naming the decision. A
 `[limits.idle_factor]` table merges over the default field by field. Reload column: `live` = next use, `spawn` = next child,
 `restart` = projectd restart. `pp config show --defaults` prints this table.
 
@@ -456,7 +456,6 @@ cost.project_cap` only when both are numbers (D275; the old rule that an unprice
 | `waits.reminders` | `["1h","4h","24h"]` then daily | live | 01 §1.1, 03 §6.1 |
 | `waits.timer_max` | `24h` | live | 01 T15 |
 | `waits.queued_reminder` | `1h` | live | 01 §1.1 |
-| `digest.window` / `digest.max_hints` | `5m` / `10` | live | 01 §5.3 |
 | `catch_up.silence` | `1h` | live | 01 §5.1 |
 | `events.dead_after_attempts` | `5` | live | D43 |
 | `faults.provider_down_children` / `.window` / `.probe_backoff` | `2` / `10m` / `["1m","2m","5m","10m"]` (the last step repeats, D64) | live | D20, 01 §2.3 |
@@ -699,7 +698,7 @@ still applies.
 
 Usage: one row per `turn_end` (01 §7), model via §7.3. Labels (R-E11): `messages.kind` = `reply.kind`; `run_label`
 frames; dispatch `outcome`; audit `terminal_reject`, `nudge_fired`, `thread_start` vs direct answer derived from the
-run's ops. Determinism (R-E13): every limit, `threads.max_running` and `digest.window` are project config (§6).
+run's ops. Determinism (R-E13): every limit and `threads.max_running` are project config (§6); hints have no timer (D306).
 `pp stats` (release) computes 06 §3.1 code metrics over a window, text or `--json`. `pp eval run <scenario|--suite s>
 [--repeats k]`, `compare --base <sha> --cand <sha> --suite <s> --repeats k`, `report`, `export <trial>` (test build):
 a throwaway project and state dir per trial, torn down after, artefact bundle (store, session files, trace) kept.

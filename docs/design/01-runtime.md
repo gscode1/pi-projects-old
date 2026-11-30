@@ -480,9 +480,11 @@ Documented gaps (P43): total channel failure, and projectd itself down (dead-man
 
 Hints are `events` rows (`kind='hint'`) that are never delivered alone: they reach the coordinator only as digest
 members (§5.4). A digest has one member while K3 is in one-event mode (§4, D87). The digest flushes at once on: any `waiting_coordinator` entry (an `ask_coordinator` question included), `done`, `failed`,
-card creation by projectd, a card answer (D65), deadline extension; otherwise after a 5 min window or 10 hints (no
-presence in v1, D2; P44). "Due" is derived from the queued hints alone (a hint carries its trigger; the window runs from
-the oldest queued hint), and hints flushed while the digest is still queued join it (D106). In one-event mode each flush
+card creation by projectd, a card answer (D65), deadline extension. There is no window and no count (D306): any
+other hint waits, never waking the coordinator, and rides along with the coordinator's next dispatch (K3 puts every
+queued hint into the digest and adds it to the selected events, outside one-event mode). "Due" is derived from the
+queued hints alone (a hint carries its trigger), and hints flushed while the digest is still queued join it (D106).
+A hint reads in the prompt as its text plus one `name: value` line per data field, not as JSON. In one-event mode each flush
 takes the oldest hint only, so a trigger drains every older hint one per run (D106). Under a project fault
 nothing is flushed or dispatched (D107); while `capped` nothing is dispatched to the coordinator (D294). A `waiting_coordinator` expiry clock starts when the digest that carries it is delivered:
 that dispatch sets `threads.wait_expires_at` (D76) if it is unset, so a redelivery does not restart it (D108). In `degraded` there is no such wait: the projectd card is created at once (§2.2, D22). Under a fault digests are not dispatched, so `wait_expires_at` is set at entry (entry + 30 min) and T18 creates the card as usual (§2.3, D72).
@@ -516,7 +518,7 @@ nudges are redeliveries of existing events (02 §1.1), not kinds. `trigger` (v1.
 |---|---|---|
 | Monotonic (`performance.now`) | start window, idle, per-tool, span, action step deadlines, coordinator run deadline (gap deltas excluded, D73), tick delta | no (baselines reset at projectd start = one grace window) |
 | Active time (sum of monotonic deltas while `running`/`stalled`) | deadline, checkpoint lead | `threads.active_ms`, every tick and at every state exit |
-| Wall (UTC epoch ms) | `wake_me` due, wait expiries, retention, coordinator idle stop, reminders, failure window, backoff, digest window, catch-up summary, cost rolling 24 h | yes |
+| Wall (UTC epoch ms) | `wake_me` due, wait expiries, retention, coordinator idle stop, reminders, failure window, backoff, catch-up summary, cost rolling 24 h | yes |
 
 - Deadlines pause in every state except `running`/`stalled` because active time accrues only there (P49).
 - **Gap detection** each tick: `dw` = wall delta, `dm` = monotonic delta. `|dw − dm| > 30 s` (suspend: monotonic
@@ -607,7 +609,7 @@ nudges are redeliveries of existing events (02 §1.1), not kinds. `trigger` (v1.
 | P41 | §5.3 hints in digest; `thread_*` take `event_ids`; priority K3; operator-only miss notice K6 |
 | P42 | §5.3 immediate flush triggers; expiry from delivery; `waiting_operator` trigger dropped; "catch-up summary" |
 | P43 | §5 persisted operator posts (DB-only CLI, push outbox with retry); §5.1 table; documented gaps (G3 rewording goes into prd rev 3) |
-| P44 | Deferred with presence (D2): one 5 min digest window; no present/away band in v1 |
+| P44 | Deferred with presence (D2); no present/away band in v1. The 5 min digest window is gone too (D306) |
 | P45 | Coordinator `wake_me` = `origin=timer` event, run ends with `no_reply_needed`; `thread_send(…, ticket_id?)` §1.5 |
 | P46 | No backoff floor and no wake escalation (D292, replaces D216); no target-state detection (D1); gap: D217 |
 | P47 | §7 |

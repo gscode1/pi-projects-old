@@ -66,6 +66,19 @@ function body(e: PromptEvent): string {
   if (typeof text === "string" && (e.kind === "operator_message" || e.kind === "notice")) return text;
   // A brief or a coordinator message reads as its text (D117).
   if (typeof text === "string" && (e.kind === "brief" || e.kind === "thread_message")) return text;
+  if (typeof p !== "object" || p === null) return JSON.stringify(p);
+  const fields = p as Record<string, unknown>;
+  // D306: a hint reads as its text, then one `name: value` line per data field; a digest says how many follow.
+  if (typeof text === "string" && e.kind === "hint") {
+    const lines = Object.entries(fields)
+      .filter(([k]) => k !== "text" && k !== "flush")
+      .map(([k, v]) => `${k}: ${typeof v === "string" ? v : JSON.stringify(v)}`);
+    return [text, ...lines].join("\n");
+  }
+  const members = fields["members"];
+  if (e.kind === "digest" && Array.isArray(members)) {
+    return `${members.length} hint${members.length === 1 ? "" : "s"} follow${members.length === 1 ? "s" : ""}.`;
+  }
   return JSON.stringify(p);
 }
 

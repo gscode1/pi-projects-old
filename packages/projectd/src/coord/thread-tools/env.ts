@@ -6,7 +6,6 @@ import { PpError, type ToolName } from "@pp/protocol";
 import type { Clock } from "../../clock/index.ts";
 import type { EffectiveConfig } from "../../config/load.ts";
 import type { IdGen } from "../../ids.ts";
-import type { DigestLimits } from "../../inbox/digest.ts";
 import type { InboxContext } from "../../inbox/events.ts";
 import { type Logger, safe } from "../../log/logger.ts";
 import type { Operations } from "../../ops/operations.ts";
@@ -52,10 +51,6 @@ export function inboxCtx(env: ThreadToolsEnv, db: Db): InboxContext {
     push: env.config.boolean("channels.ntfy.enabled"),
     onOutbound: env.onOutbound,
   };
-}
-
-export function digestLimits(env: ThreadToolsEnv): DigestLimits {
-  return { windowMs: env.config.durationMs("digest.window"), maxHints: env.config.number("digest.max_hints") };
 }
 
 /** The run fence after an await (01 §4 rule 2): the dispatch must still be the one in progress. */

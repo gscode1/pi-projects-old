@@ -5,7 +5,6 @@
 
 import type { Clock } from "../clock/index.ts";
 import type { IdGen } from "../ids.ts";
-import type { DigestLimits } from "../inbox/digest.ts";
 import type { DispatchMode } from "../inbox/dispatch.ts";
 import type { Db } from "../store/db.ts";
 import type { ThreadState, TransitionId } from "./machine.ts";
@@ -28,8 +27,6 @@ export interface RunEndInput {
   lastStop: { stopReason: string | null; errorMessage: string | null } | null;
   /** `events.dead_after_attempts`. */
   deadAfterAttempts: number;
-  /** `digest.window` / `digest.max_hints`, for the hint a state change leaves the coordinator (D106). */
-  digest: DigestLimits;
   /** The thread's `t<n>` name, for operator and hint text. */
   seq: number;
 }

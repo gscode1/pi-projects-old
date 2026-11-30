@@ -61,16 +61,12 @@ export function applyResume(
         `t${th.seq} failed: its process kept failing (${s.rung}; ${t.restarts_used} restarts used). ` +
         `Restart it with \`pp thread restart t${th.seq}\` or ask the coordinator.`,
     });
-    addHint(
-      postCtx(env, db),
-      {
-        origin: "projectd",
-        threadId: th.id,
-        text: `t${th.seq} failed: restart budget used (${s.rung}).`,
-        flush: "failed",
-      },
-      { windowMs: config.durationMs("digest.window"), maxHints: config.number("digest.max_hints") },
-    );
+    addHint(postCtx(env, db), {
+      origin: "projectd",
+      threadId: th.id,
+      text: `t${th.seq} failed: restart budget used (${s.rung}).`,
+      flush: "failed",
+    });
     return;
   }
   if (s.counted) db.prepare("UPDATE threads SET restarts_used = restarts_used + 1 WHERE id = ?").run(th.id);

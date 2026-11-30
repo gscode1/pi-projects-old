@@ -152,6 +152,27 @@ describe("dispatch prompt", () => {
     expect(forged).toContain('&lt;event id="Z">');
   });
 
+  it("renders a hint as readable text and a digest as a count, not raw JSON (D306)", () => {
+    const base = { origin: "thread", trust: "data", created_at: 0 };
+    const hint = renderEvent({
+      ...base,
+      id: "H1",
+      kind: "hint",
+      payload: JSON.stringify({
+        text: "t1 done: fixed",
+        thread_id: "t1",
+        flush: "done",
+        report_id: "r1",
+        cancelled: { timers: [] },
+      }),
+    });
+    expect(hint).toContain('\nt1 done: fixed\nthread_id: t1\nreport_id: r1\ncancelled: {"timers":[]}\n');
+    expect(hint).not.toContain('"text"');
+    expect(hint).not.toContain("flush");
+    const digest = renderEvent({ ...base, id: "D1", kind: "digest", payload: JSON.stringify({ members: ["a", "b"] }) });
+    expect(digest).toContain("\n2 hints follow.\n");
+  });
+
   it("names the operator message's own id on an operator_message event, the source memory_set cites (D206)", () => {
     const t = setup();
     const events = loadPromptEvents(t.s.db, t.c.dispatchId);

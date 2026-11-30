@@ -228,9 +228,10 @@ Rules in [03 §6.2-§6.4](design/03-process-security.md):
 
 ### 3.6 Digest, catch-up summary and replies
 
-- Hints never become separate events; they go into the one digest. It flushes at once on `ask_coordinator`, any
-  `waiting_coordinator` entry, `done`, `failed`, a projectd card or a deadline extension; otherwise after a 5 min
-  window or 10 hints. A `waiting_coordinator` expiry starts when its digest is dispatched
+- Hints never become separate events; they go into the one digest. It flushes at once on any `waiting_coordinator`
+  entry (a thread's question included), `done`, `failed`, a projectd card or a deadline extension; any other hint
+  rides along with the coordinator's next dispatch and never wakes it by itself (D306). A `waiting_coordinator`
+  expiry starts when its digest is dispatched
   ([01 §5.3](design/01-runtime.md)).
 - Membership is atomic, and a run's terminal tool acks every event the run delivered ([02 §1.2](design/02-store.md), D303).
 - The **catch-up summary** is the operator-facing batch: daily, and on the first operator message after ≥ 1 h of
@@ -456,7 +457,7 @@ Owned by [01 §4](design/01-runtime.md):
 Owned by [01 §6](design/01-runtime.md). The **monotonic** clock drives the start window, idle, per-tool, span and
 action-step limits. **Active time** (persisted each tick) drives deadlines; it accrues only in `running`/`stalled`,
 so every wait pauses it. The **wall** clock (UTC epoch ms, persisted) drives timers, expiries, reminders, failure
-windows, backoff, the digest window, the catch-up summary and the cost window.
+windows, backoff, the catch-up summary and the cost window.
 
 Each tick compares the wall delta with the monotonic delta. A difference > 30 s (suspend or NTP step), or a tick
 more than 30 s late, is a gap: baselines reset, no idle-type rung fires for one idle window, due timers fire once

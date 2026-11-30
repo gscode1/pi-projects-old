@@ -8,7 +8,7 @@ import { postOperator } from "../inbox/posts.ts";
 import { sysScope } from "../ops/operations.ts";
 import type { Db } from "../store/db.ts";
 import { getThread } from "../thread/state.ts";
-import { type CardEnv, digestLimits, firstReminderAt, inboxCtx } from "./env.ts";
+import { type CardEnv, firstReminderAt, inboxCtx } from "./env.ts";
 import { type AskTicket, projectdCardSpec, type ProjectdCardCause } from "./options.ts";
 import { PROJECTD_CARD_TOOL } from "./rows.ts";
 
@@ -121,17 +121,13 @@ export function createProjectdCard(
         reason: spec.reason,
         ticketIds,
       });
-      addHint(
-        inboxCtx(env, db),
-        {
-          origin: "projectd",
-          threadId: r.threadId,
-          text: `t${t.seq} needs the operator (${r.cause}): card ${decisionId} is open.`,
-          flush: "card_created",
-          data: { decision_id: decisionId },
-        },
-        digestLimits(env),
-      );
+      addHint(inboxCtx(env, db), {
+        origin: "projectd",
+        threadId: r.threadId,
+        text: `t${t.seq} needs the operator (${r.cause}): card ${decisionId} is open.`,
+        flush: "card_created",
+        data: { decision_id: decisionId },
+      });
       return { decision_id: decisionId };
     },
   );

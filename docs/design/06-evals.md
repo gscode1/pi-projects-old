@@ -474,7 +474,7 @@ Secrets for real-model runs live only in the CI runner's `auth.json` (D33); fork
 | R-E10 | **Version stamping:** each run records pi version, package sha, role-prompt hashes, instructions hash, model ids, limits snapshot. |
 | R-E11 | **Run labels** stored, not inferred: `reply.kind`, delegate decision (`thread_start` vs direct), nudge fired, terminal-tool rejects, voluntary vs forced run end. |
 | R-E12 | **`pp stats`** over a project store (T5): the §3.1 code metrics for a time window, as text and JSON. |
-| R-E13 | **Determinism switches:** fixed `max_running`, digest window and limits overridable per project config so scenarios do not depend on defaults drifting. |
+| R-E13 | **Determinism switches:** fixed `max_running` and limits overridable per project config (hints have no timer, D306) so scenarios do not depend on defaults drifting. |
 
 ## 8. Milestones
 

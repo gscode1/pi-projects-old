@@ -118,17 +118,13 @@ function hint(
   text: string,
   o: { origin?: "thread" | "projectd"; flush?: "done" | "failed" | "waiting_coordinator"; data?: object } = {},
 ): void {
-  addHint(
-    ctx,
-    {
-      origin: o.origin ?? "projectd",
-      threadId: i.threadId,
-      text,
-      ...(o.flush === undefined ? {} : { flush: o.flush }),
-      ...(o.data === undefined ? {} : { data: o.data as Readonly<Record<string, unknown>> }),
-    },
-    i.digest,
-  );
+  addHint(ctx, {
+    origin: o.origin ?? "projectd",
+    threadId: i.threadId,
+    text,
+    ...(o.flush === undefined ? {} : { flush: o.flush }),
+    ...(o.data === undefined ? {} : { data: o.data as Readonly<Record<string, unknown>> }),
+  });
 }
 
 // ---- O1 / O2 ----

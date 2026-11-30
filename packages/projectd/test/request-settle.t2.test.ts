@@ -48,7 +48,6 @@ function threadDone(h: CoordHarness, tid: string): string {
       addHint(
         { db: h.db, clock: h.clock, ids: h.ids },
         { origin: "thread", threadId: tid, text: `${tid} done: finished`, flush: "done" },
-        { windowMs: 60_000, maxHints: 100 },
       ),
     )
     .immediate();

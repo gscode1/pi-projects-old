@@ -30,7 +30,6 @@ const cfg = (): EffectiveConfig =>
     prices: PI_CATALOG_PRICES,
     env: {},
   }));
-const LIMITS = { windowMs: 5 * MIN, maxHints: 10 };
 
 const fail = (s: InboxStore) =>
   s.db.prepare("INSERT INTO coord_failures (at, cause) VALUES (?, 'test')").run(s.clock.wallMs());
@@ -126,14 +125,14 @@ describe("templates while degraded (D63)", () => {
     const s = inboxStore();
     s.thread(1);
     s.thread(2);
-    addHint(s.ctx, { origin: "projectd", threadId: "t1", text: "x", flush: "done" }, LIMITS);
+    addHint(s.ctx, { origin: "projectd", threadId: "t1", text: "x", flush: "done" });
     expect(texts(s, /^t1 is done/)).toHaveLength(0); // normal mode: the coordinator tells the operator
     fail(s);
     fail(s);
     enterDegradedIfDue(s.ctx, cfg());
-    addHint(s.ctx, { origin: "projectd", threadId: "t1", text: "x", flush: "done" }, LIMITS);
-    addHint(s.ctx, { origin: "thread", threadId: "t2", text: "boom", flush: "failed" }, LIMITS);
-    addHint(s.ctx, { origin: "thread", threadId: "t2", text: "fyi" }, LIMITS);
+    addHint(s.ctx, { origin: "projectd", threadId: "t1", text: "x", flush: "done" });
+    addHint(s.ctx, { origin: "thread", threadId: "t2", text: "boom", flush: "failed" });
+    addHint(s.ctx, { origin: "thread", threadId: "t2", text: "fyi" });
     expect(texts(s, /^t1 is done\. The coordinator is down/)).toHaveLength(1);
     expect(texts(s, /^t2 failed\. The coordinator is down/)).toHaveLength(1);
     expect(texts(s, /boom|fyi/)).toHaveLength(0);

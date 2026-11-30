@@ -43,7 +43,7 @@ import { prepareSpawn, type TestSpawnHooks } from "../host/spawn-spec.ts";
 import type { ChildHost, ChildIdentity, ExitInfo, SpawnResult } from "../host/types.ts";
 import type { IdGen } from "../ids.ts";
 import { unackedIds } from "../inbox/acks.ts";
-import { type DigestLimits, flushDigest, flushDue, startWaitExpiries } from "../inbox/digest.ts";
+import { flushDigest, flushDue, rideAlong, startWaitExpiries } from "../inbox/digest.ts";
 import {
   commitDispatch,
   type CommittedDispatch,
@@ -279,10 +279,10 @@ export class CoordinatorActor {
 
   private step(): Promise<void> | void {
     if (this.stopped) return;
-    // 01 §5.3: due hints become the digest first, so a digest alone wakes the coordinator (K1) or is dispatched (K3).
-    const limits = this.digestLimits();
-    if (flushDue(this.d.db, this.d.clock.wallMs(), limits) !== null) {
-      this.d.txns.tx("dispatch", (db) => flushDigest(this.ctx(db), limits));
+    // 01 §5.3: hints with a flush trigger become the digest first, so it alone wakes the coordinator (K1) or is
+    // dispatched (K3); other hints ride along with the next dispatch (D306).
+    if (flushDue(this.d.db, this.d.clock.wallMs()) !== null) {
+      this.d.txns.tx("dispatch", (db) => flushDigest(this.ctx(db)));
     }
     this.capabilitiesNotice();
     this.degradedHold();
@@ -344,10 +344,6 @@ export class CoordinatorActor {
 
   private deliverable(): boolean {
     return coordinatorDeliverable(this.d.db, this.d.clock.wallMs());
-  }
-
-  private digestLimits(): DigestLimits {
-    return { windowMs: this.d.config.durationMs("digest.window"), maxHints: this.d.config.number("digest.max_hints") };
   }
 
   /** The pinned `instructions.md` (D202): a change on disk is observed here and stays unused until confirmed. */
@@ -537,7 +533,7 @@ export class CoordinatorActor {
     let text = "";
     const committed = this.d.txns.tx("dispatch", (db) => {
       const ctx = this.ctx(db);
-      const eventIds = selectCoordinatorEvents(ctx);
+      const eventIds = rideAlong(ctx, selectCoordinatorEvents(ctx));
       if (eventIds.length === 0) return undefined;
       const c = commitDispatch(ctx, { owner: "coordinator", threadRunId: child.runId, mode: "initial", eventIds });
       startWaitExpiries(ctx, c.dispatchId, this.d.config.durationMs("waits.coordinator_expiry"));

@@ -710,7 +710,7 @@ the same PR. † = no writer yet: the `detail` shown is the target shape, and th
 | `message_in` | `coordinator` | `{message_id, channel}` (`event_id` column) | "Operator message in" (§7.1) |
 | `dispatch` | owner (`coordinator` or thread id) | `{dispatch_id, mode, delivered}` (`event_id` = scope, `run_gen`) | T-dispatch (§1.1) |
 | `digest_split` | `coordinator` | `{superseded, member}` (`event_id` = the one-member digest) | one-event mode meets a multi-member digest (§1.2, D87) |
-| `digest_flush` | `coordinator` | `{reason, members, merged}` (`event_id` = the digest); `reason` is a 01 §5.3 trigger, `max_hints` or `window` | a flush puts due hints into the digest (§1.2, D106) |
+| `digest_flush` | `coordinator` | `{reason, members, merged}` (`event_id` = the digest); `reason` is a 01 §5.3 trigger or `ride_along` (D306) | a flush puts due hints into the digest (§1.2, D106) |
 | `events_requeued` | owner | `{dispatch_id, cause, attributable, requeued, dead}` | T-run-end, when unacked events go back to `queued` or `dead` (§1.1, D61) |
 | `event_dead` | target | `{attempts, kind}` (`event_id` column) | an event reaching `dead`, with its operator notice (§1.1, D61) |
 | `stale_pgid` | run id | `{row}` (the `child_pgids` id) | startup step 4: a recorded group whose identity could not be proven, left alone (§3, D152) |
