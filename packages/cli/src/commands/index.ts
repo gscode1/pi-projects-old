@@ -3,9 +3,18 @@
 import { chat } from "./chat.ts";
 import type { Command } from "./command.ts";
 import { daemon } from "./daemon.ts";
+import { evalVerb } from "./eval.ts";
 import { inbox } from "./inbox.ts";
 import { init } from "./init.ts";
 import { send } from "./send.ts";
 import { status } from "./status.ts";
 
-export const COMMANDS: readonly Command[] = [init, chat, send, inbox, status, daemon];
+export const COMMANDS: readonly Command[] = [
+  init,
+  chat,
+  send,
+  inbox,
+  status,
+  daemon,
+  ...(__PP_TEST__ ? [evalVerb] : []),
+];
