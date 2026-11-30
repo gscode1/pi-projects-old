@@ -11,6 +11,7 @@ import { decide } from "./decide.ts";
 import { inbox } from "./inbox.ts";
 import { init } from "./init.ts";
 import { logs } from "./logs.ts";
+import { memory } from "./memory.ts";
 import { op } from "./op.ts";
 import { runCmd } from "./run.ts";
 import { send } from "./send.ts";
@@ -34,6 +35,7 @@ export const COMMANDS: readonly Command[] = [
   config,
   daemon,
   decide,
+  memory,
   attachCmd,
   trace,
   ...(__PP_TEST__ ? [evalVerb] : []),
