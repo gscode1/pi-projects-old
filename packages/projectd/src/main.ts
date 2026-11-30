@@ -18,6 +18,7 @@ import { LocalChildHost } from "./host/local.ts";
 import type { TestSpawnHooks } from "./host/spawn-spec.ts";
 import type { SpawnResult } from "./host/types.ts";
 import { addCardMethods } from "./cards/methods.ts";
+import { addOperatorVerbMethods, type OperatorVerbEnv } from "./opverbs/index.ts";
 import type { CardEnv } from "./cards/env.ts";
 import { expireWaits } from "./cards/expiry.ts";
 import { deferCardReminders, remindCards } from "./cards/reminders.ts";
@@ -206,10 +207,10 @@ export async function main(argv: readonly string[], env: Env): Promise<number> {
   }
 
   let config: EffectiveConfig;
-  try {
-    const settings = db.prepare("SELECT key, value FROM settings").all() as { key: string; value: string }[];
+  // The same inputs at start and for `pp config set|reload` (D196); `settings` rows are read when called.
+  const buildConfig = (settings: { key: string; value: string }[]): EffectiveConfig => {
     const flags = args.logLevel === undefined ? undefined : { "log.level": args.logLevel };
-    config = loadConfig({
+    return loadConfig({
       globalFile: globalConfigFile(env),
       projectFile: paths.configToml,
       settings,
@@ -217,6 +218,9 @@ export async function main(argv: readonly string[], env: Env): Promise<number> {
       ...(flags ? { flags } : {}),
       prices: PI_CATALOG_PRICES,
     });
+  };
+  try {
+    config = buildConfig(db.prepare("SELECT key, value FROM settings").all() as { key: string; value: string }[]);
   } catch (e) {
     if (e instanceof ConfigError) {
       for (const i of e.issues) err(`invalid config: ${i.where}: ${i.key}: ${i.reason}`);
@@ -362,6 +366,8 @@ export async function main(argv: readonly string[], env: Env): Promise<number> {
     onOutbound: () => opsock.notifyOutbound(),
     onReady: () => threads?.kick(),
   };
+  /** The `pp` verbs' env (D194-D197): set once the workspace service and the scheduler exist. */
+  const verbEnv: { current?: OperatorVerbEnv } = {};
   let opsock: OperatorSocket;
   try {
     opsock = await OperatorSocket.open({
@@ -374,15 +380,18 @@ export async function main(argv: readonly string[], env: Env): Promise<number> {
         projectId: args.project,
         safeActive: () => safeMode.active,
       },
-      methods: addAttachMethods(
-        addCardMethods(
-          withDaemonStop(
-            withCoordinatorKick(coreMethods(), () => coordinator?.kick()),
-            (cause) => requestStop(cause),
+      methods: addOperatorVerbMethods(
+        addAttachMethods(
+          addCardMethods(
+            withDaemonStop(
+              withCoordinatorKick(coreMethods(), () => coordinator?.kick()),
+              (cause) => requestStop(cause),
+            ),
+            () => cards,
           ),
-          () => cards,
+          { hub: attachHub, kick: () => threads?.kick() },
         ),
-        { hub: attachHub, kick: () => threads?.kick() },
+        () => verbEnv.current,
       ),
       server: { root: projectRow?.root ?? "", pkgVersion: PKG_VERSION, piVersion: PI_PIN, build: BUILD },
       procs: systemProcessTable,
@@ -430,6 +439,17 @@ export async function main(argv: readonly string[], env: Env): Promise<number> {
           push: () => config.boolean("channels.ntfy.enabled"),
         })
       : undefined;
+
+  verbEnv.current = {
+    ...cards,
+    config,
+    workspace,
+    threads: () => threads,
+    paths,
+    buildConfig,
+    background: (what, task) =>
+      task.catch((e: unknown) => logger.error("opverbs.background_failed", { task: safe(what) }, e)),
+  };
 
   // 02 §4 steps 4, 5 and 9 (D152): every child the previous projectd left is reaped and its run closed, in safe mode
   // too. The socket is already open, so an operator message sent from here on is stored and answered (FS-15).
