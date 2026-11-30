@@ -40,7 +40,9 @@ export function registerRenderers(pi: ExtensionAPI): void {
     entry.data === undefined ? undefined : new Text(postLine(entry.data, theme), 1, 0),
   );
   pi.registerEntryRenderer<SentData>(ENTRY.sent, (entry, _o, theme) =>
-    entry.data === undefined ? undefined : new Text(`${theme.fg("dim", "you → coordinator:")} ${entry.data.text}`, 1, 0),
+    entry.data === undefined
+      ? undefined
+      : new Text(`${theme.fg("dim", "you → coordinator:")} ${entry.data.text}`, 1, 0),
   );
   pi.registerEntryRenderer<NoteData>(ENTRY.note, (entry, _o, theme) =>
     entry.data === undefined

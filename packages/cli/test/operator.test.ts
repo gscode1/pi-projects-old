@@ -5,7 +5,7 @@
 import { join } from "node:path";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { cursorFilePath, OperatorClient, pullFromCursor, readCursor } from "@pp/cli/client";
-import { coreMethods, defineMethod } from "@pp/projectd";
+import { buildArgv, coreMethods, defineMethod } from "@pp/projectd";
 import { opsockFixture, type OpsockFixture } from "@pp/projectd/test/opsock-harness";
 import { DecisionAnswerParams, DecisionsListParams, PpError } from "@pp/protocol";
 import type { DecisionAnswerResult, DecisionView } from "@pp/protocol";
@@ -84,7 +84,10 @@ interface Rig {
 /** One session of the extension over `projects` (each a real operator socket); `known` lists the resolvable ids. */
 async function rig(
   projects: Record<string, OpsockFixture>,
-  o: { resolve?: OperatorDeps<{ id: string }>["resolveProject"]; connect?: OperatorDeps<{ id: string }>["connect"] } = {},
+  o: {
+    resolve?: OperatorDeps<{ id: string }>["resolveProject"];
+    connect?: OperatorDeps<{ id: string }>["connect"];
+  } = {},
 ): Promise<Rig> {
   const pi = new FakePi();
   const status: Record<string, string | undefined> = {};
@@ -99,7 +102,8 @@ async function rig(
       o.resolve ??
       ((_cwd, flag) => {
         const id = flag ?? "p1";
-        if (!(id in projects)) throw new CliError(EXIT.usage, "E_NOT_IN_PROJECT", `not in a project: ${id}; run pp init`);
+        if (!(id in projects))
+          throw new CliError(EXIT.usage, "E_NOT_IN_PROJECT", `not in a project: ${id}; run pp init`);
         return { id };
       }),
     connect:
@@ -130,9 +134,13 @@ async function rig(
     pp: (text) => command("pp")(text, ctx),
     decide: (text) => command("pp-decide")(text, ctx),
     input: async (text, ev = {}) =>
-      (pi.handlers.get("input") as (e: unknown, c: unknown) => Promise<unknown>)({ type: "input", text, source: "interactive", ...ev }, ctx),
+      (pi.handlers.get("input") as (e: unknown, c: unknown) => Promise<unknown>)(
+        { type: "input", text, source: "interactive", ...ev },
+        ctx,
+      ),
     start: () => (pi.handlers.get("session_start") as (e: unknown, c: unknown) => void)({ type: "session_start" }, ctx),
-    shutdown: () => (pi.handlers.get("session_shutdown") as (e: unknown, c: unknown) => void)({ type: "session_shutdown" }, ctx),
+    shutdown: () =>
+      (pi.handlers.get("session_shutdown") as (e: unknown, c: unknown) => void)({ type: "session_shutdown" }, ctx),
   };
   onTestFinished(() => r.shutdown());
   r.start();
@@ -193,7 +201,9 @@ describe("operator extension: /pp and /pp-decide against a real operator socket"
     f.post("taken by pp inbox");
     const r = await rig({ p1: f });
     const inbox = await f.connect();
-    expect((await pullFromCursor(inbox, r.cursor, { limit: 200, mark_seen: true }, () => undefined)).items).toHaveLength(1);
+    expect(
+      (await pullFromCursor(inbox, r.cursor, { limit: 200, mark_seen: true }, () => undefined)).items,
+    ).toHaveLength(1);
     await r.pp("");
     expect(r.pi.posts()).toEqual([]);
     expect(r.pi.notes()).toEqual(["info: no new posts"]);
@@ -404,7 +414,10 @@ describe("operator extension: chat mode (D129)", () => {
     pi.flagValues["pp-chat"] = true;
     // Build by hand: the flag must be set before session_start.
     const status: Record<string, string | undefined> = {};
-    const ctx = { cwd: "/w", ui: { setStatus: (k: string, t?: string) => (status[k] = t) } } as unknown as ExtensionContext;
+    const ctx = {
+      cwd: "/w",
+      ui: { setStatus: (k: string, t?: string) => (status[k] = t) },
+    } as unknown as ExtensionContext;
     createOperator(pi.api, {
       resolveProject: () => ({ id: "p1" }),
       connect: async () => {
@@ -431,6 +444,17 @@ describe("operator extension: chat mode (D129)", () => {
     await plain.pp("on");
     await plain.pp("one-shot while on");
     expect(inRows(g).map((m) => (m as { text: string }).text)).toEqual(["one-shot while off", "one-shot while on"]);
+  });
+});
+
+describe("operator extension: children never load it (D129, 03 §3.3)", () => {
+  it("every child role is launched with -ne and only the child package as -e", () => {
+    for (const role of ["coordinator", "readonly", "code"] as const) {
+      const argv = buildArgv({ role, ppPackage: "/dist/package/index.js", agentDir: "/a", sessionDir: "/s" });
+      expect(argv).toContain("-ne");
+      expect(argv.flatMap((a, i) => (a === "-e" ? [argv[i + 1]] : []))).toEqual(["/dist/package/index.js"]);
+      expect(argv.join(" ")).not.toContain("pi-operator");
+    }
   });
 });
 

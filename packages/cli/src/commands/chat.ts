@@ -42,7 +42,8 @@ export function chatArgv(agentDir: string, extension: string): string[] {
 export async function launchChat(ctx: Ctx, extension: string): Promise<number> {
   const pi = findOnPath("pi", ctx.env);
   if (pi === undefined) throw toolMissing("pi");
-  if (!existsSync(extension)) throw new CliError(EXIT.error, "E_INTERNAL", `operator extension not found at ${extension}`);
+  if (!existsSync(extension))
+    throw new CliError(EXIT.error, "E_INTERNAL", `operator extension not found at ${extension}`);
   const agentDir = mkdtempSync(join(tmpdir(), "pp-chat-"));
   // pi owns the terminal: Ctrl-C reaches both of us in the foreground group, and only pi may act on it.
   const ignore = (): void => undefined;

@@ -1,7 +1,17 @@
 // M6-3 (T1): the `pp chat` launcher (D129): pi's argv, the empty temp agent dir, its removal, pi's exit code and the
 // one-line error for a missing `pi`. A fake `pi` on PATH records what it was started with.
 
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it, onTestFinished } from "vitest";
@@ -26,7 +36,17 @@ process.exit(Number(process.env.FAKE_PI_EXIT ?? 0));
 `;
 
 function ctxFor(env: Record<string, string>, cwd: string): Ctx {
-  return { env, cwd, json: false, noStart: false, quiet: true, color: false, out: () => undefined, err: () => undefined, warn: () => undefined };
+  return {
+    env,
+    cwd,
+    json: false,
+    noStart: false,
+    quiet: true,
+    color: false,
+    out: () => undefined,
+    err: () => undefined,
+    warn: () => undefined,
+  };
 }
 
 function setup() {
@@ -53,7 +73,17 @@ describe("pp chat launcher (D129)", () => {
     const rec = s.record();
     const argv = rec["argv"] as string[];
     const agentDir = argv[1] ?? "";
-    expect(argv).toEqual(["--agent-dir", agentDir, "-ne", "-e", s.ext, "--pp-chat", "--no-tools", "--no-session", "--offline"]);
+    expect(argv).toEqual([
+      "--agent-dir",
+      agentDir,
+      "-ne",
+      "-e",
+      s.ext,
+      "--pp-chat",
+      "--no-tools",
+      "--no-session",
+      "--offline",
+    ]);
     expect(argv).toEqual(chatArgv(agentDir, s.ext));
     expect(agentDir.startsWith(tmpdir()) || agentDir.startsWith(realpathSync(tmpdir()))).toBe(true);
     // No auth.json and nothing else: pi has no model to call.
@@ -79,7 +109,9 @@ describe("pp chat launcher (D129)", () => {
 
   it("a missing pi is the M6-1 exit-code error (4, E_TOOL_NOT_FOUND) and starts nothing", async () => {
     const s = setup();
-    const err = await launchChat(ctxFor({ PATH: join(s.dir, "empty"), FAKE_PI_OUT: s.out }, s.cwd), s.ext).catch((e: unknown) => e);
+    const err = await launchChat(ctxFor({ PATH: join(s.dir, "empty"), FAKE_PI_OUT: s.out }, s.cwd), s.ext).catch(
+      (e: unknown) => e,
+    );
     expect(err).toBeInstanceOf(CliError);
     expect(err).toMatchObject({ exit: EXIT.notFound, code: "E_TOOL_NOT_FOUND", message: "pi not found on PATH" });
     expect(existsSync(s.out)).toBe(false);

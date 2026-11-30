@@ -147,7 +147,10 @@ async function operatorSmoke(sandbox, env) {
   child.kill("SIGKILL");
   try {
     const res = JSON.parse(result);
-    const names = (res.data?.commands ?? []).filter((c) => c.source === "extension").map((c) => c.name).sort();
+    const names = (res.data?.commands ?? [])
+      .filter((c) => c.source === "extension")
+      .map((c) => c.name)
+      .sort();
     if (JSON.stringify(names) !== JSON.stringify(["pp", "pp-decide"])) {
       problems.push(`pi loading pi-operator.js lists extension commands ${JSON.stringify(names)}`);
     }
