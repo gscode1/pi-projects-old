@@ -2,6 +2,7 @@
 // Only the methods M3 serves are typed here; later milestones add theirs next to them (additive minors, 04 §2).
 
 import Type, { type Static } from "typebox";
+import { Tid } from "./tools/common.ts";
 import { DecisionStatus, type DecisionView, type MessageView, type StatusView } from "./tools/views.ts";
 
 /** `"m:<message ULID>"`, opaque to clients (D26). */
@@ -68,6 +69,27 @@ export interface DecisionAnswerResult {
   note: string;
 }
 
+export const AttachOpenParams = Type.Object({ thread_id: Tid });
+export type AttachOpenParams = Static<typeof AttachOpenParams>;
+
+/** The answer of `attach.open`, after its `evt attach.state{thread_id, state}` and `evt attach.output{text}` frames. */
+export interface AttachOpenResult {
+  /** The thread's state when the stream ended: the client detached, or the thread reached a terminal state. */
+  state: string;
+}
+
+export const AttachInputParams = Type.Object({
+  thread_id: Tid,
+  text: Type.String({ minLength: 1, maxLength: 8000 }),
+});
+export type AttachInputParams = Static<typeof AttachInputParams>;
+
+export interface AttachInputResult {
+  /** The `operator_attached` inbox event (D12). */
+  event_id: string;
+  thread_state: string;
+}
+
 /** Params and result per typed method, for `pp/client`'s typed calls. */
 export interface OpMethods {
   status: { params: StatusParams; result: StatusView };
@@ -75,6 +97,8 @@ export interface OpMethods {
   "replies.pull": { params: RepliesPullParams; result: RepliesPullResult };
   "daemon.stop": { params: DaemonStopParams; result: DaemonStopResult };
   "decisions.list": { params: DecisionsListParams; result: DecisionsListResult };
+  "attach.open": { params: AttachOpenParams; result: AttachOpenResult };
+  "attach.input": { params: AttachInputParams; result: AttachInputResult };
   "decision.answer": { params: DecisionAnswerParams; result: DecisionAnswerResult };
 }
 export type OpMethodName = keyof OpMethods;

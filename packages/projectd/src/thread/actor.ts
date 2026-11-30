@@ -12,6 +12,7 @@
 
 import { existsSync, readFileSync } from "node:fs";
 import { parseDuration, type Payload, TOOLS } from "@pp/protocol";
+import type { AttachHub } from "../attach/hub.ts";
 import { createProjectdCard } from "../cards/create.ts";
 import { fault } from "../fault/index.ts";
 import {
@@ -100,6 +101,8 @@ export interface ThreadActorDeps {
   tools: ThreadTools;
   runEnd: RunEndPolicy;
   onOutbound: () => void;
+  /** The `pp attach` hub (04 §3): the child's live text goes in, sanitized there. Absent in tests that do not attach. */
+  attach?: AttachHub;
   /** `int.reaped`: the slot is free (the scheduler admits the next thread). */
   onReaped: () => void;
   log: Logger;
@@ -384,6 +387,7 @@ export class ThreadActor {
       return this.endChild(child, "cancel", { clean: false }, { kind: "none" });
     }
     backend.onEvent((e) => void this.enqueue(`rpc.${e.type}`, () => this.onBackendEvent(child, e)));
+    this.wireAttach(a.threadId, backend);
     child.channel.onEvent((m, p) => void this.enqueue(`agent.${m}`, () => this.onAgentEvent(child, m, p)));
     child.channel.setRequestHandler(
       threadRequestHandler(
@@ -437,6 +441,16 @@ export class ThreadActor {
     } else {
       this.dispatch(child, "initial");
     }
+  }
+
+  /** The child's live text to the attach hub (sanitized there); its exit pokes the attachers to re-read the state. */
+  private wireAttach(threadId: string, backend: ChildBackend): void {
+    const hub = this.d.attach;
+    if (hub === undefined) return;
+    backend.onOutput?.((text) => hub.publish(threadId, text));
+    backend.onEvent((e) => {
+      if (e.type === "exit") hub.endRun(threadId);
+    });
   }
 
   private launchRejected(child: Child, reason: string, detail: string): Promise<void> {

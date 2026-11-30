@@ -245,8 +245,8 @@ authoritative; a remote host would add partition handling, D24).
 | `replies.pull` | `{cursor?, limit? ≤ 200 (100), wait_ms? ≤ 25000 (0), mark_seen? (false)}` | `{items: MessageView[], cursor, unseen}` | ancestry (D90) |
 | `threads.list` / `thread.get` | `{states?, limit}` / `{thread_id, reports?}` | `{threads: ThreadView[]}` / `{thread: ThreadView, reports: ReportView[], obligations: ObligationView[], workspace: WorkspaceView}` | — |
 | `thread.cancel` / `.close` / `.restart` | `{thread_id, delete_branch?}` | `{state}` (`op.thread_*`) | ancestry |
-| `attach.open` | `{thread_id}` | streams `evt attach.output{text}` (sanitized in projectd, 03 §5); `res` on detach | — |
-| `attach.input` | `{thread_id, text}` | `{event_id}` (`op.attach_input`, D12); terminal thread → `E_STATE` | ancestry |
+| `attach.open` | `{thread_id}` | streams `evt attach.state{thread_id, state}`, then `evt attach.output{text}` (sanitized in projectd, 03 §5; D186, D187); `res {state}` on detach or when the thread ends; terminal thread → `E_STATE` with `details.state` (D188) | — |
+| `attach.input` | `{thread_id, text ≤ 8000}` | `{event_id, thread_state}` (`op.attach_input`, D12, D188); terminal thread → `E_STATE` | ancestry |
 | `decisions.list` / `decision.answer` | `{status?}` / `{decision_id, option: 0..4, text?}` (`text` for a re-brief or answer-by-text option, 01 §1.6) | `{decisions: DecisionView[]}` / `{status: resolved \| already_resolved \| cancelled, note}` ("already answered at T" etc., D121) | answer: ancestry |
 | `memory.get` / `.set` / `.delete` | `{keys?}` / `{key, value, expected_revision, expires_at?}` / `{key, expected_revision}` | rows / `{revision}` | set/delete: ancestry (any key; reserved prefixes only here, D3) |
 | `instructions.show` / `.confirm` | `{}` / `{hash}` | text + hashes / `{confirmed_at}` (`messages(kind='command')` row referenced by `instruction_versions`) | confirm: ancestry |
@@ -347,7 +347,7 @@ Grammar: `pp [global flags] <command> [args]`. Global flags: `--project <id|path
 | `pp chat` | (none) | launcher only, no UI of its own: runs pi with the chat-mode extension (D129, below); returns pi's exit code; no `pi` on PATH → `pp: pi not found on PATH`, exit 4, `E_TOOL_NOT_FOUND` (D170) |
 | `pp send` | `<text…> [--wait <dur>]` | one message; `--wait` blocks until the first `MessageView` with `dir='out'` whose `acks` contains the message's event, or whose `event_id` is it (a degraded, capped or dead template, D61, D63) |
 | `pp inbox` | `[--all] [--no-mark]` | pull unseen posts once |
-| `pp attach` | `<thread>` | live sanitized output; typed lines → `attach.input` (D12); refuses terminal threads with the state |
+| `pp attach` | `<thread>` | live sanitized output; typed lines → `attach.input` (D12); refuses terminal threads with the state (exit 5); Ctrl-C detaches (130) (D189) |
 | `pp status` | `[--unseen]` (ro) | `--unseen` prints only the count (shell-prompt hook) |
 | `pp threads` | `[--state <s>…] [--all]` (ro) | default: non-closed |
 | `pp thread` | `show <t> \| cancel <t> \| close <t> [--delete-branch] \| restart <t>` | `restart` per T26 |

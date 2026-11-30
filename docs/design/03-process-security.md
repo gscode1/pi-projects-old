@@ -503,7 +503,7 @@ protection, scoped tokens, no prod credentials) plus guidance. Named tools, nonc
 **Channel rules [code]:** ntfy is send-only (D2), self-hosted or token-protected, 128-bit random topic; payload is
 exactly "N items need you" (no titles, ids, nonces, deep links, thread text). `pp attach` output is sanitized **in
 projectd** before it reaches the socket: remove C0 controls except `\n` and `\t`, DEL, C1 (U+0080-U+009F), every
-ESC-introduced sequence (CSI, OSC, DCS, SS2/SS3), and bidi overrides U+202A-U+202E, U+2066-U+2069. Attach input is
+ESC-introduced sequence (CSI, OSC, DCS, SOS/PM/APC, SS2/SS3) and the 8-bit forms of the same, and bidi overrides U+202A-U+202E, U+2066-U+2069 (a stateful filter at the attach hub, D187). Attach input is
 relayed as an `operator_attached` event at the next run boundary (D12) and never satisfies a decision.
 
 ## 6. Decisions and memory (D3, D10)

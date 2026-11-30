@@ -37,6 +37,8 @@ import { LocalWorkspaceProvider } from "./workspace/local.ts";
 import { worktreesDir } from "./workspace/names.ts";
 import { WorkspaceService } from "./workspace/service.ts";
 import { ensureProjectRow } from "./coord/recover.ts";
+import { addAttachMethods } from "./attach/methods.ts";
+import { AttachHub } from "./attach/hub.ts";
 import { installCrashHandlers } from "./log/crash.ts";
 import { type Level, Logger, safe, type LogSink } from "./log/logger.ts";
 import { FileSink, StderrSink, writeCrashFile } from "./log/sinks.ts";
@@ -293,6 +295,7 @@ export async function main(argv: readonly string[], env: Env): Promise<number> {
   const shells = new ShellRegistry({ db, txns, clock, host });
   let coordinator: CoordinatorActor | undefined;
   let threads: ThreadScheduler | undefined;
+  const attachHub = new AttachHub();
   /** `tm.retention` (01 T27): the auto-close sweep, at most one at a time; set once the workspace service exists. */
   let retention: (() => Promise<unknown>) | undefined;
 
@@ -371,12 +374,15 @@ export async function main(argv: readonly string[], env: Env): Promise<number> {
         projectId: args.project,
         safeActive: () => safeMode.active,
       },
-      methods: addCardMethods(
-        withDaemonStop(
-          withCoordinatorKick(coreMethods(), () => coordinator?.kick()),
-          (cause) => requestStop(cause),
+      methods: addAttachMethods(
+        addCardMethods(
+          withDaemonStop(
+            withCoordinatorKick(coreMethods(), () => coordinator?.kick()),
+            (cause) => requestStop(cause),
+          ),
+          () => cards,
         ),
-        () => cards,
+        { hub: attachHub, kick: () => threads?.kick() },
       ),
       server: { root: projectRow?.root ?? "", pkgVersion: PKG_VERSION, piVersion: PI_PIN, build: BUILD },
       procs: systemProcessTable,
@@ -528,6 +534,7 @@ export async function main(argv: readonly string[], env: Env): Promise<number> {
       expect,
       shells,
       ops,
+      attach: attachHub,
       webFetch: { limits: webFetchLimits(() => config) },
       runEnd: reportRunEnd({
         config,

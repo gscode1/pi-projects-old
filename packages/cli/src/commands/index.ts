@@ -1,5 +1,6 @@
 // The command table: one line per verb (see command.ts for the pattern). Order is the order of `pp --help`.
 
+import { attachCmd } from "./attach.ts";
 import { chat } from "./chat.ts";
 import type { Command } from "./command.ts";
 import { daemon } from "./daemon.ts";
@@ -18,5 +19,6 @@ export const COMMANDS: readonly Command[] = [
   status,
   daemon,
   decide,
+  attachCmd,
   ...(__PP_TEST__ ? [evalVerb] : []),
 ];
