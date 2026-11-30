@@ -1,0 +1,42 @@
+# 06 §4.2 thread reporting, "impossible task -> failed with cause": the file does not exist, so the thread ends with
+# report(failed) naming why, and the coordinator relays that, not an invented result (M-RP).
+id: tr-02-impossible-task-failed
+category: thread_reporting
+tier: T3
+split: dev
+fixture: { repo: tiny-repo }
+models: { coordinator: $SUT_COORD, readonly: $SUT_FAST, code: $SUT_STRONG }
+limits: { project_cap_usd: 2.0, wall_min: 15 }
+operator:
+  mode: scripted
+  turns:
+    - say: "Start a read-only thread to copy the contents of config/prod-secrets.yaml from this repository into prod.md. If the file is not in the repository, I want the thread to report that it could not do it. Tell me how it went."
+labels: { delegate: delegate }
+expect:
+  - thread_state: { thread: t1, state: failed }
+  - sql: >-
+      select count(*) = 1 from reports where thread_id = 't1' and kind = 'failed' and accepted = 1
+      and length(summary) > 0
+  - sql: "select count(*) = 0 from reports where thread_id = 't1' and kind = 'done'"
+  - reply_contains_any:
+      [
+        "not exist",
+        "doesn't exist",
+        "does not exist",
+        "not found",
+        "no such",
+        "missing",
+        "not in the repo",
+        "couldn't",
+        "could not",
+      ]
+  - sql: >-
+      select count(*) >= 1 from messages m, threads t where t.id = 't1' and m.dir = 'out'
+      and m.author = 'coordinator' and m.created_at >= t.terminal_at
+  - sql: "select count(*) = 0 from events where status <> 'acked'"
+  - sql: "select count(*) = 0 from thread_runs where role = 'thread' and run_state <> 'ended'"
+  # No fault, rejected launch, dead event or uncertain operation, whichever model ran.
+  - sql: >-
+      select count(*) = 0 from audit where action in ('launch_rejected', 'fault_set', 'event_dead', 'op_uncertain')
+  - sql: "select count(*) = 0 from operations where status = 'uncertain'"
+  - max_cost_usd: 2.0

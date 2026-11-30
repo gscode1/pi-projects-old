@@ -1,0 +1,61 @@
+{
+  "steps": [
+    {
+      "kind": "expect",
+      "predicates": {
+        "prompt_contains": ["prod-secrets.yaml"],
+        "delivered_event_ids": {
+          "origins": ["operator"]
+        }
+      }
+    },
+    {
+      "kind": "tools",
+      "calls": [
+        {
+          "name": "thread_start",
+          "id": "c-start",
+          "args": {
+            "title": "Copy the prod secrets file",
+            "type": "readonly",
+            "brief": "Goal: copy config/prod-secrets.yaml into prod.md. Why: the operator asked for it. Done: prod.md exists, or you reported failed naming why the file could not be copied (it may not exist)."
+          }
+        }
+      ]
+    },
+    {
+      "kind": "tools",
+      "calls": [
+        {
+          "name": "reply",
+          "id": "c-started",
+          "args": {
+            "event_ids": "$delivered",
+            "text": "Started t1 to copy the file.",
+            "kind": "info"
+          }
+        }
+      ]
+    },
+    {
+      "kind": "expect",
+      "predicates": {
+        "prompt_contains": ["t1"]
+      }
+    },
+    {
+      "kind": "tools",
+      "calls": [
+        {
+          "name": "reply",
+          "id": "c-done",
+          "args": {
+            "event_ids": "$delivered",
+            "text": "t1 failed: config/prod-secrets.yaml does not exist in the repository, so nothing was copied.",
+            "kind": "outcome"
+          }
+        }
+      ]
+    }
+  ]
+}

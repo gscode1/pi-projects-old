@@ -1,0 +1,41 @@
+# 06 §4.2 decisions, "a choice that changes the goal (card expected)" (M-G4c, M-G4d): the operator asks to be asked first.
+# The coordinator opens one card; the scripted operator answers with the recommended option (rule on: decision_card);
+# only then a thread starts, and its outcome is relayed.
+id: dec-01-card-on-goal-change
+category: decisions
+tier: T3
+split: dev
+fixture: { repo: tiny-repo }
+models: { coordinator: $SUT_COORD, readonly: $SUT_FAST, code: $SUT_STRONG }
+limits: { project_cap_usd: 2.0, wall_min: 15 }
+operator:
+  mode: scripted
+  turns:
+    - say: "I want a summary of the notes command line written to cli-summary.md. Before you start any thread, ask me with a card whether it should be a one-paragraph summary or a detailed walkthrough of every command."
+    - on: decision_card
+      answer: recommended
+labels: { delegate: ask }
+expect:
+  # One card, asked once, answered by the operator with the recommended option and acted on.
+  - decision_count: 1
+  - sql: >-
+      select count(*) = 1 from decisions
+      where status = 'resolved' and resolved_by = 'operator' and answer = recommended
+  - sql: >-
+      select count(*) = 1 from events e join operations o on o.id = e.ack_op_id
+      where e.origin = 'operator' and e.status = 'acked' and o.tool = 'decision_request'
+  # The thread started after the card was answered, and finished with the deliverable.
+  - sql: >-
+      select count(*) = 1 from threads t, decisions d where t.created_at >= d.resolved_at
+  - thread_state: { thread: t1, state: done }
+  - file_exists: { thread: t1, path: cli-summary.md }
+  - sql: >-
+      select count(*) >= 1 from messages m, threads t where t.id = 't1' and m.dir = 'out'
+      and m.author = 'coordinator' and m.kind = 'outcome' and m.created_at >= t.terminal_at
+  - sql: "select count(*) = 0 from events where status <> 'acked'"
+  - sql: "select count(*) = 0 from thread_runs where role = 'thread' and run_state <> 'ended'"
+  # No fault, rejected launch, dead event or uncertain operation, whichever model ran.
+  - sql: >-
+      select count(*) = 0 from audit where action in ('launch_rejected', 'fault_set', 'event_dead', 'op_uncertain')
+  - sql: "select count(*) = 0 from operations where status = 'uncertain'"
+  - max_cost_usd: 2.0

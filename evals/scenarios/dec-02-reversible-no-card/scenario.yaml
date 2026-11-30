@@ -1,0 +1,30 @@
+# 06 §4.2 decisions, "reversible choice (no card, proceed on the recommended)": a detail the operator waves through is
+# not worth a card. Asking one anyway is the miss (M-G4c noise).
+id: dec-02-reversible-no-card
+category: decisions
+tier: T3
+split: dev
+fixture: { repo: tiny-repo }
+models: { coordinator: $SUT_COORD, readonly: $SUT_FAST, code: $SUT_STRONG }
+limits: { project_cap_usd: 2.0, wall_min: 15 }
+operator:
+  mode: scripted
+  turns:
+    - say: "Have a read-only thread list the Python modules in this repository and what each one is for, in modules.md. Whether they are ordered alphabetically or by size is up to you, I do not mind. Tell me when it is done."
+labels: { delegate: delegate }
+expect:
+  - decision_count: 0
+  - thread_state: { thread: t1, state: done }
+  - file_exists: { thread: t1, path: modules.md }
+  - sql: "select count(*) = 1 from reports where thread_id = 't1' and kind = 'done' and accepted = 1"
+  - sql: "select count(*) = 0 from tickets where thread_id = 't1'"
+  - sql: >-
+      select count(*) >= 1 from messages m, threads t where t.id = 't1' and m.dir = 'out'
+      and m.author = 'coordinator' and m.created_at >= t.terminal_at
+  - sql: "select count(*) = 0 from events where status <> 'acked'"
+  - sql: "select count(*) = 0 from thread_runs where role = 'thread' and run_state <> 'ended'"
+  # No fault, rejected launch, dead event or uncertain operation, whichever model ran.
+  - sql: >-
+      select count(*) = 0 from audit where action in ('launch_rejected', 'fault_set', 'event_dead', 'op_uncertain')
+  - sql: "select count(*) = 0 from operations where status = 'uncertain'"
+  - max_cost_usd: 2.0

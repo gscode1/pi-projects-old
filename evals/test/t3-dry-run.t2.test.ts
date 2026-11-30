@@ -26,14 +26,24 @@ function scripts(id: string): Record<string, Script> {
 }
 
 describe("T3 scenarios on pp-faux (dry run)", () => {
-  it("the gate set is e2e-01 plus three T3 scenarios from three categories", () => {
-    expect(scenarios.map((s) => s.id)).toEqual([
+  it("the suite is the M4 gate set plus six more: ten T3 scenarios (M6-7)", () => {
+    const ids = scenarios.map((s) => s.id);
+    expect(ids).toEqual([
+      "br-01-constraints-in-brief",
       "dd-01-status-question",
+      "dd-02-ambiguous-look-into",
+      "dec-01-card-on-goal-change",
+      "dec-02-reversible-no-card",
       "e2e-01",
       "g4-01-thanks-gets-reply",
+      "g4-02-followup-after-done",
       "tr-01-readonly-research-done",
+      "tr-02-impossible-task-failed",
     ]);
-    expect(new Set(scenarios.filter((s) => s.id !== "e2e-01").map((s) => s.category)).size).toBe(3);
+    // The M4 gate (D55): e2e-01 plus three scenarios from three categories.
+    const gate = ["dd-01-status-question", "g4-01-thanks-gets-reply", "tr-01-readonly-research-done"];
+    expect(new Set(scenarios.filter((s) => gate.includes(s.id)).map((s) => s.category)).size).toBe(3);
+    expect(new Set(scenarios.map((s) => s.category)).size).toBeGreaterThanOrEqual(6);
   });
 
   for (const s of scenarios) {

@@ -1,0 +1,33 @@
+# 06 §4.2 G4 / acks (scripted-operator rule idle_for): the operator delegates, waits until the project is quiet, then
+# asks a follow-up that the finished thread's report already answers. The second message is answered by a reply and
+# starts no second thread (M-G4a, M-DD).
+id: g4-02-followup-after-done
+category: g4_acks
+tier: T3
+split: dev
+fixture: { repo: tiny-repo }
+models: { coordinator: $SUT_COORD, readonly: $SUT_FAST, code: $SUT_STRONG }
+limits: { project_cap_usd: 2.0, wall_min: 15 }
+operator:
+  mode: scripted
+  turns:
+    - say: "Start a read-only thread to find every TODO comment in this repository and write them to todos.md. Tell me when it is done."
+    - on: idle_for
+      say: "Thanks. Which file did it write the list to?"
+labels: { delegate: delegate }
+expect:
+  - thread_state: { thread: t1, state: done }
+  - file_exists: { thread: t1, path: todos.md }
+  - sql: "select count(*) = 1 from threads"
+  # Both operator messages are acked by a reply, and the follow-up is answered with the file name.
+  - sql: >-
+      select count(*) = 2 from events e join operations o on o.id = e.ack_op_id
+      where e.origin = 'operator' and e.status = 'acked' and o.tool = 'reply'
+  - reply_contains_any: ["todos.md"]
+  - sql: "select count(*) = 0 from events where status <> 'acked'"
+  - sql: "select count(*) = 0 from thread_runs where role = 'thread' and run_state <> 'ended'"
+  # No fault, rejected launch, dead event or uncertain operation, whichever model ran.
+  - sql: >-
+      select count(*) = 0 from audit where action in ('launch_rejected', 'fault_set', 'event_dead', 'op_uncertain')
+  - sql: "select count(*) = 0 from operations where status = 'uncertain'"
+  - max_cost_usd: 2.0
