@@ -258,8 +258,8 @@ describe("operator extension in a real pi (T2)", () => {
         await sleep(150);
         run.write("\r");
       };
-      // The pp chat footer replaces pi's (D272): project and coordinator model, not "no model" and a context meter.
-      await run.waitFor(/repo · coordinator \S+/, 60_000);
+      // The static footer shows the chat/project cue, coordinator state and configured model.
+      await run.waitFor(/pp chat: repo · .*coord \w+.*model \S+/, 60_000);
       await type("hello from pp chat");
       await until("the line at the coordinator", () => op.rows().length === 1);
       // Raw pty output: colour codes sit between the author and the text.

@@ -11,6 +11,7 @@ import { PpError, THREAD_STATES } from "@pp/protocol";
 import type { MessageView, StatusView, ThreadView } from "@pp/protocol";
 import { truncateToWidth } from "@earendil-works/pi-tui";
 import { CliError } from "../args.ts";
+import { activityFromStatus, formatActivity, type Activity } from "./activity.ts";
 import { ENTRY, type NoteData, type PostData, registerRenderers, type SentData } from "./render.ts";
 
 /** What the extension needs from the outside: project discovery, the socket and the cursor file (`pp/client`). */
@@ -28,6 +29,9 @@ const BACKOFF_START_MS = 1_000;
 const BACKOFF_MAX_MS = 30_000;
 const SEEN_MAX = 2_000;
 const WATCH_LINES = 8;
+// Full status reads include historical data: limit each chat to four snapshots per minute.
+const ACTIVITY_INTERVAL_MS = 15_000;
+const ACTIVITY_TIMEOUT_MS = 5_000;
 const TERMINAL = new Set<string>(["done", "failed", "cancelled", "closed"]);
 const LIVE_STATES = THREAD_STATES.filter((st) => !TERMINAL.has(st));
 const STOP_WATCHING = "Stop watching";
@@ -71,6 +75,11 @@ export function createOperator<P extends { id: string }>(pi: ExtensionAPI, deps:
   const shown = new Set<string>();
   /** The last `status` read: non-terminal threads, open cards, the coordinator's model (D271, D272). */
   let counts = { active: 0, cards: 0, model: undefined as string | undefined };
+  let activity: Activity = { freshness: "initial" };
+  let activityToken = 0;
+  let activityWake: (() => void) | undefined;
+  let activityConnectionWake: (() => void) | undefined;
+  let activityBackingOff = false;
   let footerRender: (() => void) | undefined;
   /** `/pp threads`: one watch at a time, on its own second connection (D271). */
   let watch: { threadId: string; conn: OperatorClient } | undefined;
@@ -91,6 +100,7 @@ export function createOperator<P extends { id: string }>(pi: ExtensionAPI, deps:
     const c = client;
     client = undefined;
     connecting = undefined;
+    if (c !== undefined) activityConnectionWake?.();
     c?.close();
   }
 
@@ -109,9 +119,16 @@ export function createOperator<P extends { id: string }>(pi: ExtensionAPI, deps:
             throw new Error("project binding changed");
           }
           client = c;
+          if (mode && activity.freshness === "disconnected" && !activityBackingOff) activityWake?.();
           void c.closed.then(() => {
             if (client === c) {
               client = undefined;
+              activityConnectionWake?.();
+              if (mode) {
+                activity = { freshness: "disconnected" };
+                setStatus();
+                if (!activityBackingOff) activityWake?.();
+              }
               if (connecting === pending) connecting = undefined;
             }
           });
@@ -164,7 +181,7 @@ export function createOperator<P extends { id: string }>(pi: ExtensionAPI, deps:
         } catch {
           id = "(no project)";
         }
-        text = ["pp chat: " + id, ...tail].join(" · ");
+        text = formatActivity(id, activity, 200);
       } else if (tail.length > 0) {
         text = ["pp:", tail.join(" · ")].join(" ");
       }
@@ -177,6 +194,7 @@ export function createOperator<P extends { id: string }>(pi: ExtensionAPI, deps:
 
   /** One `status` read for the footer counts; a failure keeps the last numbers (the poller says when projectd is gone). */
   async function refreshCounts(): Promise<void> {
+    if (mode) return;
     try {
       const p = project();
       const gen = generation;
@@ -185,10 +203,10 @@ export function createOperator<P extends { id: string }>(pi: ExtensionAPI, deps:
         st = await (await getClient(p, gen)).call("status", {});
       } catch (e) {
         // A shutdown or rebind closed the connection under us: do not open a new one for a footer.
-        if (gen !== generation || !isUnavailable(e)) return;
+        if (gen !== generation || mode || !isUnavailable(e)) return;
         st = await call(p, (c) => c.call("status", {}));
       }
-      if (gen !== generation) return;
+      if (gen !== generation || mode) return;
       let active = 0;
       for (const [state, n] of Object.entries(st.threads)) if (!TERMINAL.has(state)) active += n ?? 0;
       counts = { active, cards: st.open_cards, model: st.coordinator_model };
@@ -210,8 +228,7 @@ export function createOperator<P extends { id: string }>(pi: ExtensionAPI, deps:
           } catch {
             id = "(no project)";
           }
-          const model = counts.model === undefined ? [] : [`coordinator ${counts.model}`];
-          const text = [id, ...model, ...countParts(counts.active, counts.cards)].join(" · ");
+          const text = formatActivity(id, activity, Math.max(0, width - 1));
           return [truncateToWidth(theme.fg("dim", ` ${text}`), width)];
         },
         invalidate: () => undefined,
@@ -386,8 +403,90 @@ export function createOperator<P extends { id: string }>(pi: ExtensionAPI, deps:
     })();
   }
 
+  /** A separate serial status loop: replies can remain quiet indefinitely. */
+  function startActivity(): void {
+    if (!mode) return;
+    const token = ++activityToken;
+    const gen = generation;
+    activityBackingOff = false;
+    void (async () => {
+      let backoff = ACTIVITY_INTERVAL_MS;
+      while (mode && token === activityToken && gen === generation) {
+        let c: OperatorClient | undefined;
+        try {
+          const p = project();
+          c = await getClient(p, gen);
+          if (!mode || token !== activityToken || gen !== generation) break;
+          if (client !== c) continue;
+          // A confirmed transport change abandons this wait; the old request retains its own timeout.
+          // Promise.race attaches rejection handlers even if the old request settles later.
+          const changed = Symbol("connection changed");
+          let signal: (() => void) | undefined;
+          const connectionChanged = new Promise<typeof changed>((resolve) => {
+            signal = () => resolve(changed);
+            activityConnectionWake = signal;
+          });
+          let st: StatusView | typeof changed;
+          try {
+            st = await Promise.race([c.call("status", {}, { timeoutMs: ACTIVITY_TIMEOUT_MS }), connectionChanged]);
+          } finally {
+            if (activityConnectionWake === signal) activityConnectionWake = undefined;
+          }
+          if (!mode || token !== activityToken || gen !== generation) break;
+          if (st === changed) {
+            if (client !== undefined) continue;
+            throw new Error("connection closed");
+          }
+          if (client !== c) {
+            if (client !== undefined) continue;
+            throw new Error("connection closed");
+          }
+          if (st.project_id !== p.id) throw new Error("project changed");
+          activity = activityFromStatus(st);
+          backoff = ACTIVITY_INTERVAL_MS;
+          setStatus();
+        } catch {
+          if (!mode || token !== activityToken || gen !== generation) break;
+          if (c !== undefined && client !== c) {
+            // A late result from a replaced connection cannot paint over its successor.
+            if (client !== undefined) continue;
+            activity = { freshness: "disconnected" };
+            backoff = ACTIVITY_INTERVAL_MS;
+          } else {
+            activity = { freshness: c === undefined ? "disconnected" : "stale" };
+            backoff = Math.min(backoff * 2, BACKOFF_MAX_MS);
+            activityBackingOff = true;
+          }
+          // A status failure is not proof that the shared transport is unhealthy.
+          setStatus();
+        }
+        await new Promise<void>((resolve) => {
+          const done = (): void => {
+            clearTimeout(timer);
+            if (activityWake === done) activityWake = undefined;
+            resolve();
+          };
+          const timer = setTimeout(done, backoff);
+          activityWake = done;
+          if (!mode || token !== activityToken || gen !== generation) done();
+        });
+        if (token === activityToken) activityBackingOff = false;
+      }
+    })();
+  }
+
+  function stopActivity(): void {
+    activityToken++;
+    activityBackingOff = false;
+    activityConnectionWake?.();
+    activityWake?.();
+    activity = { freshness: "initial" };
+    counts = { active: 0, cards: 0, model: undefined };
+  }
+
   function stop(): void {
     generation++;
+    stopActivity();
     polling = false;
     wake?.();
     stopWatch();
@@ -434,6 +533,7 @@ export function createOperator<P extends { id: string }>(pi: ExtensionAPI, deps:
       stop();
       flag = name;
       bound = { key: `${cwd}\n${name}`, project: next };
+      if (mode) startActivity();
     }
     note(`talking to project ${next.id}`);
     setStatus();
@@ -445,6 +545,7 @@ export function createOperator<P extends { id: string }>(pi: ExtensionAPI, deps:
       stop();
       bound = undefined;
       cwd = ctx.cwd;
+      if (mode) startActivity();
     }
     ui = ctx.ui;
   };
@@ -462,7 +563,10 @@ export function createOperator<P extends { id: string }>(pi: ExtensionAPI, deps:
     counts = { active: 0, cards: 0, model: undefined };
     setStatus();
     if (locked) installFooter();
-    if (mode) ensurePoller();
+    if (mode) {
+      ensurePoller();
+      startActivity();
+    }
   });
 
   pi.on("session_shutdown", (_event, ctx) => {
@@ -479,7 +583,12 @@ export function createOperator<P extends { id: string }>(pi: ExtensionAPI, deps:
       rememberCtx(ctx);
       const raw = args.trim();
       if (raw === "on") {
-        mode = true;
+        if (!mode) {
+          // Cancel any legacy footer read before starting the serial activity loop.
+          dropClient();
+          mode = true;
+          startActivity();
+        }
         setStatus();
         note(CHAT_NOTICE);
         ensurePoller();
@@ -491,6 +600,8 @@ export function createOperator<P extends { id: string }>(pi: ExtensionAPI, deps:
           return;
         }
         mode = false;
+        stopActivity();
+        dropClient();
         setStatus();
         note("chat mode off: typed lines go to pi's model again");
         return;
