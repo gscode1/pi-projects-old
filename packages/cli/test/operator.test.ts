@@ -691,6 +691,113 @@ describe("operator extension: footer counts and /pp threads (D271)", () => {
 });
 
 describe("operator extension: activity lifecycle", () => {
+  it("bounds status calls and backs off serially on timeouts", async () => {
+    const t = await threadsFixture({ active: 0, cards: 0 });
+    const calls: unknown[] = [];
+    const closes: ReturnType<typeof vi.fn>[] = [];
+    const connect = async (): Promise<OperatorClient> => {
+      const close = vi.fn();
+      closes.push(close);
+      return {
+        close,
+        closed: new Promise<void>(() => undefined),
+        call: (method: string, _params: unknown, opts: unknown) => {
+          if (method !== "status") return new Promise(() => undefined);
+          calls.push(opts);
+          return Promise.reject(new PpError("E_TIMEOUT", "status timeout"));
+        },
+      } as unknown as OperatorClient;
+    };
+    const r = await rig({ p1: t.f }, { connect });
+    vi.useFakeTimers();
+    try {
+      await r.pp("on");
+      await vi.advanceTimersByTimeAsync(0);
+      expect(calls).toEqual([{ timeoutMs: 5_000 }]);
+      expect(closes[0]).toHaveBeenCalled();
+      expect(r.status["pp"]).toBe("pp chat: p1 · stale");
+      const entries = r.pi.entries.length;
+      await vi.advanceTimersByTimeAsync(9_999);
+      expect(calls).toHaveLength(1);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(calls).toHaveLength(2);
+      await vi.advanceTimersByTimeAsync(19_999);
+      expect(calls).toHaveLength(2);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(calls).toHaveLength(3);
+      await vi.advanceTimersByTimeAsync(29_999);
+      expect(calls).toHaveLength(3);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(calls).toHaveLength(4);
+      expect(r.pi.entries).toHaveLength(entries);
+    } finally {
+      r.shutdown();
+      vi.useRealTimers();
+    }
+  });
+
+  it("refreshes immediately on reconnect and ignores a late reply after shutdown", async () => {
+    const t = await threadsFixture({ active: 0, cards: 0 });
+    let disconnect: (() => void) | undefined;
+    let late: ((value: unknown) => void) | undefined;
+    let made = 0;
+    const connect = async (): Promise<OperatorClient> => {
+      const number = ++made;
+      const closed = new Promise<void>((resolve) => {
+        if (number === 1) disconnect = resolve;
+      });
+      return {
+        close: vi.fn(),
+        closed,
+        call: (method: string) => {
+          if (method !== "status") return new Promise(() => undefined);
+          if (number === 1)
+            return Promise.resolve({ project_id: "p1", coordinator: "idle", threads: {}, open_cards: 0 });
+          return new Promise((resolve) => {
+            late = resolve;
+          });
+        },
+      } as unknown as OperatorClient;
+    };
+    const r = await rig({ p1: t.f }, { connect });
+    await r.pp("on");
+    await eventually(() => expect(r.status["pp"]).toBe("pp chat: p1 · coord idle"));
+    disconnect?.();
+    await eventually(() => expect(r.status["pp"]).toBe("pp chat: p1 · disconnected"));
+    await eventually(() => expect(late).toBeDefined());
+    r.shutdown();
+    expect(r.status["pp"]).toBeUndefined();
+    late?.({ project_id: "p1", coordinator: "streaming", threads: { running: 8 }, open_cards: 0 });
+    await Promise.resolve();
+    expect(r.status["pp"]).toBeUndefined();
+  });
+
+  it("fences an old project's status across a rebind", async () => {
+    const t1 = await threadsFixture({ active: 0, cards: 0 });
+    const t2 = await threadsFixture({ active: 0, cards: 0 });
+    const pending = new Map<string, (value: unknown) => void>();
+    const connect = async (p: { id: string }): Promise<OperatorClient> =>
+      ({
+        close: vi.fn(),
+        closed: new Promise<void>(() => undefined),
+        call: (method: string) => {
+          if (method === "status") return new Promise((resolve) => pending.set(p.id, resolve));
+          if (method === "message.send") return Promise.resolve({});
+          return new Promise(() => undefined);
+        },
+      }) as unknown as OperatorClient;
+    const r = await rig({ p1: t1.f, p2: t2.f }, { connect });
+    await r.pp("on");
+    await eventually(() => expect(pending.has("p1")).toBe(true));
+    await r.pp("@p2 hello");
+    await eventually(() => expect(pending.has("p2")).toBe(true));
+    pending.get("p1")?.({ project_id: "p1", coordinator: "idle", threads: { stalled: 9 }, open_cards: 0 });
+    await Promise.resolve();
+    expect(r.status["pp"]).toBe("pp chat: p2 · connecting");
+    pending.get("p2")?.({ project_id: "p2", coordinator: "streaming", threads: { running: 1 }, open_cards: 0 });
+    await eventually(() => expect(r.status["pp"]).toBe("pp chat: p2 · coord streaming · 1 running"));
+  });
+
   it("ignores a late status after mode off and does not write it into the new session", async () => {
     const t = await threadsFixture({ active: 0, cards: 0 });
     const pending: ((value: unknown) => void)[] = [];
