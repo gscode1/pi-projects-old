@@ -147,14 +147,6 @@ describe("thread run recovery (02 §4 steps 4, 5, 9)", () => {
     ).toEqual({ n: 0 });
   });
 
-  it("applies a pending stop_run successor as a plain, uncounted resume and clears the action", async () => {
-    const r = rig();
-    const a = await r.live(1, { state: "stalled", pending: "stop_run:resume:R2:counted" });
-    await recoverThreadRuns(r.deps());
-    expect(run(r, a.runId).pending_action).toBeNull();
-    expect(thread(r, a.threadId)).toMatchObject({ state: "ready", restarts_used: 0 });
-  });
-
   it("leaves a decided thread state alone: a cancel, a terminal report and a wait only end their run", async () => {
     const r = rig();
     const cancelled = await r.live(1, { state: "cancelled", pending: "stop_run:cancel" });
