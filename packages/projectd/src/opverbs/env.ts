@@ -14,7 +14,7 @@ export interface OperatorVerbEnv extends CardEnv {
   /** Absent for an unregistered project and in `safe` mode (no coordinator, no threads). */
   workspace?: WorkspaceService | undefined;
   threads: () => Pick<ThreadScheduler, "kick" | "actor"> | undefined;
-  paths: Pick<StatePaths, "logs" | "projectdLog">;
+  paths: Pick<StatePaths, "logs" | "projectdLog" | "instructions">;
   /** The effective config for these `settings` rows: files, env and flags as at startup; throws `ConfigError`. */
   buildConfig: (settings: { key: string; value: string }[]) => EffectiveConfig;
   /** Runs a post-commit task; a failure is logged (the effect records its own outcome). Tests await them. */

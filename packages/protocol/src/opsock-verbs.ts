@@ -110,6 +110,35 @@ export interface OpResolveResult {
   status: "done" | "failed";
 }
 
+export const InstructionsShowParams = Type.Object({});
+export type InstructionsShowParams = Static<typeof InstructionsShowParams>;
+export interface InstructionsVersion {
+  hash: string;
+  seen_at: number;
+  confirmed_at: number | null;
+}
+export interface InstructionsShowResult {
+  /** sha256 of `instructions.md` as it is on disk now (of the empty text when the file is missing). */
+  hash: string;
+  /** The text on disk now: what `confirm` would pin. */
+  text: string;
+  /** The hash children are given; null before projectd has pinned a first version. */
+  pinned_hash: string | null;
+  pinned_text: string;
+  /** The on-disk hash while it differs from the pinned one (unused until confirmed), else null. */
+  pending_hash: string | null;
+  versions: InstructionsVersion[];
+}
+
+export const InstructionsConfirmParams = Type.Object({ hash: Type.String({ minLength: 8, maxLength: 64 }) });
+export type InstructionsConfirmParams = Static<typeof InstructionsConfirmParams>;
+export interface InstructionsConfirmResult {
+  hash: string;
+  confirmed_at: number;
+  /** false when `hash` was already the pinned one (a repeat confirm changes nothing). */
+  changed: boolean;
+}
+
 export const ConfigGetParams = Type.Object({
   key: Type.Optional(Type.String({ minLength: 1 })),
   defaults: Type.Optional(Type.Boolean()),
@@ -187,6 +216,8 @@ export interface OperatorVerbMethods {
   deliver: { params: DeliverParams; result: DeliverResult };
   "run.forget": { params: RunForgetParams; result: RunForgetResult };
   "op.resolve": { params: OpResolveParams; result: OpResolveResult };
+  "instructions.show": { params: InstructionsShowParams; result: InstructionsShowResult };
+  "instructions.confirm": { params: InstructionsConfirmParams; result: InstructionsConfirmResult };
   "config.get": { params: ConfigGetParams; result: ConfigGetResult };
   "config.set": { params: ConfigSetParams; result: ConfigSetResult };
   "config.reload": { params: ConfigReloadParams; result: ConfigReloadResult };

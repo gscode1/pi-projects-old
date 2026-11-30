@@ -21,6 +21,7 @@ import { addCardMethods } from "./cards/methods.ts";
 import { addOperatorVerbMethods, type OperatorVerbEnv } from "./opverbs/index.ts";
 import type { CardEnv } from "./cards/env.ts";
 import { expireWaits } from "./cards/expiry.ts";
+import { checkInstructions } from "./instructions/pin.ts";
 import { deferCardReminders, remindCards } from "./cards/reminders.ts";
 import { CoordinatorActor } from "./coord/actor.ts";
 import { reconcileFilesPuts, sweepFilesTmp } from "./files/recover.ts";
@@ -633,6 +634,7 @@ export async function main(argv: readonly string[], env: Env): Promise<number> {
       try {
         expireWaits(cards);
         remindCards(cards);
+        checkInstructions({ ...cards, push: config.boolean("channels.ntfy.enabled") }, paths.instructions);
       } catch (e) {
         logger.error("cards.wait_expiry_failed", {}, e);
       }

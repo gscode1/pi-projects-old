@@ -8,7 +8,7 @@
 // error stop, D64), the run-end contract (01 §4), K5 on an overflow, and project-fault probes (01 §2.3) for launch
 // and auth failures. Degraded mode and its backoff, K5 at 80 % context, K7, K9 and the full handoff are M8.
 
-import { existsSync, readFileSync } from "node:fs";
+import { type InstructionsEnv, pinnedInstructions } from "../instructions/pin.ts";
 import { join } from "node:path";
 import { parseDuration, type Payload, ROLE_TOOLS, type ToolName } from "@pp/protocol";
 import { fault } from "../fault/index.ts";
@@ -270,6 +270,12 @@ export class CoordinatorActor {
     return { windowMs: this.d.config.durationMs("digest.window"), maxHints: this.d.config.number("digest.max_hints") };
   }
 
+  /** The pinned `instructions.md` (D202): a change on disk is observed here and stays unused until confirmed. */
+  private instructionsEnv(): InstructionsEnv {
+    const { db, txns, clock, ids, config, onOutbound } = this.d;
+    return { db, txns, clock, ids, push: config.boolean("channels.ntfy.enabled"), onOutbound };
+  }
+
   // ---- K1, K2: spawn and handshake ----
 
   private async k1(): Promise<void> {
@@ -390,7 +396,7 @@ export class CoordinatorActor {
       run_gen: runGen,
       limits,
       sections: welcomeSections("coordinator", {
-        instructions: existsSync(paths.instructions) ? readFileSync(paths.instructions, "utf8") : "",
+        instructions: pinnedInstructions(this.instructionsEnv(), paths.instructions).text,
         memory: loadMemory(db),
         repoContext: readRepoContext(this.d.root, this.d.root, config.sizeBytes("threads.repo_context_max")),
         nowMs: clock.wallMs(),
