@@ -1,7 +1,8 @@
-// `pp doctor` (04 §5, ro; exit 8 warnings, 9 failures). Minimal in M8-2: only the cost checks of 01 §7 (D7), which need
-// no daemon: a mapped model with no price and no token cap (a failure: the dollar cap would be unenforced), and a
-// subscription login (a warning: dollars are notional, the token caps are the bound). The other checks of 04 §5
-// (versions, sockets, locks, orphans, outbox lag, ...) are M9-1.
+// `pp doctor` (04 §5, ro; exit 8 warnings, 9 failures). Never starts projectd: every check reads the machine or
+// `project.db` read-only. The checks are pure functions in `doctor/checks.ts`, the inputs come from `doctor/gather.ts`
+// (every probe injectable), and this file holds what M8-2 added: the cost checks of 01 §7 (D7), a mapped model with no
+// price and no token cap (a failure: the dollar cap would be unenforced) and a subscription login (a warning: dollars
+// are notional, the token caps are the bound).
 
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -17,17 +18,15 @@ import {
   settingsReadOnly,
 } from "@pp/projectd";
 import { EXIT, parseFlags, usage } from "../args.ts";
+import { type Check, runChecks, worstOf } from "../doctor/checks.ts";
+import { gatherInput, type Probes, realProbes } from "../doctor/gather.ts";
 import type { Ctx, Result } from "../context.ts";
 import { projectOf } from "../session.ts";
+import { defaultRunner } from "../watchdog/service.ts";
+import { piAuthCheck } from "./init.ts";
 import type { Command } from "./command.ts";
 
-export type CheckStatus = "ok" | "warn" | "fail";
-
-export interface Check {
-  name: string;
-  status: CheckStatus;
-  detail: string;
-}
+export type { Check, CheckStatus } from "../doctor/checks.ts";
 
 /** Every mapped model (`models.default.*` and `models.allowed.*`), sorted. */
 function mappedModels(config: EffectiveConfig): string[] {
@@ -113,45 +112,59 @@ export function costChecks(i: CostCheckInput): Check[] {
   return checks;
 }
 
-async function run(ctx: Ctx, argv: readonly string[]): Promise<Result> {
-  const p = parseFlags(argv, {});
-  if (p.positionals.length > 0) throw usage("pp doctor takes no arguments");
-  const project = projectOf(ctx);
-  let config: EffectiveConfig | ConfigError;
-  try {
-    config = loadConfig({
-      globalFile: globalConfigFile(ctx.env),
-      projectFile: project.paths.configToml,
-      settings: settingsReadOnly(project.paths.projectDb),
-      env: ctx.env,
-      prices: PI_CATALOG_PRICES,
+/** The mapped providers of a loaded config, sorted. */
+function providersOf(config: EffectiveConfig): string[] {
+  return [...new Set(mappedModels(config).map((m) => m.slice(0, m.indexOf("/"))))].sort();
+}
+
+export function makeDoctor(injected?: Partial<Probes>): Command {
+  async function run(ctx: Ctx, argv: readonly string[]): Promise<Result> {
+    const p = parseFlags(argv, { bool: ["--fix-perms"] });
+    if (p.positionals.length > 0) throw usage("usage: pp doctor [--fix-perms]");
+    const project = projectOf(ctx);
+    let config: EffectiveConfig | ConfigError;
+    try {
+      config = loadConfig({
+        globalFile: globalConfigFile(ctx.env),
+        projectFile: project.paths.configToml,
+        settings: settingsReadOnly(project.paths.projectDb),
+        env: ctx.env,
+        prices: PI_CATALOG_PRICES,
+      });
+    } catch (e) {
+      if (!(e instanceof ConfigError)) throw e;
+      config = e;
+    }
+    const loaded = config instanceof ConfigError ? undefined : config;
+    const authFile = join(operatorPiAgentDir(ctx.env), "auth.json");
+    const auth = existsSync(authFile) ? authTypes(readFileSync(authFile, "utf8")) : new Map<string, string>();
+    let skipAuth: ReadonlySet<string> = new Set();
+    if (__PP_TEST__) skipAuth = (await import("../testing/faux.ts")).FAUX_PROVIDERS;
+    const probes: Probes = { ...realProbes(defaultRunner, piAuthCheck), ...injected };
+    const { input, present } = await gatherInput({
+      ctx,
+      project,
+      config: loaded,
+      providers: loaded === undefined ? [] : providersOf(loaded),
+      fixPerms: p.bools.has("--fix-perms"),
+      probes,
+      skipAuth,
     });
-  } catch (e) {
-    if (!(e instanceof ConfigError)) throw e;
-    config = e;
+    const checks = runChecks({ ...input, cost: costChecks({ config, prices: PI_CATALOG_PRICES, auth }) }, present);
+    const worst = worstOf(checks);
+    return {
+      data: { checks, status: worst },
+      lines: checks.map((c) => `${c.status.toUpperCase().padEnd(4)} ${c.name}: ${c.detail}`),
+      exit: worst === "fail" ? EXIT.doctorFailures : worst === "warn" ? EXIT.doctorWarnings : EXIT.ok,
+    };
   }
-  const authFile = join(operatorPiAgentDir(ctx.env), "auth.json");
-  const auth = existsSync(authFile) ? authTypes(readFileSync(authFile, "utf8")) : new Map<string, string>();
-  const checks = costChecks({ config, prices: PI_CATALOG_PRICES, auth });
-  const worst = checks.some((c) => c.status === "fail")
-    ? "fail"
-    : checks.some((c) => c.status === "warn")
-      ? "warn"
-      : "ok";
   return {
-    data: { checks, status: worst },
-    lines: [
-      ...checks.map((c) => `${c.status.toUpperCase().padEnd(4)} ${c.name}: ${c.detail}`),
-      "(minimal doctor: cost checks only; the other checks of 04 §5 are M9-1)",
-    ],
-    exit: worst === "fail" ? EXIT.doctorFailures : worst === "warn" ? EXIT.doctorWarnings : EXIT.ok,
+    name: "doctor",
+    summary: "check the setup: versions, store, socket, watchdog, ntfy, disk, worktrees, cost",
+    usage: ["doctor [--fix-perms]"],
+    readOnly: true,
+    run,
   };
 }
 
-export const doctor: Command = {
-  name: "doctor",
-  summary: "check the setup (cost checks only for now)",
-  usage: ["doctor"],
-  readOnly: true,
-  run,
-};
+export const doctor: Command = makeDoctor();
