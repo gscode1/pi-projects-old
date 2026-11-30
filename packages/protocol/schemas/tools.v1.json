@@ -1032,7 +1032,7 @@
     },
     {
       "name": "thread_restart",
-      "description": "Restart a stopped thread from its last checkpoint.",
+      "description": "Resume a thread waiting for you from its last checkpoint. A failed thread is not restarted: start a follow-up with thread_start(follows).",
       "roles": ["coordinator"],
       "terminal": false,
       "acks": true,
@@ -1070,56 +1070,8 @@
             "pattern": "^t[0-9]+$"
           },
           "state": {
-            "anyOf": [
-              {
-                "type": "string",
-                "const": "queued"
-              },
-              {
-                "type": "string",
-                "const": "ready"
-              },
-              {
-                "type": "string",
-                "const": "running"
-              },
-              {
-                "type": "string",
-                "const": "stalled"
-              },
-              {
-                "type": "string",
-                "const": "waiting_timer"
-              },
-              {
-                "type": "string",
-                "const": "waiting_coordinator"
-              },
-              {
-                "type": "string",
-                "const": "waiting_operator"
-              },
-              {
-                "type": "string",
-                "const": "done"
-              },
-              {
-                "type": "string",
-                "const": "failed"
-              },
-              {
-                "type": "string",
-                "const": "cancelled"
-              },
-              {
-                "type": "string",
-                "const": "closed"
-              }
-            ]
-          },
-          "decision_id": {
             "type": "string",
-            "pattern": "^[0-9A-HJKMNP-TV-Z]{26}$"
+            "const": "ready"
           },
           "unacked": {
             "type": "array",
@@ -1193,44 +1145,6 @@
       }
     },
     {
-      "name": "thread_close",
-      "description": "Close a finished thread (done, failed or cancelled) and release its workspace.",
-      "roles": ["coordinator"],
-      "terminal": false,
-      "acks": false,
-      "parameters": {
-        "type": "object",
-        "required": ["thread_id"],
-        "properties": {
-          "thread_id": {
-            "type": "string",
-            "pattern": "^t[0-9]+$"
-          }
-        },
-        "additionalProperties": false
-      },
-      "result": {
-        "type": "object",
-        "required": ["thread_id", "state", "replayed"],
-        "properties": {
-          "thread_id": {
-            "type": "string",
-            "pattern": "^t[0-9]+$"
-          },
-          "state": {
-            "type": "string",
-            "const": "closed"
-          },
-          "branch": {
-            "type": "string"
-          },
-          "replayed": {
-            "type": "boolean"
-          }
-        }
-      }
-    },
-    {
       "name": "memory_get",
       "description": "Read project memory rows by keys or key prefix, with their provenance.",
       "roles": ["coordinator", "readonly", "code"],
@@ -1294,7 +1208,7 @@
     },
     {
       "name": "memory_set",
-      "description": "Write a project memory row. source_id must be the operator message, resolved card or open proposal it comes from; expected_revision is 0 for a new key.",
+      "description": "Write a project memory row. source_id must be the operator message, resolved card or thread report (report_id or its hint event id) it comes from; expected_revision is 0 for a new key.",
       "roles": ["coordinator"],
       "terminal": false,
       "acks": false,
@@ -1602,7 +1516,7 @@
       },
       "result": {
         "type": "object",
-        "required": ["timer_id", "fire_at", "floored", "replaced", "replayed"],
+        "required": ["timer_id", "fire_at", "replaced", "replayed"],
         "properties": {
           "timer_id": {
             "type": "string",
@@ -1613,57 +1527,8 @@
             "type": "integer",
             "minimum": 0
           },
-          "floored": {
-            "type": "boolean"
-          },
           "replaced": {
             "type": "boolean"
-          },
-          "replayed": {
-            "type": "boolean"
-          }
-        }
-      }
-    },
-    {
-      "name": "checklist_set",
-      "description": "Replace your checklist (at most 30 items).",
-      "roles": ["coordinator", "readonly", "code"],
-      "terminal": false,
-      "acks": false,
-      "parameters": {
-        "type": "object",
-        "required": ["items"],
-        "properties": {
-          "items": {
-            "type": "array",
-            "items": {
-              "type": "object",
-              "required": ["text", "done"],
-              "properties": {
-                "text": {
-                  "type": "string",
-                  "minLength": 1,
-                  "maxLength": 200
-                },
-                "done": {
-                  "type": "boolean"
-                }
-              },
-              "additionalProperties": false
-            },
-            "maxItems": 30
-          }
-        },
-        "additionalProperties": false
-      },
-      "result": {
-        "type": "object",
-        "required": ["revision", "replayed"],
-        "properties": {
-          "revision": {
-            "type": "integer",
-            "minimum": 1
           },
           "replayed": {
             "type": "boolean"
@@ -1794,48 +1659,6 @@
         "required": ["ticket_id", "replayed"],
         "properties": {
           "ticket_id": {
-            "type": "string",
-            "minLength": 1,
-            "maxLength": 64
-          },
-          "replayed": {
-            "type": "boolean"
-          }
-        }
-      }
-    },
-    {
-      "name": "propose_fact",
-      "description": "Propose a project memory fact with evidence; the coordinator or operator decides.",
-      "roles": ["readonly", "code"],
-      "terminal": false,
-      "acks": false,
-      "parameters": {
-        "type": "object",
-        "required": ["key", "value", "evidence"],
-        "properties": {
-          "key": {
-            "type": "string",
-            "pattern": "^[a-z0-9][a-z0-9_./-]{0,63}$"
-          },
-          "value": {
-            "type": "string",
-            "minLength": 1,
-            "maxLength": 300
-          },
-          "evidence": {
-            "type": "string",
-            "minLength": 1,
-            "maxLength": 500
-          }
-        },
-        "additionalProperties": false
-      },
-      "result": {
-        "type": "object",
-        "required": ["proposal_id", "replayed"],
-        "properties": {
-          "proposal_id": {
             "type": "string",
             "minLength": 1,
             "maxLength": 64

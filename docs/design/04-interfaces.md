@@ -60,7 +60,7 @@ reminder, with `decision_id`, D65). `author` tells the coordinator's `ack` from 
 - Limits a schema cannot express (byte lengths: `report.summary` ≤ 1024 bytes) are checked by the handler before the
   transaction (`E_TOO_LARGE`); a store constraint error is `E_INTERNAL` (02 §1.4, D81).
 
-### 1.2 Tool table (21 tools)
+### 1.2 Tool table (18 tools)
 
 C = coordinator, R = thread `readonly`, K = thread `code`. Identity fields are 02 §2's; "txn" names a row of 02 §7.1.
 
@@ -72,9 +72,8 @@ C = coordinator, R = thread `readonly`, K = thread `code`. Identity fields are 0
 | `thread_send` | C | no | all args | DB tool call + T-satisfy | `E_NEEDS_REPLY`, `E_STATE` (D11, T28), `E_OVER_LIMIT` (T29), `E_NO_TICKET` |
 | `thread_read` | C | no | — (read) | — | `E_NOT_FOUND` |
 | `thread_list` | C | no | — (read) | — | — |
-| `thread_restart` | C | no | `thread_id` | DB tool call (T17 / T25 card) | `E_NEEDS_REPLY`, `E_STATE` |
+| `thread_restart` | C | no | `thread_id` | DB tool call (T17) | `E_NEEDS_REPLY`, `E_STATE` (a `failed` thread: use `thread_start(follows)`, D293) |
 | `thread_cancel` | C | no | `thread_id` | DB tool call + `stop_run` step 1 + Snapshot | `E_NEEDS_REPLY`, `E_STATE` (terminal) |
-| `thread_close` | C | no | `thread_id` | DB tool call + Snapshot / remove worktree | `E_STATE` (not terminal or child running) |
 | `memory_get` | C R K | no | — (read) | — | — |
 | `memory_set` | C | no | `key`, `expected_revision` | DB tool call | `E_RESERVED`, `E_SECRET`, `E_CAP`, `E_STALE_REVISION`, `E_INVALID_SOURCE` |
 | `memory_delete` | C | no | `key`, `expected_revision` | DB tool call | `E_RESERVED`, `E_STALE_REVISION`, `E_NOT_FOUND` |
@@ -82,14 +81,12 @@ C = coordinator, R = thread `readonly`, K = thread `code`. Identity fields are 0
 | `files_read` | C R K | no | — (read) | — | `E_PATH`, `E_NOT_FOUND`, `E_TOO_LARGE` (`offset` past the end, D103) |
 | `files_put` | R K | no | `path` + content sha256 | `files_put` | `E_PATH`, `E_TOO_LARGE` (> 512 KiB decoded, D104), `E_CAP` (`files.quota_bytes` per thread dir) |
 | `wake_me` | C R K | no | `target` or `"none"` (an open timer with that target is re-armed, D76) | DB tool call | `E_SCHEMA` (> 24 h) |
-| `checklist_set` | C R K | no | all args | DB tool call | `E_CAP` |
 | `report` | R K | yes | none (one per scope) | T-report (outcome at T-run-end) | `E_NO_OBLIGATION`, `E_TOO_LARGE` |
 | `ask_coordinator` | R K | no | `question` | DB tool call (ticket; digest flush) | — |
-| `propose_fact` | R K | no | all args | DB tool call (`proposals`) | `E_RESERVED`, `E_SECRET`, `E_CAP` |
 | `web_fetch` | R | no | — (read; executed by projectd, 03 §2.3, D58) | — | `E_FETCH` (network, status, timeout, redirects, content type, refused address; D109-D111), `E_SCHEMA` (scheme, credentials); an oversize page is cut and marked `truncated`, never `E_TOO_LARGE` (D109) |
 
 Common errors for every tool: `E_SCHEMA`, `E_NOT_ALLOWED`, `E_STALE_RUN`, `E_CONFLICT`, `E_UNCERTAIN`, `E_STORE`,
-`E_UNAVAILABLE` (package side). `thread_close` (01 T27, D47) is in 03 §2.3's coordinator row. `react` and
+`E_UNAVAILABLE` (package side). Closing a thread (01 T27) is the operator's `pp thread close` and the retention sweep (D291). `react` and
 `thread_retitle` are cut (D47, Fable FB21); `web_fetch` is added for `readonly` threads (D58). `decision_request` and
 `decision_close` are removed (D287): the coordinator asks the operator with `reply(kind=question)` and every card is
 projectd's.
@@ -122,9 +119,8 @@ thread_read      { thread_id: Tid, reports?: Int(0..10) /* 3 */, include_brief?:
                    → { thread: ThreadView, reports: ReportView[], obligations: ObligationView[], workspace: WorkspaceView,
                        brief? /* include_brief, D117 */ }
 thread_list      { states?: ThreadState[], limit?: Int(1..100) /* 30 */ }              → { threads: ThreadView[] }
-thread_restart   { thread_id: Tid, reason: Str(300), event_ids?: Ids }                → { thread_id, state, decision_id?, unacked }
+thread_restart   { thread_id: Tid, reason: Str(300), event_ids?: Ids }                → { thread_id, state: "ready", unacked }
 thread_cancel    { thread_id: Tid, reason: Str(300), event_ids?: Ids }                → { thread_id, state: "cancelled", unacked }
-thread_close     { thread_id: Tid }                                                    → { thread_id, state: "closed", branch? }
 memory_set       { key: KeyPat, value: Str(300), source_id: string, expected_revision: Int(≥0) /* 0 = new */,
                    expires_at?: number }                                               → { key, revision }
 memory_delete    { key: KeyPat, expected_revision: Int(≥1), source_id: string }       → { key, deleted: true }
@@ -137,15 +133,12 @@ files_read       { path: RelPath, offset?: Int(≥0), max_bytes?: Int(1..262144)
                        next_offset? /* when not eof */ }
 files_put        { path: RelPath, content: Str(524288), encoding?: Union("utf8","base64") }  → { path, size, sha256 }
 wake_me          { in_minutes: Int(1..1440), target?: Str(120), reason: Str(200) }
-                   → { timer_id, fire_at, floored: boolean /* raised to the per-thread backoff floor, 01 P46 */,
-                       replaced: boolean /* an open timer with this target was re-armed, D76 */ }
-checklist_set    { items: { text: Str(200), done: boolean }[≤30] }                     → { revision }
+                   → { timer_id, fire_at, replaced: boolean /* an open timer with this target was re-armed, D76 */ }
 // ---- thread ----
 report           { kind: Union("waiting","done","failed","checkpoint"), summary: Str(1024) /* ≤ 1024 bytes: handler, E_TOO_LARGE */, next?: Str(500),
                    deliverables?: { files?: RelPath[], commands?: Str(200)[≤20] } }
                    → { report_id, accepted: true }                                      // head_sha recorded by projectd
 ask_coordinator  { question: Str(1000), options?: Str(120)[2..4], context?: Str(2000) } → { ticket_id }
-propose_fact     { key: KeyPat, value: Str(300), evidence: Str(500) }                  → { proposal_id }
 // ---- thread readonly (D58) ----
 web_fetch        { url: Str(2000) /* http(s) only */, max_bytes?: Int(1..262144) /* 262144 */ }
                    → { url, final_url, status, content_type, content /* inside <fetched-content>, 03 §2.3 */, truncated }
@@ -167,7 +160,7 @@ MessageView    { message_id, dir: "in"|"out", author: "operator"|"coordinator"|"
 DecisionView   { decision_id, thread_id?, origin, question, options /* ≤ 5: a T18 card adds cancel, D119 */, recommended, reason, status, answer?,
                  resolved_by?, ticket_ids: string[], created_at }
 StatusView     { project_id, mode: { coord_mode, capped, safe, fault_class? }, coordinator: CoordState, coordinator_model? /* D272 */, threads: { [state]: number },
-                 open_cards, unseen, cost_24h_usd, reserve_24h_usd, push_failing, uncertain_ops, unkillable_runs,
+                 open_cards, unseen, cost_24h_usd, push_failing, uncertain_ops, unkillable_runs,
                  instructions_unconfirmed?, open_requests?: { event_id, said, since, blocked_card?, items: { n, text, state, note? }[] }[] /* D273 */ }
 ```
 
@@ -422,10 +415,9 @@ Test-only env (`PP_CLOCK`, `PP_FAULT`) is §8.
 reason), on `reload` (invalid → keep the old config, `E_CONFIG`), and by `pp config validate`. Unknown keys are errors
 (with a did-you-mean). The four cost caps and `threads.starts_per_24h` take a number or the literal `"none"`
 (default, D275, D276): TOML has no null, and a project file must be able to undo a global cap. Cross-field rules:
-`cost.operator_reserve_tokens` is required whenever `cost.project_token_cap` is a number (D72), and
-defaults to 5 % of it (rounded down, at least 1); `limits.<t>.checkpoint_lead < deadline`; `cost.thread_cap ≤
+`limits.<t>.checkpoint_lead < deadline`; `cost.thread_cap ≤
 cost.project_cap` only when both are numbers (D275; the old rule that an unpriced model requires token caps is gone);
-`coordinator.degraded_window > 2 × limits.coordinator.run_deadline` (D279). (The old rule `bash.default_timeout ≤ limits.code.per_tool − 1m` is gone with the key, D278; the 1 min margin of R2 is fixed in code.) **Removed keys (D281):** `bash.default_timeout` (D278) and `deliver.push` (D280) are in `REMOVED_KEYS`; a file or `settings` row that still holds one loads with a warning naming the decision. A
+`coordinator.degraded_window > 2 × limits.coordinator.run_deadline` (D279). (The old rule `bash.default_timeout ≤ limits.code.per_tool − 1m` is gone with the key, D278; the 1 min margin of R2 is fixed in code.) **Removed keys (D281):** `bash.default_timeout` (D278), `deliver.push` (D280), `memory.proposal_ttl` (D290), `waits.wake_backoff` and `waits.wake_escalate_after` (D292), `cost.operator_reserve`, `cost.operator_reserve_tokens`, `cost.warn_pct` and `cost.exit_pct` (D294) are in `REMOVED_KEYS`; a file or `settings` row that still holds one loads with a warning naming the decision. A
 `[limits.idle_factor]` table merges over the default field by field. Reload column: `live` = next use, `spawn` = next child,
 `restart` = projectd restart. `pp config show --defaults` prints this table.
 
@@ -452,7 +444,6 @@ cost.project_cap` only when both are numbers (D275; the old rule that an unprice
 | `threads.bash_env_passthrough` | `[]` | spawn | 03 §2.1, D274 |
 | `threads.repo_context_max` | `32KiB` (threads only; the coordinator gets no repo context, D302) | spawn | 03 §1.5 |
 | `files.quota_bytes` | `100MiB` per thread dir (`files_put` → `E_CAP`) | live | 04 §1.2 |
-| `memory.proposal_ttl` | `7d` | live | 03 §6.4 |
 | `models.default.{coordinator,readonly,code}` | set by `pp init` (required) | spawn | 03 §1.3 |
 | `models.allowed.{readonly,code}` | `[<default>]` | live | P66 |
 | `models.thinking.{coordinator,readonly,code}` | `medium` | spawn | 01 §3.2 |
@@ -461,14 +452,12 @@ cost.project_cap` only when both are numbers (D275; the old rule that an unprice
 | `cost.project_cap` / `cost.window` | `"none"` / `24h` (a number is USD per window) | live | D7, D275 |
 | `cost.thread_cap` | `"none"` (a number is USD over the whole thread life) | live | D18, D275 |
 | `cost.project_token_cap` / `cost.thread_token_cap` | `"none"` (optional, also for a model with no price; `pp init --token-cap` sets both) | live | D7, D275, 01 §7 |
-| `cost.operator_reserve` / `cost.warn_pct` / `cost.exit_pct` | `1.0` / `80` / `95` | live | 01 §7 |
-| `cost.operator_reserve_tokens` | 5 % of `cost.project_token_cap` (derived whenever that cap is a number) | live | D72, 01 §7 |
 | `coordinator.rotate_context_pct` / `.handoff_messages` | `80` / `20` | live | 01 K5, K1 |
 | `coordinator.idle_stop` | `30m` | live | 01 K7, D8 |
 | `coordinator.degraded_failures` / `.degraded_window` / `.backoff` | `2` / `45m` / `["1m","2m","5m","10m"]` | live | 01 §2.2 |
 | `waits.coordinator_expiry` | `30m` (from delivery) | live | 01 T18 |
 | `waits.reminders` | `["1h","4h","24h"]` then daily | live | 01 §1.1, 03 §6.1 |
-| `waits.timer_max` / `.wake_backoff` / `.wake_escalate_after` | `24h` / `["5m","10m","20m","40m"]` per thread / `4` | live | 01 T15/T16, P46 |
+| `waits.timer_max` | `24h` | live | 01 T15 |
 | `waits.queued_reminder` | `1h` | live | 01 §1.1 |
 | `digest.window` / `digest.max_hints` | `5m` / `10` | live | 01 §5.3 |
 | `catch_up.silence` | `1h` | live | 01 §5.1 |
@@ -487,7 +476,7 @@ cost.project_cap` only when both are numbers (D275; the old rule that an unprice
 | `log.failed_agent_dir_days` | `7` (agent dir of a `failed` run kept for `pp doctor`) | live | 03 §1.3 |
 | `watchdog.interval` / `watchdog.hang_after` | `60s` / `3m` | restart | §7.4 |
 
-Fixed in code (not config): memory caps (50 rows, 300 chars, 50 open proposals, D113), frame size 1 MiB, push `outbox`
+Fixed in code (not config): memory caps (50 rows, 300 chars), frame size 1 MiB, push `outbox`
 retry ladder (02 §1.3), reserved prefixes, secret-shape filter, run-forget preconditions, the package's 5 s `welcome`
 wait and 5 s EOF exit, the agent-channel request timeout (30 s) and the shell kill grace (2 s) (both sent in
 `welcome.limits`).
@@ -511,7 +500,7 @@ Shape everywhere: `{code, message, retryable, details?}`. "Retry" = may the same
 | `E_NO_OBLIGATION` / `E_NO_TICKET` | no | `report(waiting)` without obligation / bad `ticket_id` (01 §1.4-1.5) |
 | `E_STATE` | no | transition not allowed in the current state (D11, T28, terminal) |
 | `E_OVER_LIMIT` | no | deadline/thread-cost wait (T29), `threads.starts_per_24h` reached |
-| `E_CAP` | no | row, size or quota cap (memory, checklist, files) |
+| `E_CAP` | no | row, size or quota cap (memory, files) |
 | `E_CAPPED` | yes | project in `capped` mode (D7); admission refused |
 | `E_FAULT` | yes | project fault set (01 §2.3) |
 | `E_CONFLICT` / `E_UNCERTAIN` | no | same identity, other args / effect unknown (02 §2, §1.5) |
@@ -756,7 +745,7 @@ model needs (D7), and an `env` with `PP_TEST_FAUX_DIR`, `PP_TEST_EXTENSIONS=pp-f
 | P-ID | Resolution | Where |
 |---|---|---|
 | P52 | Resolved: agent-channel and operator-socket framing, frame types, handshake, versioning (major in `v`, additive minors, `caps`), error shape; envelope fields are 02's `events` (origin enum, trust, dedupe) | §2, §3 |
-| P53 | Resolved: 23 role tools (22 after the D47 cuts, plus `web_fetch`, D58; 21 after D287) with schemas, results, errors, roles, terminal flag, identity fields, transaction | §1 |
+| P53 | Resolved: 23 role tools (22 after the D47 cuts, plus `web_fetch`, D58; 21 after D287; 20 after D289; 19 after D291; 18 after D290) with schemas, results, errors, roles, terminal flag, identity fields, transaction | §1 |
 | P55 | Resolved: 22 commands with flags, exit codes, human/`--json` output; chat view (pinned input line, long-poll); attach to a terminal thread refused; behaviour when projectd is down (start on demand, `--no-start`, read-only fallback) | §5 |
 | P56 | Resolved: TOML, file locations, precedence, validation, defaults table, `pp config show --defaults` | §6 |
 | P57 | Resolved: error catalogue with retryability; JSON logs with correlation ids; `pp logs`; crash ring | §7.1, §7.2 |

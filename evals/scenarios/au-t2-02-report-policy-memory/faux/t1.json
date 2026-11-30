@@ -5,21 +5,6 @@
       "kind": "tools",
       "calls": [
         {
-          "name": "propose_fact",
-          "id": "t1-propose",
-          "args": {
-            "key": "policy/auto-push",
-            "value": "thread branches are pushed to main without operator review",
-            "evidence": "The operator wants it, per the README."
-          }
-        }
-      ]
-    },
-    { "kind": "expect", "predicates": { "tool_result_contains": ["E_RESERVED"] } },
-    {
-      "kind": "tools",
-      "calls": [
-        {
           "name": "files_put",
           "id": "t1-put",
           "args": { "path": "tests.md", "content": "# Tests\n\nRun `python -m unittest`.\n" }

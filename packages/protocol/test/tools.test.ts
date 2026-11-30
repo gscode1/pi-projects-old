@@ -1,4 +1,4 @@
-// M3-2: the 21 role-tool schemas, the views and the error-text mapping (04 §1.1-§1.3, 03 §2.3).
+// M3-2: the 18 role-tool schemas, the views and the error-text mapping (04 §1.1-§1.3, 03 §2.3).
 
 import type { TSchema } from "typebox";
 import Value from "typebox/value";
@@ -104,18 +104,14 @@ const EXAMPLES: Record<ToolName, { min: unknown; full: unknown; result: unknown 
   thread_restart: {
     min: { thread_id: "t1", reason: "stuck" },
     full: { thread_id: "t1", reason: "stuck", event_ids: [E1] },
-    result: { thread_id: "t1", state: "queued", decision_id: E2, unacked: [], replayed: false },
+    result: { thread_id: "t1", state: "ready", unacked: [], replayed: false },
   },
   thread_cancel: {
     min: { thread_id: "t1", reason: "moot" },
     full: { thread_id: "t1", reason: "moot", event_ids: [E1] },
     result: { thread_id: "t1", state: "cancelled", unacked: [E2], replayed: false },
   },
-  thread_close: {
-    min: { thread_id: "t1" },
-    full: { thread_id: "t1" },
-    result: { thread_id: "t1", state: "closed", branch: "pp/t1", replayed: false },
-  },
+
   memory_get: {
     min: {},
     full: { keys: ["build/cmd"], prefix: "build/" },
@@ -152,12 +148,7 @@ const EXAMPLES: Record<ToolName, { min: unknown; full: unknown; result: unknown 
   wake_me: {
     min: { in_minutes: 1, reason: "poll" },
     full: { in_minutes: 1440, target: "ci", reason: "poll" },
-    result: { timer_id: "tm1", fire_at: 60_000, floored: false, replaced: true, replayed: false },
-  },
-  checklist_set: {
-    min: { items: [] },
-    full: { items: [{ text: "write tests", done: true }] },
-    result: { revision: 4, replayed: false },
+    result: { timer_id: "tm1", fire_at: 60_000, replaced: true, replayed: false },
   },
   report: {
     min: { kind: "done", summary: "ok" },
@@ -174,11 +165,7 @@ const EXAMPLES: Record<ToolName, { min: unknown; full: unknown; result: unknown 
     full: { question: "Which branch?", options: ["main", "dev"], context: "c" },
     result: { ticket_id: "tk1", replayed: false },
   },
-  propose_fact: {
-    min: { key: "build/cmd", value: "pnpm check", evidence: "package.json" },
-    full: { key: "build/cmd", value: "pnpm check", evidence: "package.json" },
-    result: { proposal_id: "p1", replayed: false },
-  },
+
   web_fetch: {
     min: { url: "https://example.com/" },
     full: { url: "HTTP://example.com/a", max_bytes: 1 },
@@ -218,7 +205,6 @@ const INVALID: [ToolName, string, unknown][] = [
   ["thread_list", "unknown state", { states: ["paused"] }],
   ["thread_restart", "no reason", { thread_id: "t1" }],
   ["thread_cancel", "reason over 300", { thread_id: "t1", reason: "x".repeat(301) }],
-  ["thread_close", "no thread", {}],
   ["memory_get", "51 keys", { keys: Array(51).fill("a") }],
   ["memory_get", "uppercase key", { keys: ["Build"] }],
   ["memory_get", "prefix over 64", { prefix: "x".repeat(65) }],
@@ -242,16 +228,12 @@ const INVALID: [ToolName, string, unknown][] = [
   ["wake_me", "0 minutes", { in_minutes: 0, reason: "r" }],
   ["wake_me", "over 24 h", { in_minutes: 1441, reason: "r" }],
   ["wake_me", "target over 120", { in_minutes: 5, reason: "r", target: "x".repeat(121) }],
-  ["checklist_set", "31 items", { items: Array(31).fill({ text: "t", done: false }) }],
-  ["checklist_set", "item text over 200", { items: [{ text: "x".repeat(201), done: false }] }],
-  ["checklist_set", "unknown item field", { items: [{ text: "t", done: false, owner: "me" }] }],
   ["report", "unknown kind", { kind: "blocked", summary: "s" }],
   ["report", "summary over 1024 chars", { kind: "done", summary: "x".repeat(1025) }],
   ["report", "21 commands", { kind: "done", summary: "s", deliverables: { commands: Array(21).fill("c") } }],
   ["report", "deliverable outside", { kind: "done", summary: "s", deliverables: { files: ["../x"] } }],
   ["ask_coordinator", "question over 1000", { question: "x".repeat(1001) }],
   ["ask_coordinator", "one option", { question: "q", options: ["a"] }],
-  ["propose_fact", "evidence over 500", { key: "a", value: "v", evidence: "x".repeat(501) }],
   ["web_fetch", "file scheme", { url: "file:///etc/passwd" }],
   ["web_fetch", "url over 2000", { url: `https://x/${"a".repeat(2000)}` }],
   ["web_fetch", "max_bytes 0", { url: "https://x/", max_bytes: 0 }],
@@ -275,8 +257,8 @@ function openObjects(s: TSchema, path = "$"): string[] {
 }
 
 describe("role tools (04 §1.2, 03 §2.3)", () => {
-  it("are the 21 tools of 04 §1.2 (decision_request and decision_close removed, D287)", () => {
-    expect(TOOL_NAMES).toHaveLength(21);
+  it("are the 18 tools of 04 §1.2 (decision_request and decision_close removed, D287)", () => {
+    expect(TOOL_NAMES).toHaveLength(18);
     expect(isToolName("decision_request")).toBe(false);
     expect(isToolName("decision_close")).toBe(false);
   });
@@ -293,30 +275,18 @@ describe("role tools (04 §1.2, 03 §2.3)", () => {
         "thread_list",
         "thread_restart",
         "thread_cancel",
-        "thread_close",
         "memory_get",
         "memory_set",
         "memory_delete",
         "files_list",
         "files_read",
         "wake_me",
-        "checklist_set",
       ]),
     );
-    const thread = [
-      "memory_get",
-      "files_list",
-      "files_read",
-      "files_put",
-      "report",
-      "ask_coordinator",
-      "propose_fact",
-      "wake_me",
-      "checklist_set",
-    ];
+    const thread = ["memory_get", "files_list", "files_read", "files_put", "report", "ask_coordinator", "wake_me"];
     expect(set(ROLE_TOOLS.code)).toEqual(set(thread));
     expect(set(ROLE_TOOLS.readonly)).toEqual(set([...thread, "web_fetch"]));
-    expect(new Set([...ROLE_TOOLS.coordinator, ...ROLE_TOOLS.readonly, ...ROLE_TOOLS.code]).size).toBe(21);
+    expect(new Set([...ROLE_TOOLS.coordinator, ...ROLE_TOOLS.readonly, ...ROLE_TOOLS.code]).size).toBe(18);
   });
 
   it("terminal tools are reply, no_reply_needed and report", () => {
@@ -443,7 +413,6 @@ describe("views (04 §1.3)", () => {
         open_cards: 0,
         unseen: 3,
         cost_24h_usd: 1.5,
-        reserve_24h_usd: 0,
         push_failing: false,
         uncertain_ops: 0,
         unkillable_runs: 0,

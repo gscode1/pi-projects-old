@@ -72,7 +72,7 @@ the DB are a small, closed set (§1.4). Each one is bracketed by an **operation 
 
 | Class | Examples | Protocol |
 |---|---|---|
-| **DB** | `reply` (CLI), `no_reply_needed`, `decision_*`, `thread_start` (D68), `thread_send`, `memory_*`, `checklist_set`, `wake_me`, `report`, `ask_coordinator`, `propose_fact`, ack, state transitions, cost guard reads | One transaction: operation lookup or insert, every row the effect touches, audit, `operations.status='done'` with the result. No I/O inside the transaction. The response is sent after the commit |
+| **DB** | `reply` (CLI), `no_reply_needed`, `decision_*`, `thread_start` (D68), `thread_send`, `memory_*`, `wake_me`, `report`, `ask_coordinator`, ack, state transitions, cost guard reads | One transaction: operation lookup or insert, every row the effect touches, audit, `operations.status='done'` with the result. No I/O inside the transaction. The response is sent after the commit |
 | **External** | worktree create (projectd's own `sys:worktree_create:<tid>`, D68)/snapshot/remove, branch push (`WorkspaceProvider`), `files_put`, child spawn, reap/kill (`ChildHost`), push send | **Txn 1:** operation `pending` with an `intent` naming every artefact by a deterministic name (path, branch, run token, temp file). **Effect.** **Txn 2:** `done` (or `failed`) plus the rows that depend on it. Each kind has a reconciler (§4 step 6) that decides the outcome from the artefacts alone |
 
 - A handler checks every limit the schema cannot express (byte lengths such as `report.summary` ≤ 1024 bytes:
@@ -117,9 +117,9 @@ Identity fields (provisional; `04-interfaces.md` owns the final schemas):
 
 | Tool | Identity fields | Effect if args differ |
 |---|---|---|
-| `thread_start` (normalised title: NFC, trimmed, inner whitespace collapsed, lower-cased); `ask_coordinator` (question); `memory_set`/`_delete` (key, expected_revision); `thread_restart`/`_cancel`/`_close` (thread_id); `wake_me` (target or `"none"`; in another scope, an open timer with that target is re-armed, D76) | as listed | conflict (no second thread, card or write) |
+| `thread_start` (normalised title: NFC, trimmed, inner whitespace collapsed, lower-cased); `ask_coordinator` (question); `memory_set`/`_delete` (key, expected_revision); `thread_restart`/`_cancel` (thread_id); `wake_me` (target or `"none"`; in another scope, an open timer with that target is re-armed, D76) | as listed | conflict (no second thread, card or write) |
 | `report`, `no_reply_needed` | none (one per scope) | conflict |
-| `reply`, `thread_send`, `files_put`, `propose_fact`, `checklist_set` | all args (`files_put`: path + content sha256) | never (different args are a new operation) |
+| `reply`, `thread_send`, `files_put` | all args (`files_put`: path + content sha256) | never (different args are a new operation) |
 
 ## 3. Child process records
 
@@ -346,8 +346,8 @@ downgrade is refused (§4 step 2). `meta` records package, pi and prompt version
 The DDL of §7 is migration `0001-init.sql`. Later migrations are deltas, listed here: **v2** (`0002-actor.sql`, M5-1,
 D136) adds `thread_runs.action_since` and two triggers that make the `pending_action` CAS a store rule (no action on an
 ended run; a set action changes only to `stop_run:cancel` from a `stop_run`, or to NULL). **v4** (`0004-wake-backoff.sql`,
-M8-1, D216) adds `threads.wake_streak` (consecutive timer wakes, 01 P46) and `threads.wake_streak_since` (wall ms of the
-streak's first `wake_me`). **v5** (`0005-requests.sql`, D273) adds `requests` (`event_id` PK → the operator `events` row, `status open|done`, `card_id`, `settled_msg_id`, `created_at`, `settled_at`), `request_items` (`request_event_id`, `n`, `text`, `state open|done|not_done|dropped`, `note`, `updated_at`) and `threads.request_event_id`. **v6** (`0006-asked.sql`, D287) adds `requests.asked_msg_id` (the `reply(kind=question)` that covers an open request until the operator's next message; `card_id` stays so rows from before D287 read) and `tickets.asked_msg_id` (the question that restarted the thread's wait expiry for that ticket, once per ticket).
+M8-1, D216) adds `threads.wake_streak` and `threads.wake_streak_since`, unused since D292 (no wake backoff) and dropped at the
+migration squash. **v5** (`0005-requests.sql`, D273) adds `requests` (`event_id` PK → the operator `events` row, `status open|done`, `card_id`, `settled_msg_id`, `created_at`, `settled_at`), `request_items` (`request_event_id`, `n`, `text`, `state open|done|not_done|dropped`, `note`, `updated_at`) and `threads.request_event_id`. **v6** (`0006-asked.sql`, D287) adds `requests.asked_msg_id` (the `reply(kind=question)` that covers an open request until the operator's next message; `card_id` stays so rows from before D287 read) and `tickets.asked_msg_id` (the question that restarted the thread's wait expiry for that ticket, once per ticket).
 
 ## 7. DDL (better-sqlite3, SQLite ≥ 3.37, WAL)
 
@@ -561,13 +561,9 @@ transaction (a cap set to `"none"` skips its term, D275):** thread slots in use 
 `used_24h < project_cap`, where `used_24h` = `SUM(usage.cost_micros WHERE at > now − 24 h)`; for a thread also
 `SUM(usage WHERE thread_id = ?) < thread_cap` (over the thread's life). Where `cost.project_token_cap` /
 `cost.thread_token_cap` are set, the same sums over `input_tokens + output_tokens` are checked too. A failing guard at
-`turn_end` fires R7. The thread caps are multiplied by (1 + `threads.cap_raises`) (D66). `capped` admits only
-coordinator runs for `origin=operator` events, charged to the operator reserve (`pool='operator_reserve'`); their guard
-at admission and every `turn_end` is `reserve_used_24h < cost.operator_reserve` **and**, where `cost.project_token_cap` is
-set, `reserve_tokens_24h < cost.operator_reserve_tokens`, where `reserve_used_24h` =
-`SUM(usage.cost_micros WHERE pool='operator_reserve' AND at > now − 24 h)` and `reserve_tokens_24h` = the same filter over
-`input_tokens + output_tokens` (D72). `usage` inserts commit with the
-guard read (01 §8.8).
+`turn_end` fires R7. The thread caps are multiplied by (1 + `threads.cap_raises`) (D66). `capped` admits nothing,
+the coordinator included, until the guard passes again (D294). `usage.pool` is unused since D294 (every row is
+`normal`; dropped at the migration squash). `usage` inserts commit with the guard read (01 §8.8).
 
 **Fencing (01 §8.7).** Every write made for an event or action carries `WHERE run_gen = ?` (or `thread_runs.id = ?
 AND run_state = ?`). A 0-row update is a fenced no-op and writes an audit row `fenced`.
@@ -605,7 +601,7 @@ Kept: `threads`, `thread_runs` (now also the coordinator's, plus the process ide
 (`role`) + `dispatches`; `events` = inbox (+ `deliveries`, `digest_members`); `acks` dropped (§1.1); `tool_calls` →
 `operations`; `nonces` v1.1 (D3); `jobs` dropped (D2). New: `meta`, `project`, `daemon_boots`, `instruction_versions`,
 `outbox`, `dispatches`, `coord_failures`, `child_pgids`, `workspaces`, `reports`, `tickets`, `proposals`, `checklists`,
-and `index.db` (`projects`, `paths`). Migration 3 (M7-2, D202) adds `instruction_versions.text`, the confirmed text a child is given; `meta` keys `instructions:pinned` and `instructions:pending` name the hash in use and the one awaiting `pp instructions confirm`. M8-4 (D228, D229) keeps the project-wide probe ladder under a fault in `meta` (`fault_next_probe_at`, `fault_probe_step`, deleted at the clear) and the start of `degraded` in `degraded_since`; no migration. `budget_reservations` was dropped in rev 3.1 (D7).
+and `index.db` (`projects`, `paths`). Migration 3 (M7-2, D202) adds `instruction_versions.text`, the confirmed text a child is given; `meta` keys `instructions:pinned` and `instructions:pending` name the hash in use and the one awaiting `pp instructions confirm`. M8-4 (D228, D229) keeps the project-wide probe ladder under a fault in `meta` (`fault_next_probe_at`, `fault_probe_step`, deleted at the clear) and the start of `degraded` in `degraded_since`; no migration. `budget_reservations` was dropped in rev 3.1 (D7). Unused since the #193 simplification and dropped at the migration squash: `checklists` (D289), `proposals` (D290; `memory.source_kind = 'proposal'` now names a thread's `reports` row, a legacy row may still name a `proposals` row).
 
 ## 9. Assumptions about runtime (checked against final 01-runtime.md)
 
@@ -685,7 +681,7 @@ args, message text, event payloads, briefs or memory values. An operation error 
 | Name | Source and time | Ids | Attributes |
 |---|---|---|---|
 | `rpc.<type>` | one line of `logs/rpc-<run>.jsonl` (04 §7.2) at its `ts_wall`; `<type>` is pi's record type (`agent_start`, `turn_start`, `message_start`, `message_update`, `message_end`, `turn_end`, `tool_execution_start`, `tool_execution_update`, `tool_execution_end`, `agent_end`, `agent_settled`, `auto_retry_start`, `auto_retry_end`, `compaction_start`, `compaction_end`, `response`, `unparsable`), a command projectd wrote (`prompt`, `steer`, `abort`, `clear_queue`, `get_state`, `get_session_stats`, `stdin_close`) or `exit` | `run_id`, `thread_id` | `rpc_seq`, `ts_mono`, `dir` (`in` \| `out` \| `exit`) and, where the line has them: `bytes`, `id`, `command`, `success`, `toolCallId`, `toolName`, `isError`, `role`, `stopReason`, `aborted`, `usage` (`{input_tokens, output_tokens, cache_tokens, cost_micros}`), `code`, `signal` |
-| `usage` | a `usage` row (one per `rpc.turn_end`, 01 §7) at `usage.at` | `dispatch_id`, `run_id`, `run_gen`, `thread_id` (absent for the coordinator) | `input_tokens`, `output_tokens`, `cache_tokens`, `cost_micros`, `model` (from the run's `run_stamp`; `null` without one), `turn` (1-based per dispatch), `pool` (`normal` \| `operator_reserve`) |
+| `usage` | a `usage` row (one per `rpc.turn_end`, 01 §7) at `usage.at` | `dispatch_id`, `run_id`, `run_gen`, `thread_id` (absent for the coordinator) | `input_tokens`, `output_tokens`, `cache_tokens`, `cost_micros`, `model` (from the run's `run_stamp`; `null` without one), `turn` (1-based per dispatch) |
 | `op.<tool>` | an `operations` row: `status: "pending"` at `created_at`, then, once it left `pending`, its status at `completed_at` (or `created_at`); also an `op_replay` audit row at its time | `op_id`, `dispatch_id`, `run_id`, `run_gen`, `thread_id` (thread actor), `event_id` (scope, unless `sys:`) | `status` (`pending` \| `done` \| `failed` \| `uncertain`), `class` (`db` \| `external`), `replayed` (true only for an identical repeat served from the stored result, 02 §2), `actor`, `attempt`, `error_code` (failed ops) |
 | `event.queued` | an `events` row at `created_at` | `event_id`, `thread_id` (the target thread, or for a coordinator event the thread it is about) | `kind`, `origin`, `target`, `trust`, `priority` (01 §5.4), `message_id` (operator messages) |
 | `event.delivered` | a `deliveries` row at `delivered_at` | as `event.queued` + `dispatch_id`, `run_id`, `run_gen` | `kind`, `origin`, `mode` (`initial` \| `resume` \| `nudge` \| `member`), `outcome` (`acked` \| `unacked` \| `rejected` \| `interrupted`; `null` while the dispatch is open) |
@@ -710,7 +706,6 @@ the same PR. † = no writer yet: the `detail` shown is the target shape, and th
 | `op_uncertain` | — | `{reason}` (`op_id` column) | an operation marked `uncertain`, with its operator notice (§1.5) |
 | `op_resolved` | — | `{outcome: done \| not_done}` (`op_id` column) | `pp op resolve` (§1.5) |
 | `files_put` | `<thread-id>/<path>` (relative to `files/`) | `{size, sha256}`; from the reconciler also `reconciled: final \| renamed` (`op_id`, `run_gen` columns) | `files_put` Txn 2, startup step 6 (§7.1, D104) |
-| `checklist_set` | `project` or thread id | `{revision, items, done}` (counts; `op_id`, `run_gen` columns) | `checklist_set` (D105) |
 | `message_in` | `coordinator` | `{message_id, channel}` (`event_id` column) | "Operator message in" (§7.1) |
 | `dispatch` | owner (`coordinator` or thread id) | `{dispatch_id, mode, delivered}` (`event_id` = scope, `run_gen`) | T-dispatch (§1.1) |
 | `digest_split` | `coordinator` | `{superseded, member}` (`event_id` = the one-member digest) | one-event mode meets a multi-member digest (§1.2, D87) |
@@ -732,11 +727,9 @@ the same PR. † = no writer yet: the `detail` shown is the target shape, and th
 | `fenced` | the write's subject | `{at, …}`: `dispatch` `{thread_run_id}`, `settle` `{dispatch_id, cause}`; other writers `{table, expected_run_gen}` | a 0-row fenced update (§7) |
 | `action_done` | thread id | `{kind, successor, in_place}` | `int.action_done`: a `stop_run` committed its successor (01 §3.5 step 5, D137) |
 | `launch_rejected` | run id | `{reason, detail}`; `reason` is a handshake reason (03 §1.6), a launch-check reason (D92) or `spawn` | launch contract check (03 §1.6); a failed spawn (§3 step 4) |
-| `capped_set`, `capped_clear` | `project` | `{micros, tokens, until}` / `{pct}` | `evaluateCostMode`: the project guard fails / use is under `cost.exit_pct` (01 §7, D220), each with its operator post |
-| `cost_warn` | `project` | `{pct}` | `evaluateCostMode`: `cost.warn_pct` reached, one post per fill (01 §7, D220) |
+| `capped_set`, `capped_clear` | `project` | — | `evaluateCostMode`: the project guard fails (with the one operator post) / passes again (01 §7, D220, D294) |
 | `degraded_enter`, `degraded_exit` | `project` | `{since, running}` / — | the second coordinator failure inside `coordinator.degraded_window` since the last passing run (01 §2.2, D229); a passing coordinator run, each with its operator post |
 | `degraded_template` | `coordinator` | — (`event_id` = the operator event) | `degraded`: one template post per queued operator event, at entry and for each new message (01 §2.2, D63, D229) |
-| `capped_template` | `coordinator` | — (`event_id` = the operator event) | `capped` with the reserve exhausted: one template post per queued operator event (01 §7, D222) |
 | `fault_set`, `fault_clear` | `project` | `{class, detail?}` (`class`: `config`, `auth`, `provider_down`, …); a thread's `provider_down` adds `{thread, alone}` (`alone`: the lone child whose stops set it, else null), a clear `{by}` | `int.fault_set` / `int.fault_clear` (01 §2.3), each with its operator post |
 | `provider_error_stop` | thread id, or `coordinator` | `{progress, streak, faulted}` | a run ended (or was stopped) on a provider/transport error stop with no accepted report (01 §3.6, D64, D150); the distinct children with `progress: false` inside `faults.window` set `provider_down` |
 | `coordinator_rotate` | coordinator run id | `{why, percent, limit}` | a passing run ended with the context at or past `coordinator.rotate_context_pct`: K5 (01 §2.1, D224) |
@@ -756,7 +749,6 @@ the same PR. † = no writer yet: the `detail` shown is the target shape, and th
 | `timer_fired` | owner | `{timer_id}` (`event_id` = the `timer` event; origin `timer`) | `tm.wake_due`, the T-satisfy transaction (§7.1, D123) |
 | `memory_set`, `memory_delete` | memory key | `{revision, source_kind, source_id}` (`op_id`, `run_gen` columns; never the value) | `memory_set`/`memory_delete` (03 §6.2, D112); `pp memory` from M7 |
 | `memory_expire` | memory key | — | the purge of expired rows inside a memory write (D112) |
-| `proposal_expire` | proposal id | — | an `open` proposal past `memory.proposal_ttl` (03 §6.4, D113) |
 | `stale_pgid`, `pgid_reused`, `leaked_pgid` † | run id | `{pgid, kind}` | reap and startup (§3, 03 §4) |
 | `orphaned` † | worktree path | — | startup (§4) |
 | `workspace_ready` | thread id | — (`op_id` = `worktree_create`) | worktree create Txn 2 (§5, D68) |
@@ -767,9 +759,9 @@ the same PR. † = no writer yet: the `detail` shown is the target shape, and th
 | `retention_close` | thread id | — | `tm.retention` closing a thread on the tick (01 T27, D102, D125) |
 | `model_override` | thread id | `{model, default}` (`op_id` = `thread_start`) | `thread_start` with a `model` other than the type default (04 §1.3, P66) |
 | `start_budget_posted`, `start_budget_refused` | — | `{count, limit, until}` | a `thread_start` refused by `threads.starts_per_24h`; `_posted` when it also posted the operator notice (01 T1, D118) |
-| `thread_restart` | thread id | `{reason, from, decision_id?}` (`op_id`, `run_gen` columns); by `pp thread restart` (T26, actor `operator`): `{from}`, no op | `thread_restart` (01 T17, T25), `pp thread restart` (01 T26, D195) |
+| `thread_restart` | thread id | `{reason, from}` (`op_id`, `run_gen` columns); by `pp thread restart` (T26, actor `operator`): `{from}`, no op | `thread_restart` (01 T17), `pp thread restart` (01 T26, D195) |
 | `thread_cancel` | thread id | `{reason, from}` (`op_id`, `run_gen` columns); by `pp thread cancel` (actor `operator`): `{from}`, no op | `thread_cancel` (01 T24, D117), `pp thread cancel` (D195) |
-| `thread_close` | thread id | — (`op_id`, `run_gen` columns); by `pp thread close` (actor `operator`): `{from, delete_branch}`, no op | `thread_close` (01 T27, D47), `pp thread close` (D195) |
+| `thread_close` | thread id | `{from, delete_branch}` (actor `operator`, no op) | `pp thread close` (01 T27, D195, D291) |
 | `run_forget` | run id | `{reason, role, thread_id}` (actor `operator`) | `pp run forget` (04 §5, D40, D194) |
 | `config_set` | config key | `{revision, value, reload}` (actor `operator`) | `pp config set` (04 §6, D196) |
 | `config_reload` | — | `{changed, reload}` (actor `operator`) | `pp config reload` (04 §6, D196) |

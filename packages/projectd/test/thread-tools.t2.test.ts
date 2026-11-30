@@ -133,41 +133,34 @@ describe("thread tools in a real pi coordinator", () => {
     expect(h.db.prepare("SELECT state_cause FROM threads WHERE id = 't2'").get()).toEqual({ state_cause: null });
   });
 
-  it(
-    "thread_restart, thread_cancel, thread_close; a terminal thread refuses thread_send",
-    { timeout: 60_000 },
-    async () => {
-      const h = await startCoordinator(
-        {
-          steps: [
-            tool("thread_restart", { thread_id: "t1", reason: "try again" }, "x1"),
-            tool("thread_cancel", { thread_id: "t2", reason: "not needed" }, "x2"),
-            tool("thread_close", { thread_id: "t2" }, "x3"),
-            tool("thread_send", { thread_id: "t2", text: "one more thing" }, "x4"),
-            reply("r0"),
-          ],
-        },
-        "",
-        { threadTools: wiring() },
-      );
-      seedThread(h, 1, "waiting_coordinator");
-      seedThread(h, 2, "queued");
-      const ev = h.send("restart t1, drop t2");
-      await h.until(() => h.event(ev).status === "acked" && h.state() === "idle", "reply");
-      expect(state(h, "t1")).toBe("ready");
-      expect(state(h, "t2")).toBe("closed");
-      const session = sessionText(h);
-      expect(session).toContain('"thread_id":"t1","state":"ready"');
-      expect(session).toContain('"thread_id":"t2","state":"cancelled"');
-      expect(session).toContain('"thread_id":"t2","state":"closed"');
-      expect(session).toContain('E_STATE: t2 is closed; use thread_start(follows=\\"t2\\")');
-      expect(
-        h.db.prepare("SELECT tool, status FROM operations WHERE tool LIKE 'thread_%' ORDER BY created_at").all(),
-      ).toEqual([
-        { tool: "thread_restart", status: "done" },
-        { tool: "thread_cancel", status: "done" },
-        { tool: "thread_close", status: "done" },
-      ]);
-    },
-  );
+  it("thread_restart, thread_cancel; a terminal thread refuses thread_send", { timeout: 60_000 }, async () => {
+    const h = await startCoordinator(
+      {
+        steps: [
+          tool("thread_restart", { thread_id: "t1", reason: "try again" }, "x1"),
+          tool("thread_cancel", { thread_id: "t2", reason: "not needed" }, "x2"),
+          tool("thread_send", { thread_id: "t2", text: "one more thing" }, "x3"),
+          reply("r0"),
+        ],
+      },
+      "",
+      { threadTools: wiring() },
+    );
+    seedThread(h, 1, "waiting_coordinator");
+    seedThread(h, 2, "queued");
+    const ev = h.send("restart t1, drop t2");
+    await h.until(() => h.event(ev).status === "acked" && h.state() === "idle", "reply");
+    expect(state(h, "t1")).toBe("ready");
+    expect(state(h, "t2")).toBe("cancelled");
+    const session = sessionText(h);
+    expect(session).toContain('"thread_id":"t1","state":"ready"');
+    expect(session).toContain('"thread_id":"t2","state":"cancelled"');
+    expect(session).toContain('E_STATE: t2 is cancelled; use thread_start(follows=\\"t2\\")');
+    expect(
+      h.db.prepare("SELECT tool, status FROM operations WHERE tool LIKE 'thread_%' ORDER BY created_at").all(),
+    ).toEqual([
+      { tool: "thread_restart", status: "done" },
+      { tool: "thread_cancel", status: "done" },
+    ]);
+  });
 });

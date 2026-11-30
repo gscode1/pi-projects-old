@@ -1,5 +1,5 @@
 // Hand-made `usage` rows for the cost tests: a coordinator run, dispatch and event to hang them on (the rows are
-// real ones, the FKs hold), then `add` inserts a row of either pool at a chosen time.
+// real ones, the FKs hold), then `add` inserts a row at a chosen time.
 
 import type { Clock } from "../src/clock/index.ts";
 import type { IdGen } from "../src/ids.ts";
@@ -19,10 +19,10 @@ export function usageSeed(s: { db: Db; clock: Clock; ids: IdGen; bootId: number 
      VALUES ('seed-dispatch', 'seed-run', 'coordinator', 9999, ?, 'initial', 0)`,
   ).run(ev);
   let turn = 0;
-  return (micros: number, tokens: number, at: number, pool: "normal" | "operator_reserve"): void => {
+  return (micros: number, tokens: number, at: number): void => {
     db.prepare(
-      `INSERT INTO usage (dispatch_id, thread_id, turn, input_tokens, output_tokens, cache_tokens, cost_micros, at, pool)
-       VALUES ('seed-dispatch', NULL, ?, ?, 0, 0, ?, ?, ?)`,
-    ).run(++turn, tokens, micros, at, pool);
+      `INSERT INTO usage (dispatch_id, thread_id, turn, input_tokens, output_tokens, cache_tokens, cost_micros, at)
+       VALUES ('seed-dispatch', NULL, ?, ?, 0, 0, ?, ?)`,
+    ).run(++turn, tokens, micros, at);
   };
 }

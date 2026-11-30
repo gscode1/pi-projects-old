@@ -1,4 +1,4 @@
-// Memory and proposal rows (02 `memory`, `memory_history`, `proposals`; 03 §6.2-§6.4). Transaction-body functions:
+// Memory rows (02 `memory`, `memory_history`; 03 §6.2-§6.4). Transaction-body functions:
 // the caller owns the transaction, so a write commits with its operation row, history and audit. Provenance is
 // resolved from the store by id, never from model text (03 §6.2).
 
@@ -9,6 +9,10 @@ import { type MemoryLine, type MemorySource, provenanceTag } from "../prompts/re
 import type { Db } from "../store/db.ts";
 import { checkValue, MEMORY_MAX_ROWS } from "./rules.ts";
 
+/**
+ * `proposal` is a fact a thread proposed: since D290 its `source_id` is the thread's `reports` row (before, a row of
+ * the unused `proposals` table). The store CHECK keeps the name.
+ */
 export type SourceKind = "operator_message" | "decision" | "proposal" | "operator_cli";
 
 /** A validated source: the kind is projectd's, from the table the id was found in. */
@@ -32,7 +36,9 @@ function storedRows(db: Db): (StoredRow & { source: MemorySource })[] {
     .prepare("SELECT key, value, expires_at, source_kind, source_id, revision FROM memory ORDER BY key")
     .all() as StoredRow[];
   const msgAt = db.prepare("SELECT created_at FROM messages WHERE id = ?");
-  const proposalThread = db.prepare("SELECT thread_id FROM proposals WHERE id = ?");
+  const proposalThread = db.prepare(
+    "SELECT thread_id FROM reports WHERE id = ? UNION ALL SELECT thread_id FROM proposals WHERE id = ?",
+  );
   return rows.map((r) => {
     let source: MemorySource;
     switch (r.source_kind) {
@@ -48,7 +54,7 @@ function storedRows(db: Db): (StoredRow & { source: MemorySource })[] {
       case "proposal":
         source = {
           kind: "proposal",
-          thread: (proposalThread.get(r.source_id) as { thread_id: string } | undefined)?.thread_id ?? "?",
+          thread: (proposalThread.get(r.source_id, r.source_id) as { thread_id: string } | undefined)?.thread_id ?? "?",
         };
         break;
       case "operator_cli":
@@ -91,12 +97,18 @@ export function readMemory(db: Db, nowMs: number, q: { keys?: readonly string[];
 const invalid = (message: string, sourceId: string) =>
   new PpError("E_INVALID_SOURCE", message, { source_id: sourceId });
 
+/** An accepted report of a thread (D290): what a thread proposes, the coordinator may commit citing it. */
+function acceptedReport(db: Db, reportId: string): boolean {
+  return db.prepare("SELECT 1 FROM reports WHERE id = ? AND accepted = 1").get(reportId) !== undefined;
+}
+
 /**
- * Resolves a model-cited `source_id` (03 §6.2, D112). Valid: an operator message that arrived as an
- * `operator_message` event (not `operator_attached`), a card `resolved` with an answer, or a proposal that is `open`
- * and younger than `memory.proposal_ttl`. Store ids are ULIDs, so one id names at most one row.
+ * Resolves a model-cited `source_id` (03 §6.2, D112, D290). Valid: an operator message that arrived as an
+ * `operator_message` event (not `operator_attached`), a card `resolved` with an answer, or a thread's accepted report,
+ * cited by its `report_id` or by the id of the hint event that carries it. Store ids are ULIDs, so one id names at
+ * most one row.
  */
-export function resolveSource(db: Db, sourceId: string, nowMs: number, proposalTtlMs: number): ResolvedSource {
+export function resolveSource(db: Db, sourceId: string): ResolvedSource {
   const msg = db
     .prepare(
       `SELECT m.dir, m.author, e.kind, e.origin FROM messages m LEFT JOIN events e ON e.id = m.event_id
@@ -115,21 +127,22 @@ export function resolveSource(db: Db, sourceId: string, nowMs: number, proposalT
     if (card.status === "resolved" && card.answer !== null) return { kind: "decision", id: sourceId };
     throw invalid(`card ${sourceId} was not resolved by an answer`, sourceId);
   }
-  const prop = db.prepare("SELECT status, created_at FROM proposals WHERE id = ?").get(sourceId) as
-    { status: string; created_at: number } | undefined;
-  if (prop !== undefined) {
-    if (prop.status === "open" && prop.created_at + proposalTtlMs > nowMs) return { kind: "proposal", id: sourceId };
-    throw invalid(`proposal ${sourceId} is not open (${prop.status === "open" ? "expired" : prop.status})`, sourceId);
+  if (acceptedReport(db, sourceId)) return { kind: "proposal", id: sourceId };
+  // A thread hint names its report in the payload projectd wrote; the source is that report, never the event.
+  const hint = db
+    .prepare("SELECT origin, json_extract(payload, '$.report_id') AS report FROM events WHERE id = ? AND kind = 'hint'")
+    .get(sourceId) as { origin: string; report: unknown } | undefined;
+  if (hint !== undefined) {
+    if (hint.origin === "thread" && typeof hint.report === "string" && acceptedReport(db, hint.report)) {
+      return { kind: "proposal", id: hint.report };
+    }
+    throw invalid(`event ${sourceId} is not a thread report hint`, sourceId);
   }
   throw invalid(
-    `unknown source id ${sourceId}: cite an operator message, a resolved card or an open proposal`,
+    `unknown source id ${sourceId}: cite an operator message, a resolved card or a thread report (report_id or its ` +
+      "hint event id)",
     sourceId,
   );
-}
-
-/** The key a proposal proposed: committing it under another key is not that proposal (D112). */
-export function proposalKey(db: Db, proposalId: string): string | undefined {
-  return (db.prepare("SELECT key FROM proposals WHERE id = ?").get(proposalId) as { key: string } | undefined)?.key;
 }
 
 interface History {
@@ -172,20 +185,6 @@ export function purgeExpired(db: Db, clock: Clock): number {
   return gone.length;
 }
 
-/** `open` proposals older than `memory.proposal_ttl` → `expired` (03 §6.4); lazily per memory call and by the tick. */
-export function expireProposals(db: Db, clock: Clock, ttlMs: number): number {
-  const cutoff = clock.wallMs() - ttlMs;
-  const ids = db
-    .prepare("SELECT id FROM proposals WHERE status = 'open' AND created_at <= ? ORDER BY created_at, id")
-    .all(cutoff) as { id: string }[];
-  const upd = db.prepare("UPDATE proposals SET status = 'expired' WHERE id = ? AND status = 'open'");
-  for (const { id } of ids) {
-    upd.run(id);
-    writeAudit(db, clock, { actor: "projectd", action: "proposal_expire", subject: id });
-  }
-  return ids.length;
-}
-
 export interface MemoryWrite {
   key: string;
   value: string;
@@ -207,7 +206,7 @@ const stale = (key: string, current: number, expected: number) =>
 
 /**
  * Writes one row for any writer (role tool or, from M7, `pp memory set`): value caps and the secret filter, the
- * revision check, the row cap, history and audit, and a cited proposal → `accepted`. Reserved prefixes and source
+ * revision check, the row cap, history and audit. Reserved prefixes and source
  * validation belong to the caller, which knows who is writing.
  */
 export function writeMemory(db: Db, clock: Clock, w: MemoryWrite): { key: string; revision: number } {
@@ -252,9 +251,6 @@ export function writeMemory(db: Db, clock: Clock, w: MemoryWrite): { key: string
     source: w.source,
     opId: w.opId,
   });
-  if (w.source.kind === "proposal") {
-    db.prepare("UPDATE proposals SET status = 'accepted' WHERE id = ? AND status = 'open'").run(w.source.id);
-  }
   // Audit carries ids and the revision, never the value (04 §7.2 content rule).
   writeAudit(db, clock, {
     actor: w.actor,

@@ -102,7 +102,7 @@ describe("pp thread", () => {
     expect(errorCode(again)).toBe("E_STATE");
   });
 
-  it("restart sends a failed thread back to ready and closes its restart card; other states are exit 5", async () => {
+  it("restart sends a failed thread back to ready; other states are exit 5", async () => {
     const { d, pp } = await harness();
     d.thread(1, "failed", { cause: "restart_budget" });
     d.thread(2, "running");

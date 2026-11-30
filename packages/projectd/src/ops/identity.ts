@@ -38,15 +38,12 @@ export const OP_TOOL_IDENTITY = {
   thread_send: allArgs,
   thread_restart: fields("thread_id"),
   thread_cancel: fields("thread_id"),
-  thread_close: fields("thread_id"),
   memory_set: fields("key", "expected_revision"),
   memory_delete: fields("key", "expected_revision"),
   files_put: filesPutIdentity,
   wake_me: (args: Args): unknown => ({ target: args["target"] ?? "none" }),
-  checklist_set: allArgs,
   report: none,
   ask_coordinator: fields("question"),
-  propose_fact: allArgs,
 } as const satisfies Record<string, (args: Args) => unknown>;
 
 export type OpTool = keyof typeof OP_TOOL_IDENTITY;

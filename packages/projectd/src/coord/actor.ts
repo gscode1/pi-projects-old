@@ -73,9 +73,9 @@ import type { StatePaths } from "../store/layout.ts";
 import type { Txns } from "../store/txn.ts";
 import { auditRung, auditStateChange } from "../trace/schema.ts";
 import { writeRunStamp } from "../trace/stamp.ts";
-import { recordTurnUsage, type UsagePool } from "../trace/usage.ts";
-import { costLimits, evaluateCostMode, reserveGuard, templateAnswerOperatorEvents } from "../cost/index.ts";
-import { projectGuard } from "../thread/admission.ts";
+import { recordTurnUsage } from "../trace/usage.ts";
+import { evaluateCostMode } from "../cost/index.ts";
+import { admissionLimits, projectGuard } from "../thread/admission.ts";
 import { assertSettled, unsettledRequests } from "../requests/store.ts";
 import { loadHandoff, loadMemory } from "./context.ts";
 import { loadPromptEvents, renderDispatchPrompt } from "./prompt.ts";
@@ -135,8 +135,8 @@ interface Child {
   handshake: AbortController;
   /** The K1 handoff, sent with the first dispatch of a rotated session only. */
   handoff?: string;
-  /** The dispatch and pool of the child's latest run: a turn that ends after projectd owns the child is still spend (D236). */
-  lastRun?: Pick<Run, "dispatchId" | "pool">;
+  /** The dispatch of the child's latest run: a turn that ends after projectd owns the child is still spend (D236). */
+  lastRun?: Pick<Run, "dispatchId">;
   /** Set once projectd owns the child's end (a kill or a clean stop): its events are consumed, not acted on. */
   owned: boolean;
 }
@@ -152,9 +152,7 @@ interface Run extends ToolRun {
   rotate: "now" | "at_settle" | null;
   /** Monotonic ms of `int.gap` deltas that are not run time (D73); the run deadline excludes them. */
   gapExcludedMs: number;
-  /** Which cost pool the run's turns are charged to (01 §7): `operator_reserve` once a cap hit leaves it on the reserve. */
-  pool: UsagePool;
-  /** K9: a cost guard failed at a `turn_end`; the run is aborted after the current turn and its events requeued. */
+  /** K9: the cost guard failed at a `turn_end`; the run is aborted after the current turn and its events requeued. */
   capStop: boolean;
   abortSent?: boolean;
 }
@@ -290,7 +288,6 @@ export class CoordinatorActor {
     this.capabilitiesNotice();
     this.degradedHold();
     const s = this.state();
-    if ((s === "down" || s === "idle") && this.cappedHold()) return;
     if ((s === "down" || s === "backoff") && this.deliverable() && this.probeAllows() && this.retryDue())
       return this.k1();
     if (s === "idle" && this.child !== undefined && this.deliverable() && this.probeAllows()) {
@@ -574,8 +571,6 @@ export class CoordinatorActor {
       lastStop: null,
       rotate: null,
       gapExcludedMs: 0,
-      // Dispatched under `capped`: only operator events were selected, and they are answered from the reserve (D72).
-      pool: coordinatorCapped(this.d.db) && hasOperatorEvent(this.d.db, c.dispatchId) ? "operator_reserve" : "normal",
       capStop: false,
     };
     this.run = run;
@@ -613,8 +608,7 @@ export class CoordinatorActor {
       const last = child.lastRun;
       this.d.txns.tx(
         "turn_end",
-        (db) =>
-          void recordTurnUsage(db, this.d.clock, { dispatchId: last.dispatchId, pool: last.pool, usage: e.usage }),
+        (db) => void recordTurnUsage(db, this.d.clock, { dispatchId: last.dispatchId, usage: e.usage }),
       );
       return;
     }
@@ -644,7 +638,7 @@ export class CoordinatorActor {
       case "turn_end": {
         if (run === undefined) return;
         this.d.txns.tx("turn_end", (db) => {
-          recordTurnUsage(db, this.d.clock, { dispatchId: run.dispatchId, usage: e.usage, pool: run.pool });
+          recordTurnUsage(db, this.d.clock, { dispatchId: run.dispatchId, usage: e.usage });
           this.costGuard(db, run);
         });
         // K9 (01 §2.1): abort after the current turn; `agent_settled{aborted}` ends the run in place.
@@ -707,9 +701,9 @@ export class CoordinatorActor {
     const run = this.run;
     if (run === undefined) return;
     const unacked = unackedIds(this.d.db, run.dispatchId);
-    // K9: the abort is ours. A run on the normal pool while the project is capped (a thread or a later turn hit the
-    // cap) is not nudged either: its events go back to the queue and `step` delivers the operator ones on the reserve.
-    const capStopped = run.capStop || (run.pool === "normal" && coordinatorCapped(this.d.db));
+    // K9: the abort is ours. A run while the project is capped (a thread hit the cap) is not nudged either: its events
+    // go back to the queue and wait for the cap to be raised (D294).
+    const capStopped = run.capStop || coordinatorCapped(this.d.db);
     if (capStopped && (aborted || unacked.length > 0)) return this.k9(child, run);
     // Nothing else of ours aborts a coordinator run: an abort is a failure of the run.
     if (aborted) return this.k6("aborted");
@@ -883,9 +877,8 @@ export class CoordinatorActor {
   }
 
   /**
-   * K9 (01 §2.1, §7, D72): a cost guard stopped the run in place. Its unacked events go back to `queued`, not counted
-   * and not a failure; the child lives on. Under `capped` the next `step` delivers only operator events, from the
-   * reserve, or template-answers them when the reserve is exhausted.
+   * K9 (01 §2.1, §7, D294): the cost guard stopped the run in place. Its unacked events go back to `queued`, not
+   * counted and not a failure; the child lives on. Under `capped` nothing is dispatched until the cap is raised.
    */
   private k9(child: Child, run: Run): Promise<void> | void {
     this.d.txns.tx("run_end", (db) => {
@@ -894,7 +887,6 @@ export class CoordinatorActor {
         subject: "coordinator",
         runGen: run.runGen,
         successor: "cap_stop",
-        detail: { pool: run.pool },
       });
       this.settle(db, run.dispatchId, "cap_stop");
       this.setRunState(db, child.runId, null, "settled", "k9");
@@ -905,37 +897,13 @@ export class CoordinatorActor {
   }
 
   /**
-   * R7's cost half (01 §7, D72), in the `turn_end` transaction after the usage insert. A hit project cap leaves a run
-   * that delivered an operator event on the reserve pool for its later turns; any other run stops (K9). The reserve
-   * guard is re-read at every turn of a reserve run, and a failing one stops it the same way.
+   * R7's cost half (01 §7, D294), in the `turn_end` transaction after the usage insert: a failing project guard stops
+   * the run after this turn (K9), whatever it delivered.
    */
   private costGuard(db: Db, run: Run): void {
-    const l = costLimits(this.d.config);
-    const now = this.d.clock.wallMs();
-    if (run.pool === "normal") {
-      evaluateCostMode(this.postCtx(db), l);
-      if (!projectGuard(db, now, l)) {
-        if (hasOperatorEvent(db, run.dispatchId)) run.pool = "operator_reserve";
-        else run.capStop = true;
-      }
-    }
-    if (run.pool === "operator_reserve" && !reserveGuard(db, now, l)) run.capStop = true;
-  }
-
-  /** Under `capped` with the reserve used up: every queued operator event gets the template, once (D63, §7). */
-  private cappedHold(): boolean {
-    const { db, config, txns } = this.d;
-    if (!coordinatorCapped(db)) return false;
-    const l = costLimits(config);
-    if (reserveGuard(db, this.d.clock.wallMs(), l)) return false;
-    const pending = db
-      .prepare(
-        `SELECT 1 FROM events WHERE target = 'coordinator' AND origin = 'operator' AND status = 'queued'
-           AND auto_answered_at IS NULL LIMIT 1`,
-      )
-      .get();
-    if (pending !== undefined) txns.tx("dispatch", (tx) => templateAnswerOperatorEvents(this.postCtx(tx), l));
-    return true;
+    const l = admissionLimits(this.d.config);
+    evaluateCostMode(this.postCtx(db), l);
+    if (!projectGuard(db, this.d.clock.wallMs(), l)) run.capStop = true;
   }
 
   /** K5 (01 §2.1): a rotation; not a failure. An open dispatch is settled as `rotate` (nothing counted). */
@@ -1233,16 +1201,4 @@ function staleRun() {
 
 function stamp(ms: number): string {
   return `${new Date(ms).toISOString().slice(0, 16).replace("T", " ")} UTC`;
-}
-
-/** The dispatch delivered an `origin=operator` event (a digest counts as itself, never as an operator event). */
-function hasOperatorEvent(db: Db, dispatchId: string): boolean {
-  return (
-    db
-      .prepare(
-        `SELECT 1 FROM deliveries d JOIN events e ON e.id = d.event_id
-         WHERE d.dispatch_id = ? AND e.origin = 'operator' LIMIT 1`,
-      )
-      .get(dispatchId) !== undefined
-  );
 }

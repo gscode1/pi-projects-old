@@ -1,4 +1,4 @@
-// The 21 role tools (04 §1.2-§1.3, 03 §2.3): argument and result schemas, roles, terminal and ack flags. Draft until
+// The 18 role tools (04 §1.2-§1.3, 03 §2.3): argument and result schemas, roles, terminal and ack flags. Draft until
 // the M4 real-model gate freezes them (D55). The package registers exactly these; projectd re-validates `args` with
 // the same objects. A result here is the tool's own object plus `replayed` (02 §2 identical repeat, 04 §1.1).
 
@@ -11,7 +11,7 @@ const Result = <P extends TProperties>(props: P) => Type.Object({ ...props, repl
 /** Every ack-taking result carries the delivered ids still unacked (04 §1.1); it drives the nudge (03 §2.2). */
 const Unacked = Type.Array(Str(64));
 const Options = Type.Array(Str(120), { minItems: 2, maxItems: 4 });
-/** Ticket, proposal and memory-source ids are store ids; only their existence is projectd's to check. */
+/** Ticket and memory-source ids are store ids; only their existence is projectd's to check. */
 const Id = Str(64);
 
 // ---- coordinator visible actions (terminal) ----
@@ -100,22 +100,10 @@ export const ThreadListArgs = Args({
 export const ThreadListResult = Result({ threads: Type.Array(ThreadView) });
 
 export const ThreadRestartArgs = Args({ thread_id: Tid, reason: Str(300), event_ids: Type.Optional(Ids) });
-export const ThreadRestartResult = Result({
-  thread_id: Tid,
-  state: ThreadState,
-  decision_id: Type.Optional(Ulid),
-  unacked: Unacked,
-});
+export const ThreadRestartResult = Result({ thread_id: Tid, state: Type.Literal("ready"), unacked: Unacked });
 
 export const ThreadCancelArgs = Args({ thread_id: Tid, reason: Str(300), event_ids: Type.Optional(Ids) });
 export const ThreadCancelResult = Result({ thread_id: Tid, state: Type.Literal("cancelled"), unacked: Unacked });
-
-export const ThreadCloseArgs = Args({ thread_id: Tid });
-export const ThreadCloseResult = Result({
-  thread_id: Tid,
-  state: Type.Literal("closed"),
-  branch: Type.Optional(Type.String()),
-});
 
 export const MemorySetArgs = Args({
   key: KeyPat,
@@ -184,16 +172,9 @@ export const WakeMeArgs = Args({ in_minutes: Int(1, 1440), target: Type.Optional
 export const WakeMeResult = Result({
   timer_id: Id,
   fire_at: EpochMs,
-  /** Raised to the per-thread backoff floor (01 P46). */
-  floored: Type.Boolean(),
   /** An open timer with this target was re-armed (D76). */
   replaced: Type.Boolean(),
 });
-
-export const ChecklistSetArgs = Args({
-  items: Type.Array(Args({ text: Str(200), done: Type.Boolean() }), { maxItems: 30 }),
-});
-export const ChecklistSetResult = Result({ revision: Int(1) });
 
 // ---- thread ----
 
@@ -217,9 +198,6 @@ export const AskCoordinatorArgs = Args({
   context: Type.Optional(Str(2000)),
 });
 export const AskCoordinatorResult = Result({ ticket_id: Id });
-
-export const ProposeFactArgs = Args({ key: KeyPat, value: Str(300), evidence: Str(500) });
-export const ProposeFactResult = Result({ proposal_id: Id });
 
 // ---- thread readonly (D58) ----
 
@@ -324,7 +302,9 @@ export const TOOLS = {
     roles: C,
     terminal: false,
     acks: true,
-    description: "Restart a stopped thread from its last checkpoint.",
+    description:
+      "Resume a thread waiting for you from its last checkpoint. A failed thread is not restarted: start a " +
+      "follow-up with thread_start(follows).",
   },
   thread_cancel: {
     args: ThreadCancelArgs,
@@ -333,14 +313,6 @@ export const TOOLS = {
     terminal: false,
     acks: true,
     description: "Cancel a thread: its run is stopped and its workspace kept as a snapshot.",
-  },
-  thread_close: {
-    args: ThreadCloseArgs,
-    result: ThreadCloseResult,
-    roles: C,
-    terminal: false,
-    acks: false,
-    description: "Close a finished thread (done, failed or cancelled) and release its workspace.",
   },
   memory_get: {
     args: MemoryGetArgs,
@@ -357,8 +329,8 @@ export const TOOLS = {
     terminal: false,
     acks: false,
     description:
-      "Write a project memory row. source_id must be the operator message, resolved card or open proposal it " +
-      "comes from; expected_revision is 0 for a new key.",
+      "Write a project memory row. source_id must be the operator message, resolved card or thread report " +
+      "(report_id or its hint event id) it comes from; expected_revision is 0 for a new key.",
   },
   memory_delete: {
     args: MemoryDeleteArgs,
@@ -401,14 +373,6 @@ export const TOOLS = {
     description:
       "Set a timer that wakes you after in_minutes (1-1440). An open timer with the same target is re-armed.",
   },
-  checklist_set: {
-    args: ChecklistSetArgs,
-    result: ChecklistSetResult,
-    roles: CRK,
-    terminal: false,
-    acks: false,
-    description: "Replace your checklist (at most 30 items).",
-  },
   report: {
     args: ReportArgs,
     result: ReportResult,
@@ -426,14 +390,6 @@ export const TOOLS = {
     terminal: false,
     acks: false,
     description: "Ask the coordinator a question (opens a ticket); wait for the answer with report(waiting).",
-  },
-  propose_fact: {
-    args: ProposeFactArgs,
-    result: ProposeFactResult,
-    roles: RK,
-    terminal: false,
-    acks: false,
-    description: "Propose a project memory fact with evidence; the coordinator or operator decides.",
   },
   web_fetch: {
     args: WebFetchArgs,

@@ -3,14 +3,12 @@
 // `timer` inbox event. A `waiting_timer` thread becomes `ready` (T15); a running or stalled thread gets the event at
 // its run end (O4 re-prompts at once, FS-5); a thread waiting for the coordinator or the operator keeps waiting and
 // gets it with its next dispatch. The coordinator has no obligations: its timer is `delivered` with the event, which
-// K3 dispatches like any other. Each owner's fire is one wake of that thread (D216): the 4th consecutive wake
-// (`waits.wake_escalate_after`) of a `waiting_timer` thread is T16 instead of T15. A gap changes nothing here: the
-// timers due during it fire in one transaction per owner, so a thread wakes once and gets one dispatch (D163, D217).
+// K3 dispatches like any other. There is no wake count or escalation (D292). A gap changes nothing here: the timers
+// due during it fire in one transaction per owner, so a thread wakes once and gets one dispatch (D163, D217).
 
 import { writeAudit } from "../audit/audit.ts";
 import type { Clock } from "../clock/index.ts";
 import type { EffectiveConfig } from "../config/load.ts";
-import { addHint } from "../inbox/digest.ts";
 import type { IdGen } from "../ids.ts";
 import { enqueueEvent, type InboxContext } from "../inbox/events.ts";
 import type { EventTarget } from "../inbox/kinds.ts";
@@ -24,7 +22,7 @@ export interface TimerFireEnv {
   txns: Txns;
   clock: Clock;
   ids: IdGen;
-  /** `waits.wake_escalate_after`, `digest.*`, `channels.ntfy.enabled` (live). */
+  /** `channels.ntfy.enabled` (live). */
   config: EffectiveConfig;
   /** A thread became `ready` (T15): admission may take it now. */
   onReady?: () => void;
@@ -79,9 +77,6 @@ function reasonOf(db: Db, opId: string | null): string | undefined {
   return typeof args.reason === "string" ? args.reason : undefined;
 }
 
-/** Fallback start of a streak whose first `wake_me` predates the column: the earliest timer now due. */
-const t0 = (timers: readonly Due[]): number => Math.min(...timers.map((t) => t.fire_at));
-
 function fireOwner(
   env: TimerFireEnv,
   db: Db,
@@ -125,37 +120,9 @@ function fireOwner(
     });
     fired.push(t.id);
   }
-  if (thread === undefined) return { fired, woke: false };
-  // One fire is one wake, however many timers were due (a gap coalesces them, D217).
-  const row = db
-    .prepare(`UPDATE threads SET wake_streak = wake_streak + 1 WHERE id = ? RETURNING wake_streak, wake_streak_since`)
-    .get(owner) as { wake_streak: number; wake_streak_since: number | null };
-  // T15: the timer wakes a thread that waits for it. 01 §1.3: any other waiting state only gets the event.
-  if (thread.state !== "waiting_timer") return { fired, woke: false };
-  if (row.wake_streak >= env.config.number("waits.wake_escalate_after")) {
-    // T16: the thread keeps waking and keeps waiting; the coordinator decides (D1: no target-state detection).
-    const waited = Math.max(1, Math.round((env.clock.wallMs() - (row.wake_streak_since ?? t0(timers))) / 60_000));
-    addHint(
-      ctx,
-      {
-        origin: "projectd",
-        threadId: owner,
-        text: `t${thread.seq} waited ${waited} min over ${row.wake_streak} timer wakes with no other report (wait_escalation).`,
-        flush: "waiting_coordinator",
-        data: { wakes: row.wake_streak },
-      },
-      { windowMs: env.config.durationMs("digest.window"), maxHints: env.config.number("digest.max_hints") },
-    );
-    // The escalation ends the streak: what the coordinator decides starts the next count (D216).
-    db.prepare("UPDATE threads SET wake_streak = 0, wake_streak_since = NULL WHERE id = ?").run(owner);
-    transitionThread(db, env.clock, {
-      threadId: owner,
-      row: "T16",
-      to: "waiting_coordinator",
-      cause: "wait_escalation",
-    });
-    return { fired, woke: false };
-  }
+  // T15: the timer wakes a thread that waits for it, once however many timers were due (a gap coalesces them, D217).
+  // 01 §1.3: any other waiting state only gets the event.
+  if (thread === undefined || thread.state !== "waiting_timer") return { fired, woke: false };
   transitionThread(db, env.clock, { threadId: owner, row: "T15", to: "ready", cause: null });
   return { fired, woke: true };
 }

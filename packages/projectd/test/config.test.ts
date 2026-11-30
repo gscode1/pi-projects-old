@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { CONFIG_KEYS, REMOVED_KEYS } from "@pp/protocol";
 import { describe, expect, it } from "vitest";
 import { ConfigError, defaultsSnapshot, loadConfig } from "../src/config/load.ts";
-import { NO_PRICES, stubPriceTable } from "../src/config/prices.ts";
+import { stubPriceTable } from "../src/config/prices.ts";
 import { tempDir } from "./helpers.ts";
 
 const PRICED = stubPriceTable({
@@ -126,20 +126,11 @@ describe("config (04 §6)", () => {
     ]);
   });
 
-  it("loads an unpriced or $0 model with no token caps (D275), and derives the reserve from a set token cap", () => {
+  it("loads an unpriced or $0 model with no token caps (D275)", () => {
     for (const model of ["unknown/model", "free/zero"]) {
       const settings = settingsOf({ ...MODELS, "models.default.code": model });
       expect(() => loadConfig({ settings, prices: PRICED })).not.toThrow();
     }
-    // With token caps set, the operator reserve defaults to 5 % of the project token cap (D72).
-    const capped = settingsOf({
-      ...MODELS,
-      "models.default.code": "unknown/model",
-      "cost.project_token_cap": 2_000_000,
-      "cost.thread_token_cap": 500_000,
-    });
-    const cfg = loadConfig({ settings: capped, prices: NO_PRICES });
-    expect(cfg.number("cost.operator_reserve_tokens")).toBe(100_000);
   });
 
   it("takes the literal none for every cap and for the starts budget, and defaults to it (D275, D276)", () => {
@@ -153,7 +144,6 @@ describe("config (04 §6)", () => {
     ]) {
       expect(cfg.get(k)).toBe("none");
     }
-    expect(cfg.get("cost.operator_reserve_tokens")).toBeUndefined();
     expect(cfg.number("threads.max_running")).toBe(10);
     const set = loadConfig({
       settings: settingsOf({ ...MODELS, "cost.project_cap": 3, "threads.starts_per_24h": 7 }),

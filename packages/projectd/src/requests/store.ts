@@ -194,20 +194,6 @@ export function renderItems(items: readonly RequestItem[]): string {
     .join("\n");
 }
 
-/** The coordinator's own open checklist items, echoed so the model sees what it said it would do (guidance). */
-function openChecklist(db: Db): string[] {
-  const row = db.prepare("SELECT items FROM checklists WHERE owner = 'project'").get() as { items: string } | undefined;
-  if (row === undefined) return [];
-  try {
-    return (JSON.parse(row.items) as { text: string; done: boolean }[])
-      .filter((i) => !i.done)
-      .slice(0, 10)
-      .map((i) => i.text);
-  } catch {
-    return [];
-  }
-}
-
 function unsettledError(db: Db, why: string, rows: readonly RequestRow[]): PpError {
   const parts = rows.map((r) => {
     const threads = threadsOfRequest(db, r.event_id);
@@ -216,11 +202,9 @@ function unsettledError(db: Db, why: string, rows: readonly RequestRow[]): PpErr
       `  threads: ${threads.map((t) => `${t.id} (${t.state})`).join(", ") || "none"}\n${renderItems(itemsOf(db, r.event_id))}`
     );
   });
-  const checklist = openChecklist(db);
   return new PpError(
     "E_UNSETTLED",
     `${why}\n${parts.join("\n")}\n` +
-      (checklist.length === 0 ? "" : `Your open checklist items: ${checklist.join("; ")}\n`) +
       "Settle it in this run with one of: thread_start (follows=<thread>) to continue the work; reply(kind=question) " +
       "asking the operator what they must do or decide (it covers the request until their next message); or " +
       "reply(kind=outcome, refs.thread_ids=<its threads>, outcomes=[{item, state: done|not_done|dropped, note}]) " +

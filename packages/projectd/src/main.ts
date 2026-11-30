@@ -30,7 +30,6 @@ import { postStartupNotice, recoverRuns } from "./recover/index.ts";
 import { directNtfy, type NtfyTarget, sendDueOutbox } from "./outbox/index.ts";
 import { SafeMode } from "./recover/safe.ts";
 import { auditOrphanWorktrees, deferDueExpiries, reconcileOutbox, sweepAgentDirs } from "./recover/sweep.ts";
-import { restartCard } from "./cards/thread-tools.ts";
 import { reportRunEnd } from "./thread/report/outcomes.ts";
 import { fireDueTimers } from "./timers/fire.ts";
 import { costTick } from "./cost/index.ts";
@@ -558,7 +557,7 @@ export async function main(argv: readonly string[], env: Env): Promise<number> {
       expect,
       onOutbound: () => opsock.notifyOutbound(),
       log: logger.child("coordinator"),
-      threadTools: { workspace, threads: () => threads, restartCard: restartCard(cards) },
+      threadTools: { workspace, threads: () => threads },
     });
     coordinator.kick();
     // Threads (01 §1): admitted on each tick and on every reap; tools and outcomes register into these seams (M4).

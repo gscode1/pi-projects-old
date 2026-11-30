@@ -7,8 +7,6 @@ import { PpError } from "@pp/protocol";
 export const MEMORY_MAX_ROWS = 50;
 /** Characters (code points) per value; the store CHECK counts the same way. */
 export const MEMORY_MAX_CHARS = 300;
-/** Open proposals project-wide, so a looping thread cannot flood the store or the digest (D113). */
-export const MAX_OPEN_PROPOSALS = 50;
 
 /** Writable only by `pp memory set|delete` on the operator socket (D3, P37). */
 export const RESERVED_PREFIXES = ["policy/", "approval/", "cred/", "env/"] as const;

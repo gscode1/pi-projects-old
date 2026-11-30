@@ -31,40 +31,43 @@ export function coordinatorSingleMode(db: Db): boolean {
   return row.passed_at === null || row.failed_at >= row.passed_at;
 }
 
-/** `capped` or a project fault set: digests are neither flushed nor dispatched (01 §2.3, §5.3, D72). */
+/** A project fault set: digests are neither flushed nor dispatched (01 §2.3, §5.3, D72). */
 export function digestsHeld(db: Db): boolean {
-  const p = db.prepare(`SELECT capped, fault_class FROM project WHERE id = 1`).get() as
-    { capped: number; fault_class: string | null } | undefined;
-  return p !== undefined && (p.capped === 1 || p.fault_class !== null);
+  const p = db.prepare(`SELECT fault_class FROM project WHERE id = 1`).get() as
+    { fault_class: string | null } | undefined;
+  return p !== undefined && p.fault_class !== null;
 }
 
-/** `capped` (01 §7, D72): the coordinator is dispatched only for `origin=operator` events, from the reserve. */
+/** `capped` (01 §7, D294): nothing is dispatched to the coordinator until the cap is raised or the window empties. */
 export function coordinatorCapped(db: Db): boolean {
   return (db.prepare(`SELECT capped FROM project WHERE id = 1`).get() as { capped: number } | undefined)?.capped === 1;
 }
 
-/** K1/K3 have something to deliver: a queued coordinator event that is not a hint, held back or a held digest. */
+/** K1/K3 have something to deliver: not `capped`, and a queued coordinator event that is not a hint, held back or a
+ * held digest. */
 export function coordinatorDeliverable(db: Db, now: number): boolean {
+  if (coordinatorCapped(db)) return false;
   return (
     db
       .prepare(
         `SELECT 1 FROM events WHERE target = 'coordinator' AND status = 'queued' AND kind <> 'hint'
-           AND NOT (kind = 'digest' AND ?) AND (? = 0 OR origin = 'operator') AND available_at <= ? LIMIT 1`,
+           AND NOT (kind = 'digest' AND ?) AND available_at <= ? LIMIT 1`,
       )
-      .get(digestsHeld(db) ? 1 : 0, coordinatorCapped(db) ? 1 : 0, now) !== undefined
+      .get(digestsHeld(db) ? 1 : 0, now) !== undefined
   );
 }
 
 /**
  * K3 (01 §2.1, D62): every queued `origin=operator` event (≤ 50) together, else one event, the oldest of the highest
  * priority. In one-event mode always one. Hints are never delivered alone (§5.3); held events (`available_at` in the
- * future) wait, and so do digests while `digestsHeld` (D107). In one-event mode a digest carries exactly one member
+ * future) wait, and so do digests while `digestsHeld` (D107); while `capped` nothing is selected (D294). In one-event mode a digest carries exactly one member
  * (D87): a selected digest with more members is `superseded`, its members go back to `queued`, and a one-member digest
  * with the oldest queued hint takes its place. So this may write: call it inside the dispatch transaction.
  */
 export function selectCoordinatorEvents(ctx: InboxContext, opts: { single?: boolean } = {}): string[] {
   const { db } = ctx;
   const now = ctx.clock.wallMs();
+  if (coordinatorCapped(db)) return [];
   const single = opts.single ?? coordinatorSingleMode(db);
   if (!single) {
     const ops = db
@@ -78,10 +81,10 @@ export function selectCoordinatorEvents(ctx: InboxContext, opts: { single?: bool
   const one = db
     .prepare(
       `SELECT id, kind FROM events WHERE target = 'coordinator' AND status = 'queued' AND kind <> 'hint'
-         AND NOT (kind = 'digest' AND ?) AND (? = 0 OR origin = 'operator') AND available_at <= ?
+         AND NOT (kind = 'digest' AND ?) AND available_at <= ?
        ORDER BY priority, created_at, id LIMIT 1`,
     )
-    .get(digestsHeld(db) ? 1 : 0, coordinatorCapped(db) ? 1 : 0, now) as { id: string; kind: string } | undefined;
+    .get(digestsHeld(db) ? 1 : 0, now) as { id: string; kind: string } | undefined;
   if (one === undefined) return [];
   if (!single || one.kind !== "digest") return [one.id];
   const members = (

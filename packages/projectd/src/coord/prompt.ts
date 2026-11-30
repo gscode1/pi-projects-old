@@ -14,7 +14,7 @@ export interface PromptEvent {
   trust: string;
   payload: string;
   created_at: number;
-  /** D63: projectd already answered this operator event with a template (degraded, capped). */
+  /** D63: projectd already answered this operator event with a template (degraded). */
   autoAnswered?: { at: number; text: string };
   /** Set for a digest member: the digest it was delivered in. */
   digest?: string;

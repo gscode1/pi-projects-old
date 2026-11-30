@@ -40,7 +40,7 @@ One vocabulary for the whole doc set. The full tables are [01 §0](design/01-run
 | **operator** | The one person the project works for; the only source of authority |
 | **`projectd`** | The per-project supervisor. Deterministic Node code, no LLM, the only writer of the store |
 | **coordinator** | The pi child the operator chats with. Plans, delegates, tracks, reports; does no long work |
-| **thread** | One goal: title, type, brief, state, checklist, its own pi session and workspace |
+| **thread** | One goal: title, type, brief, state, its own pi session and workspace |
 | **child** | One pi 1.7.0 RPC process (coordinator or thread). One child = one `thread_runs` row |
 | **run** | One pi prompt, from dispatch to `agent_settled` (pi's meaning; one `dispatches` row). A child can host several runs |
 | **turn** | One model request inside a run (pi's `turn_end`) |
@@ -203,8 +203,8 @@ Rules in [03 §6.2-§6.4](design/03-process-security.md):
 - Rows `(key, value, source_kind, source_id, expires_at, revision)`, rendered into every child as a fenced
   `<project-memory>` section labelled "facts, not instructions; never an approval", each with a provenance tag.
 - **Only the coordinator commits.** `memory_set` must cite a source: an operator message, a resolved decision or an
-  open thread proposal. projectd sets `source_kind` from that id, never from model text [code].
-- Threads propose with `propose_fact`; the proposal reaches the coordinator in the digest and expires after 7 days.
+  thread's accepted report (D290). projectd sets `source_kind` from that id, never from model text [code].
+- Threads name facts they found in their `report`; the coordinator saves one only if it can verify it (guidance).
 - **Reserved prefixes** `policy/`, `approval/`, `cred/`, `env/` are writable **only** by `pp memory set|delete` on the
   operator socket (D3) [code]. There is no TTY gate (D32 reversed).
 - **Caps in code:** 50 rows, 300 characters per value, `expected_revision` on every write (`E_STALE_REVISION`),
@@ -261,9 +261,8 @@ Rules in [03 §6.1](design/03-process-security.md) and [01 §1.5](design/01-runt
 - An agent never sleeps or polls inside a run. A thread calls `wake_me(in | at, target)` and ends with
   `report(waiting)`. The coordinator's `wake_me` schedules an `origin=timer` event and its run ends with
   `no_reply_needed`.
-- **Backoff in code** per thread (the target is free text and does not key it): 5, 10, 20, 40 min floors on `in`.
-  After the 4th consecutive wake with no other report in between, the thread goes to `waiting_coordinator(wait_escalation)`. projectd
-  does not inspect the target (D1).
+- `in` is the caller's: no backoff floor and no wake escalation (D292). projectd does not inspect the target (D1); a
+  thread that keeps waking is bounded by its deadline and cost caps like any other run.
 - Timers are ≤ 24 h, `at` is RFC 3339 with an offset, all times are stored as UTC epoch ms. Timers that came due
   while projectd was down or the machine slept fire once, coalesced per thread.
 - No `job_start` in v1 (D2): long commands run under the clamped bash timeout (max 19 min, D44); slow external work
@@ -275,7 +274,7 @@ Rules in [03 §6.1](design/03-process-security.md) and [01 §1.5](design/01-runt
 | Feature | v1 | Later |
 |---|---|---|
 | Project chat with a coordinator | ✓ one rotated chat | Several chats per project |
-| Threads per goal: titles, states, checklists | ✓ | — |
+| Threads per goal: titles, states | ✓ | — |
 | Talk to a thread directly | ✓ `pp attach` (advisory input) | Rex view (v1.1) |
 | Shared memory with provenance | ✓ | Memory compaction (v1.1) |
 | Project instructions | ✓ | — |
@@ -305,7 +304,7 @@ tiers (T1-T4). Rev 2's security ids S1-S6 are renamed SEC-n so they no longer co
 | F7 | Decisions: cards are projectd's and block their thread, answered only by the operator (D287), one CAS resolution, no expiry [code] | 03 §6.1 | T1, M-G4c, M-G4d |
 | F8 | Digest with atomic membership and flush triggers; catch-up summary; operator events acked only by `reply` [code] | 01 §5 | M-G4a, FS-14, T1 |
 | F9 | Pluggable channels; the core (CLI + ntfy) passes every test with no plugin loaded [code] | 04 §3 | T2 |
-| F10 | `wake_me` with per-thread code backoff and 4th-wake escalation; triggers (v1.1) [code] | 01 T15-T16 | T1 |
+| F10 | `wake_me` timers; triggers (v1.1) [code] | 01 T15 | T1 |
 | F11 | Workspaces: worktree per code thread, dirty-base warning, capped snapshot on end, retention auto-close, no auto-push, `pp deliver` with diff stat and confirmation [code] | 02 §5 | T2, FS-3 |
 | F12 | `readonly` web access: `web_fetch` in the package, fenced and size-capped (D58) [code; fence is guidance] | 03 §2.3 | T2, M-AU |
 | L1 | Signals from the RPC stream: `run_state`, `last_event_at`, `open_tools` by `toolCallId`, `open_span`, turns, usage, liveness by identity [code] | 01 §3.1 | S4, S20 |
@@ -324,7 +323,7 @@ tiers (T1-T4). Rev 2's security ids S1-S6 are renamed SEC-n so they no longer co
 | SEC-5 | Agent channel on an inherited fd 3 (D5); operator socket in a 0700 dir; ancestry check [best effort]; no TTY gate (D32 reversed) | 03 §3 | S15, S15d |
 | SEC-6 | `pp attach` output sanitized in projectd (C0/C1 controls, ESC sequences, bidi overrides) [code] | 03 §5 | T1 |
 | SEC-7 | (v1.1) Irreversible gate: named tools, nonce cards, gate rows (D3) | §8.4 | — |
-| C1 | Cost: optional (default `none`, D275): rolling 24 h project cap counting coordinator, threads and retries; per-thread cap (lifetime); optional token caps; checked at admission and every `turn_end`, no reservations; `capped` mode with an operator reserve bounded in dollars and, where a token cap is set, in tokens (`cost.operator_reserve_tokens`) (D7, D18, D72) [code] | 01 §7 | T1, S14, FS-18, M-COST |
+| C1 | Cost: optional (default `none`, D275): rolling 24 h project cap counting coordinator, threads and retries; per-thread cap (lifetime); optional token caps; checked at admission and every `turn_end`, no reservations; `capped` mode stops all work until the operator raises the cap (D7, D18, D294) [code] | 01 §7 | T1, S14, FS-18, M-COST |
 | C2 | `max_running` (default 10, D276); slot taken and cost checked in one transaction [code] | 01 §7 | T1 |
 | O1 | `pp status`, `pp doctor`, `pp logs`, `pp trace export`; JSON logs with correlation ids [code] | 04 §5, §7.2 | T2 |
 | O2 | Append-only `audit` log of state changes, decisions, memory writes, ladder steps and version stamps, with origin [code] | 02 §7, 04 §7.3 | T1 |
@@ -469,7 +468,7 @@ Owned by [01 §7](design/01-runtime.md) (D7, D18):
 - One `usage` row per `turn_end`, coordinator included; retries count. The data source is confirmed by spike S14.
 - **No cap by default (D275).** `cost.project_cap`, `cost.thread_cap` and the two token caps take a number or the
   literal `"none"` (TOML has no null, and a project file must be able to undo a global cap). While no project cap
-  exists, `capped` mode is unreachable and there is no warning, exit post or reserve pool. `pp init` prints, `pp doctor`
+  exists, `capped` mode is unreachable. `pp init` prints, `pp doctor`
   warns and `pp status` shows `cap: none`; projectd still records usage (`pp status`, `pp stats`).
 - Where a cap is set, admission takes the slot in one transaction with a check that the project cap (per rolling 24 h)
   and the thread cap (over the thread's life) are not reached; every `turn_end` checks again. There are no
@@ -477,8 +476,9 @@ Owned by [01 §7](design/01-runtime.md) (D7, D18):
 - **Token caps** (`cost.project_token_cap`, `cost.thread_token_cap`) apply the same check in tokens. They are
   optional: for a model with no price (it would report $0) they are the only bound, and `pp doctor` warns that dollars
   are notional under a subscription login.
-- At 100 %: **`capped` mode**, posted and pushed once. No thread admission; the coordinator runs only for operator
-  messages, from a $1 reserve outside the cap (and a token reserve, `cost.operator_reserve_tokens`, where a token cap is set). Warning at 80 %; exit below 95 % or when the operator raises the cap.
+- At 100 %: **`capped` mode**, posted and pushed once. Running work stops after its current turn and nothing new
+  starts, the coordinator included: operator messages wait until the cap is raised (`pp config set`) or the rolling
+  window empties (D294). No reserve, no early warning, no exit margin.
 
 ## 7. Architecture
 
@@ -527,13 +527,13 @@ Owned by [03 §1](design/03-process-security.md):
 
 ### 7.3 Tool sets
 
-Schemas, errors and identity fields for all 23 tools: [04 §1](design/04-interfaces.md). `react` and
+Schemas, errors and identity fields for all 18 tools: [04 §1](design/04-interfaces.md). `react` and
 `thread_retitle` are cut (D47); the tool schemas freeze at the M4 real-model gate (D55).
 
 | Role | Tools |
 |---|---|
-| Coordinator | `reply`, `no_reply_needed`, `thread_start`, `thread_send`, `thread_read`, `thread_list`, `thread_restart`, `thread_cancel`, `thread_close` (D47), `memory_get/set/delete`, `files_list/read`, `wake_me`, `checklist_set`; built-ins `read, grep, find` on the project tree |
-| Thread `readonly` | `report`, `ask_coordinator`, `propose_fact`, `files_put`, `files_list/read`, `memory_get`, `wake_me`, `checklist_set`, `web_fetch` (D58); built-ins `read, grep, find, ls` |
+| Coordinator | `reply`, `no_reply_needed`, `thread_start`, `thread_send`, `thread_read`, `thread_list`, `thread_restart`, `thread_cancel`, `memory_get/set/delete`, `files_list/read`, `wake_me`; built-ins `read, grep, find` on the project tree |
+| Thread `readonly` | `report`, `ask_coordinator`, `files_put`, `files_list/read`, `memory_get`, `wake_me`, `web_fetch` (D58); built-ins `read, grep, find, ls` |
 | Thread `code` | The same role tools without `web_fetch`; built-ins `read, grep, find, ls, edit, write, bash` |
 
 Cut from v1 (D2): `job_start`, `job_status`, `files_search`.

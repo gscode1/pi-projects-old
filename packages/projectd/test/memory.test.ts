@@ -1,6 +1,6 @@
-// M4-11 (T1): the memory and proposal handlers (03 §6.2-§6.4, 04 §1.2): source validation with projectd-set
-// `source_kind`, reserved prefixes (`E_RESERVED`), caps, revisions (`E_STALE_REVISION`), expiry, the D37 secret
-// filter (a git sha passes), and the proposal lifecycle with `memory.proposal_ttl`.
+// M4-11 (T1): the memory handlers (03 §6.2-§6.4, 04 §1.2): source validation with projectd-set `source_kind`, a
+// thread's report as the source of a fact it proposed (D290), reserved prefixes (`E_RESERVED`), caps, revisions
+// (`E_STALE_REVISION`), expiry and the D37 secret filter (a git sha passes).
 
 import { describe, expect, it } from "vitest";
 import type { ChildRequest, RequestOutcome } from "../src/agent/channel.ts";
@@ -9,16 +9,14 @@ import { CoordinatorTools, type ToolRun } from "../src/coord/tools.ts";
 import { commitDispatch } from "../src/inbox/dispatch.ts";
 import { acceptOperatorMessage, enqueueEvent } from "../src/inbox/events.ts";
 import { MEMORY_MAX_ROWS, secretShape } from "../src/memory/rules.ts";
-import { expireProposals, writeMemory } from "../src/memory/store.ts";
+import { writeMemory } from "../src/memory/store.ts";
 import { memoryCoordinatorHandlers } from "../src/memory/coordinator.ts";
-import { memoryThreadHandlers } from "../src/memory/thread.ts";
 import type { MemoryThreadDeps } from "../src/memory/tools.ts";
 import { Operations } from "../src/ops/operations.ts";
 import { renderMemory } from "../src/prompts/render.ts";
 import { THREAD_TOOL_HANDLERS, type ThreadToolDeps, ThreadTools } from "../src/thread/tools.ts";
 import { inboxStore } from "./inbox-fixture.ts";
 
-const DAY = 86_400_000;
 const GIT_SHA = "9d82458f1c0e4b2a7d3e6f5a8b9c0d1e2f3a4b5c";
 
 function setup() {
@@ -49,12 +47,12 @@ function setup() {
     return tools.handle({ id: n, m, p }) as RequestOutcome;
   };
 
-  // A thread run with its own dispatch: the scope of its `propose_fact` operations.
+  // A thread run with its own dispatch: the one its reports belong to.
   const brief = enqueueEvent(s.ctx, { kind: "brief", target: "t1", payload: { text: "look" } });
   const td = s.txns.tx("dispatch", () =>
     commitDispatch(s.ctx, { owner: "t1", threadRunId: t1.runId, mode: "initial", eventIds: [brief] }),
   );
-  let threadRun: { scope: string; dispatchId: string; runGen: number } | undefined = {
+  const threadRun: { scope: string; dispatchId: string; runGen: number } = {
     scope: td.scopeEventId,
     dispatchId: td.dispatchId,
     runGen: td.runGen,
@@ -68,19 +66,34 @@ function setup() {
     run: (tid) => (tid === "t1" ? threadRun : undefined),
   };
   const deps = { memory } as unknown as ThreadToolDeps;
-  const proposeHandler = new Map(memoryThreadHandlers).get("propose_fact");
-  const propose = (args: Record<string, unknown>) => {
-    try {
-      const r = proposeHandler?.(deps, args, { threadId: "t1", threadType: "code", toolCallId: "x" });
-      return { ok: true as const, r: r as Record<string, unknown> };
-    } catch (e) {
-      return { ok: false as const, code: (e as { code?: string }).code };
-    }
-  };
   const threadTools = new ThreadTools(deps);
   const threadCall = (threadType: "readonly" | "code", m: string, args: unknown) =>
     threadTools.handle({ threadId: "t1", threadType }, { id: 1, m, p: { tool_call_id: "tc", args } });
-  const endThreadRun = () => (threadRun = undefined);
+
+  /** A report row of t1 and the hint that carries its id, as T-run-end writes them (D290). */
+  function report(accepted = true): { reportId: string; hintId: string } {
+    const reportId = s.ids();
+    const opId = s.ids();
+    s.db
+      .prepare(
+        `INSERT INTO operations (id, scope, actor, tool, class, identity_digest, args_digest, args, status, created_at)
+         VALUES (?, 'sys:test:report', 't1', 'report', 'db', ?, 'x', '{}', 'done', 0)`,
+      )
+      .run(opId, reportId);
+    s.db
+      .prepare(
+        `INSERT INTO reports (id, dispatch_id, thread_id, kind, summary, accepted, op_id, created_at)
+         VALUES (?, ?, 't1', 'done', 'the test command is pnpm test:t1', ?, ?, 0)`,
+      )
+      .run(reportId, td.dispatchId, accepted ? 1 : 0, opId);
+    const hintId = enqueueEvent(s.ctx, {
+      kind: "hint",
+      target: "coordinator",
+      threadId: "t1",
+      payload: { text: "t1 done", report_id: reportId },
+    });
+    return { reportId, hintId };
+  }
 
   /** A card row in `status`, with `answer` (02 `decisions`). */
   function card(status: "open" | "resolved", answer: number | null): string {
@@ -102,7 +115,7 @@ function setup() {
     return id;
   }
 
-  return { s, op, call, propose, card, threadCall, endThreadRun };
+  return { s, op, call, card, report, threadCall };
 }
 
 type Out = ReturnType<ReturnType<typeof setup>["call"]>;
@@ -216,10 +229,6 @@ describe("memory_set / memory_get / memory_delete (coordinator)", () => {
     expect(err(t.call("memory_delete", { key: "env/x", expected_revision: 1, source_id: t.op.messageId }))).toBe(
       "E_RESERVED",
     );
-    expect(t.propose({ key: "cred/gh", value: "use gh auth", evidence: "README" })).toEqual({
-      ok: false,
-      code: "E_RESERVED",
-    });
     // The seam `pp memory set` (M7) uses: source operator_cli, reserved keys allowed.
     const w = t.s.txns.tx("tool_call", (db) =>
       writeMemory(db, t.s.clock, {
@@ -286,15 +295,16 @@ describe("memory_set / memory_get / memory_delete (coordinator)", () => {
     expect(err(set("k2", "v", { expected_revision: 1, expires_at: t.s.clock.wallMs() }))).toBe("E_SCHEMA");
   });
 
-  it("memory_delete: E_NOT_FOUND, E_STALE_REVISION, a proposal is no source for a delete, then deleted", () => {
+  it("memory_delete: E_NOT_FOUND, E_STALE_REVISION, a thread report is no source for a delete, then deleted", () => {
     const t = setup();
     const del = (expected_revision: number, source_id = t.op.messageId) =>
       t.call("memory_delete", { key: "k", expected_revision, source_id });
     expect(err(del(1))).toBe("E_NOT_FOUND");
     t.call("memory_set", { key: "k", value: "v", source_id: t.op.messageId, expected_revision: 0 });
     expect(err(del(2))).toBe("E_STALE_REVISION");
-    const p = t.propose({ key: "k", value: "w", evidence: "seen" });
-    expect(err(del(1, String(p.ok && p.r["proposal_id"])))).toBe("E_INVALID_SOURCE");
+    const { reportId, hintId } = t.report();
+    expect(err(del(1, reportId))).toBe("E_INVALID_SOURCE");
+    expect(err(del(1, hintId))).toBe("E_INVALID_SOURCE");
     expect(res(del(1))).toEqual({ key: "k", deleted: true, replayed: false });
     expect(t.s.db.prepare("SELECT count(*) AS n FROM memory").get()).toEqual({ n: 0 });
     expect(t.s.db.prepare("SELECT action FROM audit WHERE subject = 'k' ORDER BY id").all()).toEqual([
@@ -304,80 +314,56 @@ describe("memory_set / memory_get / memory_delete (coordinator)", () => {
   });
 });
 
-describe("propose_fact and the proposal lifecycle (03 §6.4)", () => {
-  it("a thread proposal is an open row plus a coordinator hint; memory_set citing it commits and accepts it", () => {
+describe("a fact a thread proposed in its report (03 §6.4, D290)", () => {
+  it("memory_set cites the report or its hint event; the row is thread-proposed and the source is the report", () => {
     const t = setup();
-    const p = t.propose({ key: "test/cmd", value: "pnpm test:t1", evidence: "package.json scripts" });
-    expect(p.ok).toBe(true);
-    const id = String(p.ok && p.r["proposal_id"]);
-    expect(t.s.db.prepare("SELECT thread_id, key, status, reason FROM proposals").get()).toEqual({
-      thread_id: "t1",
+    const { reportId, hintId } = t.report();
+    const r = t.call("memory_set", {
       key: "test/cmd",
-      status: "open",
-      reason: "package.json scripts",
+      value: "pnpm test:t1",
+      source_id: reportId,
+      expected_revision: 0,
     });
-    const hint = t.s.db
-      .prepare("SELECT target, origin, trust, thread_id, status, payload FROM events WHERE kind = 'hint'")
-      .get() as { target: string; origin: string; trust: string; thread_id: string; status: string; payload: string };
-    expect(hint).toMatchObject({ target: "coordinator", origin: "thread", trust: "data", thread_id: "t1" });
-    expect(JSON.parse(hint.payload)).toMatchObject({ proposal_id: id, key: "test/cmd", value: "pnpm test:t1" });
-    // Committing under another key is not this proposal.
-    expect(err(t.call("memory_set", { key: "other", value: "x", source_id: id, expected_revision: 0 }))).toBe(
-      "E_INVALID_SOURCE",
-    );
-    const r = t.call("memory_set", { key: "test/cmd", value: "pnpm test:t1", source_id: id, expected_revision: 0 });
     expect(res(r)).toMatchObject({ revision: 1 });
-    expect(t.s.db.prepare("SELECT status FROM proposals").get()).toEqual({ status: "accepted" });
-    expect(t.s.db.prepare("SELECT source_kind, thread_proposed FROM memory").get()).toEqual({
+    expect(t.s.db.prepare("SELECT source_kind, source_id, thread_proposed FROM memory").get()).toEqual({
       source_kind: "proposal",
+      source_id: reportId,
       thread_proposed: 1,
     });
     expect(renderMemory(loadMemory(t.s.db), t.s.clock.wallMs())).toBe("[thread-proposed t1] test/cmd: pnpm test:t1");
-    // An accepted proposal cannot be cited again.
-    expect(err(t.call("memory_set", { key: "test/cmd", value: "y", source_id: id, expected_revision: 1 }))).toBe(
+    // The hint event resolves to the report it carries, never to the event.
+    expect(
+      res(t.call("memory_set", { key: "test/dir", value: "test/", source_id: hintId, expected_revision: 0 })),
+    ).toMatchObject({
+      revision: 1,
+    });
+    expect(t.s.db.prepare("SELECT source_id FROM memory WHERE key = 'test/dir'").get()).toEqual({
+      source_id: reportId,
+    });
+  });
+
+  it("rejects a report that was not accepted and a hint that carries no thread report", () => {
+    const t = setup();
+    const { reportId } = t.report(false);
+    expect(err(t.call("memory_set", { key: "a", value: "b", source_id: reportId, expected_revision: 0 }))).toBe(
       "E_INVALID_SOURCE",
     );
+    const bare = enqueueEvent(t.s.ctx, {
+      kind: "hint",
+      target: "coordinator",
+      origin: "projectd",
+      payload: { text: "x" },
+    });
+    expect(t.call("memory_set", { key: "a", value: "b", source_id: bare, expected_revision: 0 })).toMatchObject({
+      ok: false,
+      e: { code: "E_INVALID_SOURCE", message: expect.stringContaining("not a thread report hint") },
+    });
   });
 
-  it("expires after memory.proposal_ttl (7 d): it can no longer be committed", () => {
+  it("threads read memory and have no memory write or propose tool", async () => {
     const t = setup();
-    const p = t.propose({ key: "a", value: "b", evidence: "c" });
-    const id = String(p.ok && p.r["proposal_id"]);
-    t.s.clock.advance(7 * DAY - 1);
-    expect(t.s.txns.tx("tool_call", (db) => expireProposals(db, t.s.clock, 7 * DAY))).toBe(0);
-    t.s.clock.advance(1);
-    // Validation checks the age itself, before any sweep ran.
-    expect(t.call("memory_set", { key: "a", value: "b", source_id: id, expected_revision: 0 })).toMatchObject({
-      ok: false,
-      e: { code: "E_INVALID_SOURCE", message: expect.stringContaining("expired") },
-    });
-    expect(t.s.db.prepare("SELECT status FROM proposals").get()).toEqual({ status: "open" });
-    expect(t.s.txns.tx("tool_call", (db) => expireProposals(db, t.s.clock, 7 * DAY))).toBe(1);
-    expect(t.s.db.prepare("SELECT status FROM proposals").get()).toEqual({ status: "expired" });
-  });
-
-  it("rejects secrets in value or evidence, oversize values, and more than 50 open proposals; repeats replay", () => {
-    const t = setup();
-    expect(t.propose({ key: "a", value: "ghp_abcdefghijklmnop0123", evidence: "e" })).toEqual({
-      ok: false,
-      code: "E_SECRET",
-    });
-    expect(t.propose({ key: "a", value: "v", evidence: "-----BEGIN RSA PRIVATE KEY-----" })).toEqual({
-      ok: false,
-      code: "E_SECRET",
-    });
-    expect(t.propose({ key: "a", value: "😀".repeat(301), evidence: "e" })).toEqual({ ok: false, code: "E_CAP" });
-    expect(t.propose({ key: "a", value: GIT_SHA, evidence: "git rev-parse HEAD" }).ok).toBe(true);
-    const again = t.propose({ key: "a", value: GIT_SHA, evidence: "git rev-parse HEAD" });
-    expect(again).toMatchObject({ ok: true, r: { replayed: true } });
-    for (let i = 1; i < 50; i++) expect(t.propose({ key: `k${i}`, value: "v", evidence: "e" }).ok).toBe(true);
-    expect(t.propose({ key: "k50", value: "v", evidence: "e" })).toEqual({ ok: false, code: "E_CAP" });
-    expect(t.s.db.prepare("SELECT count(*) AS n FROM events WHERE kind = 'hint'").get()).toEqual({ n: 50 });
-  });
-
-  it("is registered for threads: readonly and code threads read memory and propose; no run → E_STALE_RUN", async () => {
-    const t = setup();
-    expect(THREAD_TOOL_HANDLERS.has("memory_get") && THREAD_TOOL_HANDLERS.has("propose_fact")).toBe(true);
+    expect(THREAD_TOOL_HANDLERS.has("memory_get")).toBe(true);
+    expect(THREAD_TOOL_HANDLERS.has("propose_fact" as never)).toBe(false);
     t.call("memory_set", { key: "k", value: "v", source_id: t.op.messageId, expected_revision: 0 });
     expect(await t.threadCall("readonly", "memory_get", { keys: ["k"] })).toMatchObject({
       ok: true,
@@ -387,18 +373,7 @@ describe("propose_fact and the proposal lifecycle (03 §6.4)", () => {
       await t.threadCall("readonly", "memory_set", { key: "k", value: "w", source_id: "x", expected_revision: 1 }),
     ).toMatchObject({ ok: false, e: { code: "E_NOT_ALLOWED" } });
     expect(await t.threadCall("code", "propose_fact", { key: "a", value: "b", evidence: "c" })).toMatchObject({
-      ok: true,
-      r: { proposal_id: expect.any(String), replayed: false },
-    });
-    t.endThreadRun();
-    expect(await t.threadCall("code", "propose_fact", { key: "a", value: "z", evidence: "c" })).toMatchObject({
       ok: false,
-      e: { code: "E_STALE_RUN" },
     });
-  });
-
-  it("is a thread tool: the coordinator gets E_NOT_ALLOWED", () => {
-    const t = setup();
-    expect(err(t.call("propose_fact", { key: "a", value: "b", evidence: "c" }))).toBe("E_NOT_ALLOWED");
   });
 });

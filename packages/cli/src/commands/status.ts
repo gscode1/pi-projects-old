@@ -26,7 +26,7 @@ export function formatStatus(s: StatusView, running: boolean, noCap = false): st
     `threads      ${threads.length === 0 ? "none" : threads.join(" ")}`,
     `open cards   ${s.open_cards}`,
     `unseen       ${s.unseen}`,
-    `cost 24h     $${s.cost_24h_usd.toFixed(2)} (reserve $${s.reserve_24h_usd.toFixed(2)})`,
+    `cost 24h     $${s.cost_24h_usd.toFixed(2)}`,
   ];
   // D275: shown only while no project cap exists in either dimension.
   if (noCap) lines.push("cap          none (no spending limit; see pp doctor)");
@@ -55,7 +55,6 @@ const NEVER_STARTED = (id: string): StatusView => ({
   open_cards: 0,
   unseen: 0,
   cost_24h_usd: 0,
-  reserve_24h_usd: 0,
   push_failing: false,
   uncertain_ops: 0,
   unkillable_runs: 0,

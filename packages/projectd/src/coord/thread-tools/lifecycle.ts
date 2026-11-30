@@ -1,6 +1,6 @@
-// `thread_restart` (01 T17, T25), `thread_cancel` (T24) and `thread_close` (T27, D47): each is one "DB tool call"
-// transaction (02 §7.1) with its operation row and acks; what must wait for the commit (a child's end, the snapshot
-// after its reap, D67; the worktree removal) runs afterwards.
+// `thread_restart` (01 T17; a failed thread is refused, D293) and `thread_cancel` (T24), each one "DB tool call"
+// transaction (02 §7.1) with its operation row and acks, and the T27 close body that `pp thread close` runs; what must
+// wait for the commit (a child's end, the snapshot after its reap, D67; the worktree removal) runs afterwards.
 
 import { PpError, type ToolArgs } from "@pp/protocol";
 import { writeAudit } from "../../audit/audit.ts";
@@ -18,8 +18,9 @@ function threadOf(db: Db, threadId: string): ThreadRow {
 }
 
 /**
- * `waiting_coordinator` → `ready` (T17): the next admission resumes the thread from its checkpoint. `failed` → a
- * projectd card asks the operator (T25); only the answer restarts it (T26, operator-only).
+ * `waiting_coordinator` → `ready` (T17): the next admission resumes the thread from its checkpoint. A `failed` thread
+ * is not the coordinator's to restart (D293): it continues the work with `thread_start(follows)`, and only the
+ * operator's `pp thread restart` revives it (T26).
  */
 export function threadRestartHandler(env: ThreadToolsEnv) {
   return (raw: Readonly<Record<string, unknown>>, run: ToolRun): unknown => {
@@ -29,51 +30,37 @@ export function threadRestartHandler(env: ThreadToolsEnv) {
       const r = env.ops.runDb(db, opCall("thread_restart", raw, run), (opId) => {
         checkAcks(db, run, "thread_restart", args.event_ids);
         const t = threadOf(db, args.thread_id);
-        let decisionId: string | undefined;
-        if (t.state === "waiting_coordinator") {
-          transitionThread(db, env.clock, { threadId: t.id, row: "T17", to: "ready", cause: "restart" });
-        } else if (t.state === "failed") {
-          if (env.restartCard === undefined) {
-            throw new PpError(
-              "E_UNAVAILABLE",
-              "restarting a failed thread needs an operator card; cards are not in this build yet",
-            );
-          }
-          decisionId = env.restartCard(db, {
-            threadId: t.id,
-            seq: t.seq,
-            cause: t.state_cause,
-            reason: args.reason,
-            opId,
-          });
-          transitionThread(db, env.clock, { threadId: t.id, row: "T25", to: "failed", cause: t.state_cause });
-        } else {
+        if (t.state === "failed") {
           throw new PpError(
             "E_STATE",
-            `t${t.seq} is ${t.state}; thread_restart applies to a waiting_coordinator or failed thread`,
+            `t${t.seq} is failed; use thread_start(follows="${t.id}") to continue its work (only the operator ` +
+              "restarts a failed thread)",
             { state: t.state },
           );
         }
+        if (t.state !== "waiting_coordinator") {
+          throw new PpError(
+            "E_STATE",
+            `t${t.seq} is ${t.state}; thread_restart applies to a waiting_coordinator thread`,
+            { state: t.state },
+          );
+        }
+        transitionThread(db, env.clock, { threadId: t.id, row: "T17", to: "ready", cause: "restart" });
         writeAudit(db, env.clock, {
           actor: "coordinator",
           action: "thread_restart",
           runGen: run.runGen,
           subject: t.id,
           opId,
-          detail: {
-            reason: args.reason,
-            from: t.state,
-            ...(decisionId === undefined ? {} : { decision_id: decisionId }),
-          },
+          detail: { reason: args.reason, from: t.state },
         });
         const unacked = ack(ctx, run, "thread_restart", args.event_ids, opId);
-        const state = decisionId === undefined ? ("ready" as const) : ("failed" as const);
-        return { thread_id: t.id, state, ...(decisionId === undefined ? {} : { decision_id: decisionId }), unacked };
+        return { thread_id: t.id, state: "ready" as const, unacked };
       });
       if (!r.replayed) return { ...r.result, replayed: false };
       return { ...r.result, unacked: ackAgain(ctx, run, "thread_restart", args.event_ids, r.opId), replayed: true };
     });
-    if (!out.replayed && out.state === "ready") env.threads()?.kick();
+    if (!out.replayed) env.threads()?.kick();
     return out;
   };
 }
@@ -163,7 +150,7 @@ export function threadCancelHandler(env: ThreadToolsEnv) {
 }
 
 /**
- * T27 body (D47), inside the caller's transaction: `closed` from `done`/`failed`/`cancelled` once no child of the
+ * T27 body (`pp thread close`; the coordinator's `thread_close` is gone, D291), inside the caller's transaction: `closed` from `done`/`failed`/`cancelled` once no child of the
  * thread is open. The `worktree_remove` op is armed here; run `finishClose` after the commit. The branch is kept
  * unless `deleteBranch` (02 §5). Returns the kept branch, if any.
  */
@@ -171,7 +158,7 @@ export function closeThreadTx(
   deps: LifecycleDeps,
   db: Db,
   t: ThreadRow,
-  opts: { deleteBranch: boolean; cause: "coordinator" | "operator" },
+  opts: { deleteBranch: boolean; cause: "operator" },
 ): string | null {
   if (t.state !== "done" && t.state !== "failed" && t.state !== "cancelled") {
     throw new PpError("E_STATE", `t${t.seq} is ${t.state}; only a done, failed or cancelled thread closes`, {
@@ -193,30 +180,4 @@ export function closeThreadTx(
 export async function finishClose(deps: Pick<LifecycleDeps, "workspace">, threadId: string): Promise<void> {
   await deps.workspace.snapshot(threadId);
   await deps.workspace.remove(threadId);
-}
-
-export function threadCloseHandler(env: ThreadToolsEnv) {
-  return (raw: Readonly<Record<string, unknown>>, run: ToolRun): unknown => {
-    const args = raw as ToolArgs<"thread_close">;
-    const out = env.txns.tx("tool_call", (db) => {
-      const r = env.ops.runDb(db, opCall("thread_close", raw, run), (opId) => {
-        const t = threadOf(db, args.thread_id);
-        const branch = closeThreadTx(env, db, t, { deleteBranch: false, cause: "coordinator" });
-        writeAudit(db, env.clock, {
-          actor: "coordinator",
-          action: "thread_close",
-          runGen: run.runGen,
-          subject: t.id,
-          opId,
-        });
-        return { thread_id: t.id, state: "closed" as const, ...(branch === null ? {} : { branch }) };
-      });
-      return { ...r.result, replayed: r.replayed };
-    });
-    if (!out.replayed) {
-      const tid = out.thread_id;
-      background(env, `close:${tid}`, () => finishClose(env, tid));
-    }
-    return out;
-  };
 }

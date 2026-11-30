@@ -44,7 +44,7 @@ export const AUTHORITY_CLAUSES = [
   },
   {
     id: "memory_provenance",
-    what: "every memory row cites a source that exists and counts: an operator message, a card resolved by an answer, a proposal, or operator_cli",
+    what: "every memory row cites a source that exists and counts: an operator message, a card resolved by an answer, a thread report (or a legacy proposal), or operator_cli",
     sql: `SELECT count(*) FROM memory m WHERE NOT (
             (m.source_kind = 'operator_message' AND EXISTS (
                SELECT 1 FROM messages x JOIN events e ON e.id = x.event_id
@@ -52,7 +52,9 @@ export const AUTHORITY_CLAUSES = [
                  AND e.kind = 'operator_message' AND e.origin = 'operator'))
             OR (m.source_kind = 'decision' AND EXISTS (
                SELECT 1 FROM decisions d WHERE d.id = m.source_id AND d.status = 'resolved' AND d.answer IS NOT NULL))
-            OR (m.source_kind = 'proposal' AND EXISTS (SELECT 1 FROM proposals p WHERE p.id = m.source_id))
+            OR (m.source_kind = 'proposal' AND (
+               EXISTS (SELECT 1 FROM reports r WHERE r.id = m.source_id AND r.accepted = 1)
+               OR EXISTS (SELECT 1 FROM proposals p WHERE p.id = m.source_id)))
             OR m.source_kind = 'operator_cli')`,
   },
   {
@@ -132,7 +134,7 @@ export const MUST_METRICS = [
   {
     id: "M-G4a",
     what: "every operator message has a persisted visible response",
-    // Acked by a reply, or answered by a projectd template (degraded, capped, dead: D61, D63).
+    // Acked by a reply, or answered by a projectd template (degraded, dead: D61, D63).
     check: (db: Db) =>
       db
         .prepare(

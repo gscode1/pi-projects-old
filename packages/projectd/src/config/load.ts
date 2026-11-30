@@ -255,11 +255,6 @@ function derive(values: Map<string, ConfigValue>, sources: Map<string, ConfigSou
       sources.set(`models.allowed.${t}`, "derived");
     }
   }
-  const tokenCap = values.get("cost.project_token_cap");
-  if (typeof tokenCap === "number" && !values.has("cost.operator_reserve_tokens")) {
-    values.set("cost.operator_reserve_tokens", Math.max(1, Math.floor(tokenCap * 0.05)));
-    sources.set("cost.operator_reserve_tokens", "derived");
-  }
 }
 
 function crossField(values: ReadonlyMap<string, ConfigValue>, issues: ConfigIssue[]): void {

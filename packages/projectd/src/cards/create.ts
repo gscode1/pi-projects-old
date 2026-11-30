@@ -83,7 +83,7 @@ export interface ProjectdCardRequest {
 }
 
 /**
- * Transaction body for projectd's own cards (T13 wait causes, T18, T25, deadline, thread cost): one operation per
+ * Transaction body for projectd's own cards (T13 wait causes, T18, deadline, thread cost): one operation per
  * thread, cause and entry (`sys:card:<tid>`), whose args record the option actions (D119). Posts the card and a
  * digest hint (flush `card_created`). The caller applies the thread transition.
  */

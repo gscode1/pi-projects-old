@@ -1,13 +1,11 @@
-// The card halves of two coordinator thread tools (01 §1.3 T20, T25; D65, D66): a late `thread_send` that answers a
-// ticket a T18 projectd card escalated resolves that card "by coordinator" (the only non-operator resolution of a
-// projectd card, 01 §1.5), and `thread_restart` of a `failed` thread opens the T25 card "restart t<n>?".
+// The card half of a coordinator thread tool (01 §1.3 T20; D65, D66): a late `thread_send` that answers a ticket a T18
+// projectd card escalated resolves that card "by coordinator" (the only non-operator resolution of a projectd card,
+// 01 §1.5).
 
 import { writeAudit } from "../audit/audit.ts";
 import type { InboxContext } from "../inbox/events.ts";
 import { postOperator } from "../inbox/posts.ts";
 import type { Db } from "../store/db.ts";
-import { createProjectdCard } from "./create.ts";
-import type { CardEnv } from "./env.ts";
 
 /** `card_answered.detail.action` of a T20 resolution (D125). */
 const TICKET_ANSWER = "ticket_answer";
@@ -55,17 +53,4 @@ export function resolveByCoordinator(
     decisionId: card.id,
   });
   return true;
-}
-
-/**
- * T25's `restartCard` seam of the thread tools (D116): the blocking, operator-only projectd card "restart t<n>?"; one
- * card per entry into `failed` (D119's identity uses the state's entry time), so a repeat returns the same card.
- */
-export function restartCard(env: CardEnv) {
-  return (db: Db, t: { threadId: string; seq: number; cause: string | null; reason: string; opId: string }): string => {
-    const row = db.prepare("SELECT state_since FROM threads WHERE id = ?").get(t.threadId) as
-      { state_since: number } | undefined;
-    if (row === undefined) throw new RangeError(`no thread ${t.threadId}`);
-    return createProjectdCard(env, db, { threadId: t.threadId, cause: "restart", since: row.state_since }).decisionId;
-  };
 }

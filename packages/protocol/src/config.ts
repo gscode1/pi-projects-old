@@ -69,6 +69,22 @@ export const REMOVED_KEYS: Readonly<Record<string, { decision: string; why: stri
     decision: "D278",
     why: "bash has no default timeout; a command is stopped only when it shows no output, no CPU and no process change for bash.stuck_after",
   },
+  "waits.wake_backoff": { decision: "D292", why: "wake_me has no backoff floor; in_minutes is the caller's" },
+  "waits.wake_escalate_after": {
+    decision: "D292",
+    why: "repeated timer wakes no longer escalate to the coordinator (T16 is gone)",
+  },
+  "memory.proposal_ttl": {
+    decision: "D290",
+    why: "propose_fact and its proposals are gone; a thread names a fact in its report and the coordinator saves it",
+  },
+  "cost.operator_reserve": {
+    decision: "D294",
+    why: "there is no operator reserve: at a cap nothing runs, the coordinator included, until the cap is raised",
+  },
+  "cost.operator_reserve_tokens": { decision: "D294", why: "there is no operator reserve" },
+  "cost.warn_pct": { decision: "D294", why: "there is no early warning; the one post is at the cap" },
+  "cost.exit_pct": { decision: "D294", why: "capped ends as soon as use is under the cap" },
 };
 
 export const CONFIG_KEYS: Readonly<Record<string, ConfigKey>> = {
@@ -102,7 +118,6 @@ export const CONFIG_KEYS: Readonly<Record<string, ConfigKey>> = {
   "threads.bash_env_passthrough": key(Type.Array(Type.String({ pattern: "^[A-Za-z_][A-Za-z0-9_]*$" })), [], "spawn"),
   "threads.repo_context_max": key(Size, "32KiB", "spawn"),
   "files.quota_bytes": key(Size, "100MiB", "live"),
-  "memory.proposal_ttl": key(Duration, "7d", "live"),
   "models.default.coordinator": key(Model, undefined, "spawn", { required: true }),
   "models.default.readonly": key(Model, undefined, "spawn", { required: true }),
   "models.default.code": key(Model, undefined, "spawn", { required: true }),
@@ -125,12 +140,6 @@ export const CONFIG_KEYS: Readonly<Record<string, ConfigKey>> = {
   "cost.thread_cap": key(CapUsd, NONE, "live"),
   "cost.project_token_cap": key(CapCount(), NONE, "live"),
   "cost.thread_token_cap": key(CapCount(), NONE, "live"),
-  "cost.operator_reserve": key(Usd, 1.0, "live"),
-  "cost.warn_pct": key(Pct(), 80, "live"),
-  "cost.exit_pct": key(Pct(), 95, "live"),
-  "cost.operator_reserve_tokens": key(Count(1), undefined, "live", {
-    derived: "5 % of cost.project_token_cap, when that cap is set",
-  }),
   "coordinator.rotate_context_pct": key(Pct(1), 80, "live"),
   "coordinator.handoff_messages": key(Count(), 20, "live"),
   "coordinator.idle_stop": key(Duration, "30m", "live"),
@@ -140,8 +149,6 @@ export const CONFIG_KEYS: Readonly<Record<string, ConfigKey>> = {
   "waits.coordinator_expiry": key(Duration, "30m", "live"),
   "waits.reminders": key(Durations, ["1h", "4h", "24h"], "live"),
   "waits.timer_max": key(Duration, "24h", "live"),
-  "waits.wake_backoff": key(Durations, ["5m", "10m", "20m", "40m"], "live"),
-  "waits.wake_escalate_after": key(Count(1), 4, "live"),
   "waits.queued_reminder": key(Duration, "1h", "live"),
   "digest.window": key(Duration, "5m", "live"),
   "digest.max_hints": key(Count(1), 10, "live"),

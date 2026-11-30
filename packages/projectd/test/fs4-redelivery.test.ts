@@ -2,11 +2,11 @@
 // identical call finds its recorded result (02 §2) and a changed one is a new operation, never a wrong cached result.
 // The dead run held a slot until this row's recovery ended it, so the redelivery is also the first dispatch after it.
 
-import { mkdirSync } from "node:fs";
+import { mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import type { ToolArgs } from "@pp/protocol";
-import { checklistSet } from "../src/files/checklist.ts";
+import { ProjectFiles } from "../src/files/files.ts";
 import { commitDispatch } from "../src/inbox/dispatch.ts";
 import { enqueueEvent } from "../src/inbox/events.ts";
 import { Operations } from "../src/ops/operations.ts";
@@ -14,10 +14,10 @@ import { recoverThreadRuns } from "../src/recover/threads.ts";
 import { FakeChildHost } from "../src/testing/fake-child-host.ts";
 import { inboxStore } from "./inbox-fixture.ts";
 
-type Items = ToolArgs<"checklist_set">["items"];
-const A: Items = [{ text: "read the brief", done: true }];
-const B: Items = [{ text: "write the report", done: false }];
-const A2: Items = [{ text: "read the brief", done: false }]; // same text, changed args
+type Put = ToolArgs<"files_put">;
+const A: Put = { path: "notes.md", content: "read the brief" };
+const B: Put = { path: "report.md", content: "write the report" };
+const A2: Put = { path: "notes.md", content: "read the brief again" }; // same path, changed args
 const ORDERS: readonly (readonly ("A" | "B" | "A2")[])[] = [
   ["B", "A2", "A"],
   ["A2", "B", "A"],
@@ -37,7 +37,9 @@ describe("FS-4: a redelivery replays tools in another order with changed args", 
     const ops = new Operations({ txns: s.txns, clock: s.clock, ids: s.ids });
     const deps = { filesDir, txns: s.txns, clock: s.clock, ids: s.ids, ops, quotaBytes: () => 1 << 26 };
 
-    // Run 1: a live thread run whose dispatch calls `checklist_set` A then B, then the daemon dies before the ack.
+    const files = new ProjectFiles(deps);
+
+    // Run 1: a live thread run whose dispatch calls `files_put` A then B, then the daemon dies before the ack.
     const { threadId, runId } = s.thread(1);
     const res = await host.spawn({
       runId,
@@ -58,8 +60,8 @@ describe("FS-4: a redelivery replays tools in another order with changed args", 
       commitDispatch(s.ctx, { owner: threadId, threadRunId: runId, mode: "initial", eventIds: [brief] }),
     );
     const run1 = { scope: d1.scopeEventId, dispatchId: d1.dispatchId, runGen: d1.runGen };
-    expect(checklistSet(deps, threadId, { items: A }, run1)).toEqual({ revision: 1, replayed: false });
-    expect(checklistSet(deps, threadId, { items: B }, run1)).toEqual({ revision: 2, replayed: false });
+    expect(await files.put(threadId, A, run1)).toMatchObject({ path: A.path, replayed: false });
+    expect(await files.put(threadId, B, run1)).toMatchObject({ path: B.path, replayed: false });
 
     // Recovery: the run is reaped and ended, its slot freed, the event queued again uncounted, the thread `ready`.
     await recoverThreadRuns({
@@ -92,20 +94,16 @@ describe("FS-4: a redelivery replays tools in another order with changed args", 
     expect(d2.scopeEventId).toBe(d1.scopeEventId);
     const run2 = { scope: d2.scopeEventId, dispatchId: d2.dispatchId, runGen: d2.runGen };
 
-    const results = new Map<string, { revision: number; replayed: boolean }>();
+    const results = new Map<string, { size: number; replayed: boolean }>();
     for (const which of ORDERS[trial % ORDERS.length] ?? []) {
-      results.set(which, checklistSet(deps, threadId, { items: ITEMS[which] }, run2));
+      results.set(which, await files.put(threadId, ITEMS[which], run2));
     }
     // Identical to a run-1 call: its own recorded result, not another's. Changed: executed now, once.
-    expect(results.get("A")).toEqual({ revision: 1, replayed: true });
-    expect(results.get("B")).toEqual({ revision: 2, replayed: true });
-    expect(results.get("A2")).toEqual({ revision: 3, replayed: false });
-    expect(s.db.prepare("SELECT count(*) AS n FROM operations WHERE tool = 'checklist_set'").get()).toEqual({ n: 3 });
-    // Replays changed nothing: the stored checklist is the one executed call's (A2).
-    expect(
-      JSON.parse(
-        (s.db.prepare("SELECT items FROM checklists WHERE owner = ?").get(threadId) as { items: string }).items,
-      ),
-    ).toEqual(A2);
+    expect(results.get("A")).toMatchObject({ size: A.content.length, replayed: true });
+    expect(results.get("B")).toMatchObject({ size: B.content.length, replayed: true });
+    expect(results.get("A2")).toMatchObject({ size: A2.content.length, replayed: false });
+    expect(s.db.prepare("SELECT count(*) AS n FROM operations WHERE tool = 'files_put'").get()).toEqual({ n: 3 });
+    // Replays changed nothing: the stored file is the one executed call's (A2).
+    expect(readFileSync(join(filesDir, threadId, A.path), "utf8")).toBe(A2.content);
   });
 });
