@@ -2,7 +2,7 @@
 // `WorkspaceService` over `FakeWorkspaceProvider` with the state machine's hooks, and a `ThreadScheduler` over
 // FakeChildHost + FakeBackend. Covers T1 (`thread_start` returns before the worktree exists; T30/T31 after it), D11
 // follow-ups, the rolling start budget (D52, D118), `thread_send` (T17, T20, T21, T21b, T28, T29, E_NO_TICKET),
-// `thread_read`/`thread_list`, `thread_restart` (T17, T25), `thread_cancel` (T24 with a live child, D117) and
+// `thread_read`/`thread_list`, `thread_restart` (T17; a failed thread is refused, D293), `thread_cancel` (T24 with a live child, D117) and
 // the operator's close body (T27, `pp thread close`; the coordinator's `thread_close` is gone, D291).
 
 import { mkdirSync } from "node:fs";
@@ -12,11 +12,7 @@ import { describe, expect, it } from "vitest";
 import type { ChildRequest, RequestOutcome } from "../src/agent/channel.ts";
 import type { HandshakeResult, WelcomeBody } from "../src/agent/handshake.ts";
 import { ShellRegistry } from "../src/agent/shells.ts";
-import {
-  type RestartCard,
-  threadCoordinatorHandlers,
-  type ThreadToolsWiring,
-} from "../src/coord/thread-tools/index.ts";
+import { threadCoordinatorHandlers, type ThreadToolsWiring } from "../src/coord/thread-tools/index.ts";
 import { closeThreadTx, finishClose } from "../src/coord/thread-tools/lifecycle.ts";
 import { CoordinatorTools, type ToolRun } from "../src/coord/tools.ts";
 import { commitDispatch } from "../src/inbox/dispatch.ts";
@@ -27,7 +23,6 @@ import { FakeBackend } from "../src/testing/fake-backend.ts";
 import { FakeChildHost } from "../src/testing/fake-child-host.ts";
 import { FakeWorkspaceProvider } from "../src/testing/fake-workspace-provider.ts";
 import { reportRunEnd } from "../src/thread/report/outcomes.ts";
-import { restartCard } from "../src/cards/thread-tools.ts";
 import { ThreadScheduler } from "../src/thread/scheduler.ts";
 import { getThread, transitionThread } from "../src/thread/state.ts";
 import { ThreadTools } from "../src/thread/tools.ts";
@@ -590,7 +585,7 @@ describe("thread_read and thread_list", () => {
 });
 
 describe("thread_restart", () => {
-  it("waiting_coordinator → ready (T17); failed without the card core → E_UNAVAILABLE; else E_STATE", async () => {
+  it("waiting_coordinator → ready (T17); failed → E_STATE naming thread_start(follows); else E_STATE", async () => {
     const r = rig();
     r.s.thread(1, { state: "waiting_coordinator" });
     r.s.thread(2, { state: "failed" });
@@ -605,47 +600,13 @@ describe("thread_restart", () => {
     );
     // T17, then admission takes it at once.
     expect(r.s.audit("state.thread").map((a) => a.detail["cause"])).toContain("T17:restart");
-    expect(await code(r.call("thread_restart", { thread_id: "t2", reason: "again" }))).toBe("E_UNAVAILABLE");
+    expect(await r.call("thread_restart", { thread_id: "t2", reason: "again" })).toMatchObject({
+      ok: false,
+      e: { code: "E_STATE", message: expect.stringContaining('thread_start(follows="t2")') },
+    });
+    expect(r.s.state("t2").state).toBe("failed");
+    expect(r.s.db.prepare("SELECT count(*) AS n FROM decisions").get()).toEqual({ n: 0 });
     expect(await code(r.call("thread_restart", { thread_id: "t3", reason: "again" }))).toBe("E_STATE");
-  });
-
-  it("failed → T25: the restart card's decision id, the thread stays failed", async () => {
-    const seen: string[] = [];
-    const r = rig({
-      wiring: {
-        restartCard: (_db, t) => {
-          seen.push(`${t.threadId}:${t.reason}`);
-          return "01CARD00000000000000000000";
-        },
-      },
-    });
-    r.s.thread(1, { state: "failed" });
-    expect(await ok(r.call("thread_restart", { thread_id: "t1", reason: "flaky" }))).toMatchObject({
-      state: "failed",
-      decision_id: "01CARD00000000000000000000",
-    });
-    expect(seen).toEqual(["t1:flaky"]);
-    expect(r.s.state("t1").state).toBe("failed");
-  });
-
-  it("failed → T25 through the card core: one blocking projectd card per entry, an identical repeat replays", async () => {
-    // The card core needs the rig's store, so the seam forwards to it once both exist.
-    const holder: { card?: RestartCard } = {};
-    const r = rig({ wiring: { restartCard: (db, t) => (holder.card as RestartCard)(db, t) } });
-    holder.card = restartCard({ db: r.s.db, txns: r.s.txns, clock: r.s.clock, ids: r.s.ids, ops: new Operations(r.s) });
-    r.s.thread(1, { state: "failed" });
-    const first = await ok(r.call("thread_restart", { thread_id: "t1", reason: "flaky" }));
-    expect(first).toMatchObject({ state: "failed", decision_id: expect.any(String) as unknown });
-    expect(r.s.db.prepare("SELECT thread_id, origin, status, options FROM decisions").all()).toEqual([
-      { thread_id: "t1", origin: "projectd", status: "open", options: JSON.stringify(["yes, restart", "no"]) },
-    ]);
-    expect(r.posts().some((p) => p.startsWith(`Decision ${String(first["decision_id"])} (t1): Restart t1?`))).toBe(
-      true,
-    );
-    expect(await ok(r.call("thread_restart", { thread_id: "t1", reason: "flaky" }))).toMatchObject({
-      decision_id: first["decision_id"],
-      replayed: true,
-    });
   });
 });
 

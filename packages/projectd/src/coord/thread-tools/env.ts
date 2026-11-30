@@ -18,19 +18,11 @@ import type { ThreadScheduler } from "../../thread/scheduler.ts";
 import type { WorkspaceService } from "../../workspace/service.ts";
 import type { ToolRun } from "../tools.ts";
 
-/** T25's projectd card "restart t<n>?" (blocking, operator-only); the card core (M4-10) provides it. */
-export type RestartCard = (
-  db: Db,
-  t: { threadId: string; seq: number; cause: string | null; reason: string; opId: string },
-) => string;
-
 /** What `main.ts` adds to the coordinator's deps for these tools (D116). */
 export interface ThreadToolsWiring {
   workspace: WorkspaceService;
   /** Admission and the live thread actors; undefined while threads are not set up (no coordinator in safe mode). */
   threads: () => Pick<ThreadScheduler, "kick" | "actor"> | undefined;
-  /** Absent until the card core lands: `thread_restart` of a `failed` thread answers `E_UNAVAILABLE`. */
-  restartCard?: RestartCard;
   /** Receives every post-commit task; tests await them. Default: run it, log a failure. */
   background?: (what: string, task: Promise<unknown>) => void;
 }

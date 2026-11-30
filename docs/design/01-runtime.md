@@ -63,7 +63,7 @@ comes from `ChildHost`); `tool.*` role tools on the agent stream; `cmd.*` coordi
 | `waiting_coordinator` | no | no | Leaves on a coordinator answer; `tm.wait_expiry` 30 min after **delivery** to the coordinator (after entry while `capped` or under a project fault, D72) → `waiting_operator` |
 | `waiting_operator` | no | no | **Waits for the operator, with reminders** at 1 h, 4 h, 24 h, then daily in the catch-up summary. Cards never expire (D10). Causes include `provider_error` (D64) |
 | `done` | no | no | Terminal outcome (D11). Exit only `close` (operator, or `tm.retention` after `workspace.retention_days`, T27) |
-| `failed` | no | no | Terminal outcome. Exit: operator restart card or `close` (as `done`) |
+| `failed` | no | no | Terminal outcome. Exit: the operator's `pp thread restart` (T26) or `close` (as `done`); the coordinator continues the work with `thread_start(follows)` (D293) |
 | `cancelled` | no | no | Terminal. Exit only `close` (as `done`) |
 | `closed` | no | no | Archival: worktree removed, branch kept. Final |
 
@@ -104,8 +104,7 @@ the slot is released only by `int.reaped`.
 | T21 | `waiting_timer`/`waiting_coordinator` | waking inbox event: `cmd.thread_send`, `op.attach_input` | — | event → inbox | `ready` | co/op |
 | T21b | `queued`/`ready`/`running`/`stalled` | `cmd.thread_send`, `op.attach_input` | — | event → inbox (`queued`); delivered at the next dispatch (O4 when running) (D71) | unchanged | co/op |
 | T24 | any non-terminal | `cmd.thread_cancel` / `op.thread_cancel` / cancel option of a projectd card | — | if process: `stop_run(cancel)`, which CAS-replaces any pending successor (D71); obligations and cards → `cancelled`; `worktree_snapshot` op `pending` in this transaction, `WorkspaceProvider.collect` (snapshot only, no push) after `int.reaped` (D67) | `cancelled` | co/op |
-| T25 | `failed` | `cmd.thread_restart` | — | projectd card "restart X? cause" (blocking, operator-only) | `failed` | co |
-| T26 | `failed` | restart card answered yes / `op.thread_restart` | — | reset `restarts_used`, `free_resumes` | `ready` | op |
+| T26 | `failed` | `op.thread_restart` (`pp thread restart`; the coordinator's `thread_restart` refuses a `failed` thread, D293) | — | reset `restarts_used`, `free_resumes` | `ready` | op |
 | T27 | `done`/`failed`/`cancelled` | `op.thread_close` (`pp thread close`) / `tm.retention` (`workspace.retention_days` after the terminal state) | no running child | `WorkspaceProvider.cleanup`: remove worktree, keep branch `pp/<id>-<slug>` (D291: the coordinator has no close tool) | `closed` | op/pd |
 | T28 | `done`/`failed`/`cancelled`/`closed` | `cmd.thread_send` | — | reject `E_STATE` "use thread_start(follows=…)" (D11) | unchanged | co |
 | T29 | `waiting_operator` (cause `deadline` or `thread_cost`) | `cmd.thread_send` | — | reject `E_OVER_LIMIT` with cause (P5); only the card resolves it | unchanged | co |
@@ -158,7 +157,7 @@ cap; no progress heuristic exists (D1).
 - An answer or timer that lands while the thread is `running`/`stalled` marks the obligation `satisfied` in the same
   transaction as the inbox event; O4 re-prompts at once (FS-5). It is `delivered` once a run that received the event ends with an
   accepted report (D123).
-- Decisions (D10, D287): every card is projectd's (T13, T18, T25, deadline, thread cost) and a blocking obligation
+- Decisions (D10, D287): every card is projectd's (T13, T18, deadline, thread cost) and a blocking obligation
   of its thread; only the operator answers it (`pp decide`, `/pp-decide`). The only non-operator resolution is T20
   (late ticket answer to a T18 card). Cards never expire. Answer routes resolve through one CAS on the card; the
   loser gets "answered at T" (P4). Coordinator cards left open by a store from before D287 stay answerable by
@@ -196,7 +195,6 @@ cap; no progress heuristic exists (D1).
 | `deadline` | extend / cancel | `deadline_ms += 50 %` of the type deadline, `extensions + 1` → `ready`; cancel → T24 |
 | `provider_error` | resume / restart / cancel | resume → `ready` with `provider_error_streak` reset; restart → T26; cancel → T24 |
 | `thread_cost` | raise / cancel | `threads.cap_raises + 1` (effective thread $ and token caps × (1 + `cap_raises`)) → `ready`; cancel → T24 |
-| T25 restart | yes / no | yes → T26; no → stays `failed` |
 
 ## 2. Coordinator lifecycle
 
@@ -383,7 +381,7 @@ names it as interrupted.
   `--session`. The coordinator waits in `idle` with its events' `available_at` set (K8).
 - **Not thread-counted:** projectd-caused resumes (startup reconciliation, `int.gap` grace) and project-fault pauses.
   Unclean projectd starts are counted in `daemon_boots`; 3 within 30 min → `safe` mode + operator post (02 §4 step 3).
-- Reset on a valid report (O1–O6). `failed` is only revived by the operator (T25/T26).
+- Reset on a valid report (O1–O6). `failed` is only revived by the operator (T26, D293).
 
 ## 4. Run-end contract
 

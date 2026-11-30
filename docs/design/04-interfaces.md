@@ -72,7 +72,7 @@ C = coordinator, R = thread `readonly`, K = thread `code`. Identity fields are 0
 | `thread_send` | C | no | all args | DB tool call + T-satisfy | `E_NEEDS_REPLY`, `E_STATE` (D11, T28), `E_OVER_LIMIT` (T29), `E_NO_TICKET` |
 | `thread_read` | C | no | — (read) | — | `E_NOT_FOUND` |
 | `thread_list` | C | no | — (read) | — | — |
-| `thread_restart` | C | no | `thread_id` | DB tool call (T17 / T25 card) | `E_NEEDS_REPLY`, `E_STATE` |
+| `thread_restart` | C | no | `thread_id` | DB tool call (T17) | `E_NEEDS_REPLY`, `E_STATE` (a `failed` thread: use `thread_start(follows)`, D293) |
 | `thread_cancel` | C | no | `thread_id` | DB tool call + `stop_run` step 1 + Snapshot | `E_NEEDS_REPLY`, `E_STATE` (terminal) |
 | `memory_get` | C R K | no | — (read) | — | — |
 | `memory_set` | C | no | `key`, `expected_revision` | DB tool call | `E_RESERVED`, `E_SECRET`, `E_CAP`, `E_STALE_REVISION`, `E_INVALID_SOURCE` |
@@ -119,7 +119,7 @@ thread_read      { thread_id: Tid, reports?: Int(0..10) /* 3 */, include_brief?:
                    → { thread: ThreadView, reports: ReportView[], obligations: ObligationView[], workspace: WorkspaceView,
                        brief? /* include_brief, D117 */ }
 thread_list      { states?: ThreadState[], limit?: Int(1..100) /* 30 */ }              → { threads: ThreadView[] }
-thread_restart   { thread_id: Tid, reason: Str(300), event_ids?: Ids }                → { thread_id, state, decision_id?, unacked }
+thread_restart   { thread_id: Tid, reason: Str(300), event_ids?: Ids }                → { thread_id, state: "ready", unacked }
 thread_cancel    { thread_id: Tid, reason: Str(300), event_ids?: Ids }                → { thread_id, state: "cancelled", unacked }
 memory_set       { key: KeyPat, value: Str(300), source_id: string, expected_revision: Int(≥0) /* 0 = new */,
                    expires_at?: number }                                               → { key, revision }

@@ -324,19 +324,6 @@ describe("projectd card options (01 §1.6, D66)", () => {
     expect(late.note).toMatch(/^thread cancelled at /);
   });
 
-  it("T25 restart card: yes → T26 ready with the budget reset; no keeps failed", () => {
-    const x = setup();
-    x.s.db.prepare("UPDATE threads SET restarts_used = 2 WHERE id = ?").run(x.t1);
-    const no = projectdCard(x, "restart", "failed");
-    answerDecision(x.env, { decision_id: no, option: 1 });
-    expect(x.thread(x.t1).state).toBe("failed");
-    const yes = x.s.txns.tx("decision", (db) =>
-      createProjectdCard(x.env, db, { threadId: x.t1, cause: "restart", since: 2 }),
-    ).decisionId;
-    answerDecision(x.env, { decision_id: yes, option: 0 });
-    expect(x.thread(x.t1)).toMatchObject({ state: "ready", restarts_used: 0 });
-  });
-
   it("the same cause and entry is one card (sys:card operation)", () => {
     const x = setup();
     x.setState(x.t1, "waiting_operator", "deadline");

@@ -765,7 +765,7 @@ the same PR. † = no writer yet: the `detail` shown is the target shape, and th
 | `retention_close` | thread id | — | `tm.retention` closing a thread on the tick (01 T27, D102, D125) |
 | `model_override` | thread id | `{model, default}` (`op_id` = `thread_start`) | `thread_start` with a `model` other than the type default (04 §1.3, P66) |
 | `start_budget_posted`, `start_budget_refused` | — | `{count, limit, until}` | a `thread_start` refused by `threads.starts_per_24h`; `_posted` when it also posted the operator notice (01 T1, D118) |
-| `thread_restart` | thread id | `{reason, from, decision_id?}` (`op_id`, `run_gen` columns); by `pp thread restart` (T26, actor `operator`): `{from}`, no op | `thread_restart` (01 T17, T25), `pp thread restart` (01 T26, D195) |
+| `thread_restart` | thread id | `{reason, from}` (`op_id`, `run_gen` columns); by `pp thread restart` (T26, actor `operator`): `{from}`, no op | `thread_restart` (01 T17), `pp thread restart` (01 T26, D195) |
 | `thread_cancel` | thread id | `{reason, from}` (`op_id`, `run_gen` columns); by `pp thread cancel` (actor `operator`): `{from}`, no op | `thread_cancel` (01 T24, D117), `pp thread cancel` (D195) |
 | `thread_close` | thread id | `{from, delete_branch}` (actor `operator`, no op) | `pp thread close` (01 T27, D195, D291) |
 | `run_forget` | run id | `{reason, role, thread_id}` (actor `operator`) | `pp run forget` (04 §5, D40, D194) |

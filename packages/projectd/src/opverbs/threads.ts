@@ -14,7 +14,6 @@ import {
   type ThreadsListResult,
 } from "@pp/protocol";
 import { writeAudit } from "../audit/audit.ts";
-import { cancelThreadCards } from "../cards/cancel.ts";
 import { cancelThreadTx, closeThreadTx, finishCancel, finishClose } from "../coord/thread-tools/lifecycle.ts";
 import { listThreads, readThread } from "../coord/thread-tools/views.ts";
 import { addHint } from "../inbox/digest.ts";
@@ -129,8 +128,6 @@ export function addThreadMethods(table: MethodTable, source: EnvSource): MethodT
           }
           db.prepare("UPDATE threads SET restarts_used = 0, free_resumes = 0 WHERE id = ?").run(t.id);
           transitionThread(db, env.clock, { threadId: t.id, row: "T26", to: "ready", cause: null });
-          // Its "restart t<n>?" card (T25) is moot now; a late answer finds it cancelled.
-          cancelThreadCards(db, env.clock.wallMs(), t.id);
           enqueueEvent(inboxCtx(env, db), {
             kind: "notice",
             target: t.id as EventTarget,

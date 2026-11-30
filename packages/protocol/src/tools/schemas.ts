@@ -100,12 +100,7 @@ export const ThreadListArgs = Args({
 export const ThreadListResult = Result({ threads: Type.Array(ThreadView) });
 
 export const ThreadRestartArgs = Args({ thread_id: Tid, reason: Str(300), event_ids: Type.Optional(Ids) });
-export const ThreadRestartResult = Result({
-  thread_id: Tid,
-  state: ThreadState,
-  decision_id: Type.Optional(Ulid),
-  unacked: Unacked,
-});
+export const ThreadRestartResult = Result({ thread_id: Tid, state: Type.Literal("ready"), unacked: Unacked });
 
 export const ThreadCancelArgs = Args({ thread_id: Tid, reason: Str(300), event_ids: Type.Optional(Ids) });
 export const ThreadCancelResult = Result({ thread_id: Tid, state: Type.Literal("cancelled"), unacked: Unacked });
@@ -307,7 +302,9 @@ export const TOOLS = {
     roles: C,
     terminal: false,
     acks: true,
-    description: "Restart a stopped thread from its last checkpoint.",
+    description:
+      "Resume a thread waiting for you from its last checkpoint. A failed thread is not restarted: start a " +
+      "follow-up with thread_start(follows).",
   },
   thread_cancel: {
     args: ThreadCancelArgs,

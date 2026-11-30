@@ -1032,7 +1032,7 @@
     },
     {
       "name": "thread_restart",
-      "description": "Restart a stopped thread from its last checkpoint.",
+      "description": "Resume a thread waiting for you from its last checkpoint. A failed thread is not restarted: start a follow-up with thread_start(follows).",
       "roles": ["coordinator"],
       "terminal": false,
       "acks": true,
@@ -1070,56 +1070,8 @@
             "pattern": "^t[0-9]+$"
           },
           "state": {
-            "anyOf": [
-              {
-                "type": "string",
-                "const": "queued"
-              },
-              {
-                "type": "string",
-                "const": "ready"
-              },
-              {
-                "type": "string",
-                "const": "running"
-              },
-              {
-                "type": "string",
-                "const": "stalled"
-              },
-              {
-                "type": "string",
-                "const": "waiting_timer"
-              },
-              {
-                "type": "string",
-                "const": "waiting_coordinator"
-              },
-              {
-                "type": "string",
-                "const": "waiting_operator"
-              },
-              {
-                "type": "string",
-                "const": "done"
-              },
-              {
-                "type": "string",
-                "const": "failed"
-              },
-              {
-                "type": "string",
-                "const": "cancelled"
-              },
-              {
-                "type": "string",
-                "const": "closed"
-              }
-            ]
-          },
-          "decision_id": {
             "type": "string",
-            "pattern": "^[0-9A-HJKMNP-TV-Z]{26}$"
+            "const": "ready"
           },
           "unacked": {
             "type": "array",

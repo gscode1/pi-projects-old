@@ -8,7 +8,7 @@ import { threadSendHandler } from "./send.ts";
 import { threadStartHandler } from "./start.ts";
 import { threadList, threadRead } from "./views.ts";
 
-export type { RestartCard, ThreadToolsEnv, ThreadToolsWiring } from "./env.ts";
+export type { ThreadToolsEnv, ThreadToolsWiring } from "./env.ts";
 
 export function threadCoordinatorHandlers(env: ThreadToolsEnv): [ToolName, CoordinatorToolHandler][] {
   return [

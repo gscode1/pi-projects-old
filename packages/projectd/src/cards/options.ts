@@ -18,18 +18,13 @@ export type OptionAction =
   /** `cap_raises + 1` (effective thread caps × (1 + raises)); `ready`. */
   | "raise"
   /** `provider_error`: T26's resets (`restarts_used`, `free_resumes`, the streak) and `ready`. */
-  | "restart"
-  /** T25 card: T26. */
-  | "restart_yes"
-  /** T25 card: the thread stays `failed`. */
-  | "restart_no";
+  | "restart";
 
 /** Options that need the operator's `text` (`decision.answer{text}`, `pp decide --text`). */
 export const TEXT_ACTIONS: readonly OptionAction[] = ["answer_text", "rebrief"];
 
-/** The causes a projectd card is made for (01 T13, T18, T25, §1.6). Any other T18 cause gets the `no_report` set. */
-export type ProjectdCardCause =
-  "ask" | "no_report" | "no_progress" | "deadline" | "provider_error" | "thread_cost" | "restart";
+/** The causes a projectd card is made for (01 T13, T18, §1.6). Any other T18 cause gets the `no_report` set. */
+export type ProjectdCardCause = "ask" | "no_report" | "no_progress" | "deadline" | "provider_error" | "thread_cost";
 
 export interface CardOption {
   label: string;
@@ -87,16 +82,6 @@ export function projectdCardSpec(cause: string, name: string, ticket?: AskTicket
         question: `${name} stopped on repeated provider errors. Resume, restart or cancel?`,
         reason: "the provider kept failing for this thread",
         options: [{ label: "resume", effect: "resume" }, { label: "restart", effect: "restart" }, CANCEL],
-        recommended: 0,
-      };
-    case "restart":
-      return {
-        question: `Restart ${name}?`,
-        reason: "the coordinator asked to restart a failed thread",
-        options: [
-          { label: "yes, restart", effect: "restart_yes" },
-          { label: "no", effect: "restart_no" },
-        ],
         recommended: 0,
       };
     default:

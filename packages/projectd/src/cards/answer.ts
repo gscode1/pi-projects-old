@@ -161,16 +161,6 @@ function applyBlocking(
       notice("operator: restart");
       wake(env, db, threadId);
       return;
-    case "restart_yes":
-      if (t.state === "failed") {
-        db.prepare("UPDATE threads SET restarts_used = 0, free_resumes = 0 WHERE id = ?").run(threadId);
-        transitionThread(db, env.clock, { threadId, row: "T26", to: "ready", cause: null });
-        notice("operator: restart");
-        env.onReady?.();
-      }
-      return;
-    case "restart_no":
-      return;
     case "cancel":
       cancelThreadByCard(env, db, threadId, card.id);
       return;

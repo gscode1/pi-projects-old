@@ -60,7 +60,7 @@ const RUN_END: readonly ThreadState[] = [
 
 export const TRANSITION_IDS = [
   "T1", "T2", "T3", "T4", "T5", "T6", "T7", "T8", "T9", "T10", "T11", "T12", "T13", "T14", "T15", "T17",
-  "T18", "T19", "T20", "T21", "T21b", "T24", "T25", "T26", "T27", "T28", "T29", "T30", "T31",
+  "T18", "T19", "T20", "T21", "T21b", "T24", "T26", "T27", "T28", "T29", "T30", "T31",
 ] as const; // prettier-ignore
 export type TransitionId = (typeof TRANSITION_IDS)[number];
 
@@ -96,8 +96,7 @@ export const TRANSITIONS: Readonly<Record<TransitionId, TransitionRow>> = {
     "op",
   ]),
   T24: row("T24", NON_TERMINAL, "cmd.thread_cancel/op.thread_cancel", ["cancelled"], ["co", "op"]),
-  T25: row("T25", ["failed"], "cmd.thread_restart", "unchanged", ["co"]),
-  T26: row("T26", ["failed"], "restart card yes/op.thread_restart", ["ready"], ["op"]),
+  T26: row("T26", ["failed"], "op.thread_restart", ["ready"], ["op"]),
   T27: row("T27", ["done", "failed", "cancelled"], "op.thread_close/tm.retention", ["closed"], ["op", "pd"]),
   T28: row("T28", ["done", "failed", "cancelled", "closed"], "cmd.thread_send", "unchanged", ["co"]),
   T29: row("T29", ["waiting_operator"], "cmd.thread_send (deadline/thread_cost)", "unchanged", ["co"]),

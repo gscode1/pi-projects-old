@@ -104,7 +104,7 @@ const EXAMPLES: Record<ToolName, { min: unknown; full: unknown; result: unknown 
   thread_restart: {
     min: { thread_id: "t1", reason: "stuck" },
     full: { thread_id: "t1", reason: "stuck", event_ids: [E1] },
-    result: { thread_id: "t1", state: "queued", decision_id: E2, unacked: [], replayed: false },
+    result: { thread_id: "t1", state: "ready", unacked: [], replayed: false },
   },
   thread_cancel: {
     min: { thread_id: "t1", reason: "moot" },
