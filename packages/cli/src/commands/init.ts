@@ -1,8 +1,8 @@
-// `pp init` (04 §5), minimal M3 form (D77, D115): registers the project in `index.db`, creates the state dir and a
+// `pp init` (04 §5; D77, D115, D178-D181): registers the project in `index.db`, creates the state dir and a
 // `config.toml` holding the model map (and the token caps an unpriced model needs, D7), validates it with projectd's
 // own loader, then runs pi's `pi auth check --provider <p>` (03 §1.3) per provider with the bundled pi. A provider
 // that is not ready is a warning naming `pi auth login <p>`, not a failure: the registration stands and the operator
-// logs in afterwards. `instructions.md`, the ntfy topic, the threat-model warnings and the watchdog are M6-2/M9.
+// logs in afterwards. It also writes `instructions.md` and a generated ntfy topic, and always warns about the threat model. The watchdog is M9-2.
 
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
@@ -24,6 +24,7 @@ import {
 } from "@pp/projectd";
 import { CliError, EXIT, lastValue, parseFlags, usage } from "../args.ts";
 import type { Ctx, Result } from "../context.ts";
+import { generateNtfyTopic, initWarnings, instructionsTemplate } from "../init-files.ts";
 import type { Command } from "./command.ts";
 
 const ROLES = ["coordinator", "readonly", "code"] as const;
@@ -89,6 +90,7 @@ export function configToml(
   models: Record<Role, string>,
   caps: { project: number; thread: number } | undefined,
   pushRemote: string | undefined,
+  ntfyTopic: string,
 ): string {
   const lines = [
     "# pi-projects project config (04 §6), written by `pp init`. It lives in the state dir, never in the repo.",
@@ -102,6 +104,8 @@ export function configToml(
     lines.push(`project_token_cap = ${caps.project}`, `thread_token_cap = ${caps.thread}`);
   }
   if (pushRemote !== undefined) lines.push("", "[workspace]", `push_remote = ${JSON.stringify(pushRemote)}`);
+  // Off until the operator sets `url` (and a token_file unless the server is private): the topic is the secret (03 §5).
+  lines.push("", "[channels.ntfy]", "enabled = false", `topic = ${JSON.stringify(ntfyTopic)}`);
   return lines.join("\n") + "\n";
 }
 
@@ -154,6 +158,7 @@ async function run(ctx: Ctx, argv: readonly string[]): Promise<Result> {
   const indexDb = statePaths(data, "x").indexDb;
   mkdirSync(data, { recursive: true, mode: 0o700 });
   const index = openIndexDb(indexDb, realClock);
+  const ntfyTopic = generateNtfyTopic();
   let id: string;
   let paths: ReturnType<typeof statePaths>;
   const vcs = existsSync(join(root, ".git")) ? "git" : "none";
@@ -166,7 +171,10 @@ async function run(ctx: Ctx, argv: readonly string[]): Promise<Result> {
     id = projectIdFor(root, (c) => rows.some((r) => r.id === c) || existsSync(statePaths(data, c).stateDir));
     paths = statePaths(data, id);
     ensureStateDirs(paths);
-    writeFileSync(paths.configToml, configToml(models, caps, lastValue(p, "--push-remote")), { mode: 0o600 });
+    writeFileSync(paths.configToml, configToml(models, caps, lastValue(p, "--push-remote"), ntfyTopic), {
+      mode: 0o600,
+    });
+    writeFileSync(paths.instructions, instructionsTemplate(root), { mode: 0o600 });
     try {
       loadConfig({ globalFile: globalConfigFile(ctx.env), projectFile: paths.configToml, prices: PI_CATALOG_PRICES });
     } catch (e) {
@@ -187,8 +195,7 @@ async function run(ctx: Ctx, argv: readonly string[]): Promise<Result> {
     index.close();
   }
 
-  const warnings: string[] = [];
-  if (vcs === "none") warnings.push("not a git repository: code threads need git (02 §5)");
+  const warnings = initWarnings(vcs);
   let skip: ReadonlySet<string> = new Set();
   if (__PP_TEST__) skip = (await import("../testing/faux.ts")).FAUX_PROVIDERS;
   const providers = [...new Set(Object.values(models).map((m) => m.slice(0, m.indexOf("/"))))];
@@ -202,11 +209,25 @@ async function run(ctx: Ctx, argv: readonly string[]): Promise<Result> {
   }
   for (const w of warnings) ctx.warn(w);
   return {
-    data: { project_id: id, root, vcs, state_dir: paths.stateDir, config: paths.configToml, models, auth, warnings },
+    data: {
+      project_id: id,
+      root,
+      vcs,
+      state_dir: paths.stateDir,
+      config: paths.configToml,
+      models,
+      instructions: paths.instructions,
+      ntfy: { enabled: false, topic_set: true },
+      watchdog: "not_installed",
+      auth,
+      warnings,
+    },
     lines: [
       `registered ${id}: ${root}`,
       `state dir  ${paths.stateDir}`,
       `config     ${paths.configToml}`,
+      `instructions ${paths.instructions}`,
+      "ntfy       topic generated (channels.ntfy.topic), disabled until you set channels.ntfy.url",
       ...auth.map((a) => `auth       ${a.provider}: ${a.status}${a.reason ? ` (${a.reason})` : ""}`),
       "watchdog: not installed",
     ],
