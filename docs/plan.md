@@ -287,7 +287,7 @@ the M4 gate; T3 smoke per prompt/tool/limit/model PR from M6; the core T4 set (D
 - **Goal:** the operator uses pi-projects from a terminal; the eval harness drives it headless.
 - **Deliverables:** `pp` with global flags, project discovery, on-demand start, exit codes, `--json` (04 §5); full
   `pp init` on top of M3-11 (`instructions.md`, warnings, token caps, ntfy topic; it prints "watchdog: not
-  installed" until M9-2 adds the watchdog); `pp chat/send/inbox/status/threads/thread/attach/decide/deliver/run
+  installed" only with `--no-watchdog` or a failed install since M9-2); `pp chat/send/inbox/status/threads/thread/attach/decide/deliver/run
   forget/op resolve/logs/config/daemon/trace export`; attach sanitizer in projectd (03 §5, SEC-6); card reminders as
   card posts, `pp decide` (incl. `--text`) and the T-decision race tests (01 §1.5, 03 §6.1; the card core is M4-10);
   `pp deliver` with diff stat, skipped-snapshot warning and confirmation; interactive confirmation for

@@ -34,5 +34,7 @@ export * from "./opsock/index.ts";
 export * from "./opverbs/index.ts";
 export * from "./store/layout.ts";
 export * from "./startup.ts";
+export { processStartMs } from "./os/proc.ts";
+export { touchHeartbeat } from "./heartbeat.ts";
 export * from "./version.ts";
 export * from "./instructions/pin.ts";

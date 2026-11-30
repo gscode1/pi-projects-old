@@ -564,7 +564,7 @@ model per usage row (R-E5) without a new column (each child has one model).
 - **`pp watchdog check`:** `status` over the socket with a 10 s timeout and the heartbeat mtime. Healthy → exit 0. If
   the socket answers nothing and the heartbeat is older than `watchdog.hang_after`, it reads the lock holder pid from
   `daemon_boots` (latest unclean row, identity-checked by pid start time), sends SIGTERM, waits 30 s, SIGKILL; the
-  service manager restarts it. projectd down → start it. Every action is logged and leads to an operator notice at the
+  service manager restarts it, and `check` starts it too (D241). projectd down with an unclean boot row → start it; a clean stop is left alone (D242). The heartbeat and the action log are D243; the units and the injectable runner are D244. Every action is logged and leads to an operator notice at the
   next start (02 §4 step 10). Total outage with no service manager stays a documented gap (01 §5).
 - **Clean shutdown (SIGTERM / `daemon.stop`):** stop accepting socket requests, cancel the tick, `stop_run` every
   child with `ChildHost.killTree` (D38), confirm reaps (≤ 90 s), mark `daemon_boots.clean=1`, close the lock DB last,
