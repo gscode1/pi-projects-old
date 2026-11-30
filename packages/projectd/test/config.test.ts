@@ -239,6 +239,7 @@ describe("removed keys (D281)", () => {
     expect(cfg.warnings).toHaveLength(2);
     expect(cfg.warnings.every((w) => w.includes("D278") && w.includes("bash.default_timeout"))).toBe(true);
     expect(() => cfg.get("bash.default_timeout")).toThrow(RangeError);
+    expect(Object.keys(REMOVED_KEYS)).toContain("bash.default_timeout");
   });
 
   it("an unknown key is still an error", () => {
