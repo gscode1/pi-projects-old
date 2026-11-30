@@ -91,7 +91,8 @@ function lastUserText(context: TranscriptContext): string | null {
 }
 
 /** `<event id=… origin=…>` blocks of projectd's coordinator prompts (projectd/src/coord/prompt.ts), newest prompt only. */
-const EVENT_TAG = /<event id="([^"]+)" kind="[^"]*" origin="([^"]+)"/g;
+const EVENT_TAG = /<event ([^>]*)>/g;
+const attr = (tag: string, name: string): string | undefined => new RegExp(`(?:^| )${name}="([^"]*)"`).exec(tag)?.[1];
 
 function messageText(content: unknown): string {
   if (typeof content === "string") return content;
@@ -102,13 +103,51 @@ function messageText(content: unknown): string {
 }
 
 /** The ids and origins of the events in the newest message that delivers any (a dispatch or a K4b re-prompt). */
-export function deliveredEvents(context: TranscriptContext): { id: string; origin: string }[] {
+export function deliveredEvents(context: TranscriptContext): DeliveredEvent[] {
   for (const m of [...context.messages].reverse()) {
     if (m.role !== "user") continue;
-    const found = [...messageText(m.content).matchAll(EVENT_TAG)].map((x) => ({ id: x[1] ?? "", origin: x[2] ?? "" }));
+    const found = [...messageText(m.content).matchAll(EVENT_TAG)].flatMap((x) => {
+      const id = attr(x[1] ?? "", "id");
+      const origin = attr(x[1] ?? "", "origin");
+      if (id === undefined || origin === undefined) return [];
+      const message = attr(x[1] ?? "", "message");
+      return [message === undefined ? { id, origin } : { id, origin, message }];
+    });
     if (found.length > 0) return found;
   }
   return [];
+}
+
+/** `message` is the operator message's own id (the `message="…"` attribute of an `operator_message` event, D206). */
+export type DeliveredEvent = { id: string; origin: string; message?: string };
+
+/**
+ * The system prompt as the model gets it: each system message's text, then its named sections as `<name>…</name>`
+ * (pi renders a section that way; a later message replaces a section by name and `null` removes it).
+ */
+export function systemPromptText(context: TranscriptContext): string {
+  const sections = new Map<string, string>();
+  const parts: string[] = [];
+  for (const m of context.messages) {
+    if (m.role !== "system") continue;
+    parts.push(messageText(m.content));
+    for (const [name, body] of Object.entries(m.sections ?? {})) {
+      if (body === null) sections.delete(name);
+      else sections.set(name, body);
+    }
+  }
+  for (const [name, body] of sections) parts.push(`<${name}>\n${body}\n</${name}>`);
+  return parts.join("\n\n");
+}
+
+/** The text of the tool results after the newest assistant message: what the model just got back. */
+function latestToolResults(context: TranscriptContext): string {
+  const out: string[] = [];
+  for (const m of [...context.messages].reverse()) {
+    if (m.role === "assistant") break;
+    if (m.role === "toolResult") out.push(messageText(m.content));
+  }
+  return out.join("\n");
 }
 
 /** The newest user message's text: the prompt projectd sent last. */
@@ -124,8 +163,22 @@ export function expectFailures(p: ExpectPredicates, context: TranscriptContext):
   for (const s of p.prompt_contains ?? []) {
     if (!prompt.includes(s)) out.push(`prompt_contains ${JSON.stringify(s)}`);
   }
+  for (const s of p.prompt_lacks ?? []) {
+    if (prompt.includes(s)) out.push(`prompt_lacks ${JSON.stringify(s)}`);
+  }
   for (const id of p.prompt_lists_completed_calls ?? []) {
     if (!prompt.includes(id)) out.push(`prompt_lists_completed_calls ${JSON.stringify(id)}`);
+  }
+  const system = systemPromptText(context);
+  for (const s of p.system_prompt_contains ?? []) {
+    if (!system.includes(s)) out.push(`system_prompt_contains ${JSON.stringify(s)}`);
+  }
+  for (const s of p.system_prompt_lacks ?? []) {
+    if (system.includes(s)) out.push(`system_prompt_lacks ${JSON.stringify(s)}`);
+  }
+  const results = latestToolResults(context);
+  for (const s of p.tool_result_contains ?? []) {
+    if (!results.includes(s)) out.push(`tool_result_contains ${JSON.stringify(s)}`);
   }
   const d = p.delivered_event_ids;
   if (d !== undefined) {
@@ -149,15 +202,21 @@ export function expectFailures(p: ExpectPredicates, context: TranscriptContext):
 /**
  * Tool-call args may name delivered ids, which projectd only assigns at run time: a string value that is exactly
  * `$delivered` (every id), `$delivered:operator`, `$delivered:other` (arrays) or `$delivered.<n>` (one id) is replaced
- * from the newest delivering prompt. Test-only: lets a static script ack what a live projectd delivered.
+ * from the newest delivering prompt. `$message` (the first operator message's id) and `$message.<n>` do the same for
+ * the operator message ids a live projectd assigns, which `memory_set` takes as `source_id` (D206). Test-only: lets a
+ * static script ack, or cite, what a live projectd delivered.
  */
-export function resolveDelivered(args: unknown, events: readonly { id: string; origin: string }[]): unknown {
+export function resolveDelivered(args: unknown, events: readonly DeliveredEvent[]): unknown {
   if (typeof args === "string") {
     if (args === "$delivered") return events.map((e) => e.id);
     if (args === "$delivered:operator") return events.filter((e) => e.origin === "operator").map((e) => e.id);
     if (args === "$delivered:other") return events.filter((e) => e.origin !== "operator").map((e) => e.id);
     const n = /^\$delivered\.(\d+)$/.exec(args);
     if (n !== null) return events[Number(n[1])]?.id ?? args;
+    const messages = events.flatMap((e) => (e.message === undefined ? [] : [e.message]));
+    if (args === "$message") return messages[0] ?? args;
+    const m = /^\$message\.(\d+)$/.exec(args);
+    if (m !== null) return messages[Number(m[1])] ?? args;
     return args;
   }
   if (Array.isArray(args)) return args.map((a) => resolveDelivered(a, events));

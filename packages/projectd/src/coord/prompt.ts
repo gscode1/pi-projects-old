@@ -60,17 +60,36 @@ function body(e: PromptEvent): string {
   return JSON.stringify(p);
 }
 
+/**
+ * The operator message's own id of an `operator_message` event: the `source_id` `memory_set` and `memory_delete` cite
+ * (03 §6.2), which the event id is not (D206). Read from the store's payload, never from model text.
+ */
+function messageId(e: PromptEvent): string | undefined {
+  if (e.kind !== "operator_message") return undefined;
+  try {
+    const id = (JSON.parse(e.payload) as Record<string, unknown> | null)?.["message_id"];
+    return typeof id === "string" && /^[A-Za-z0-9_-]+$/.test(id) ? id : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 /** One event block; the body cannot close it early (the closing tag and the other fences are escaped). */
 export function renderEvent(e: PromptEvent): string {
+  const message = messageId(e);
   const attrs = [
     `id="${e.id}"`,
     `kind="${e.kind}"`,
     `origin="${e.origin}"`,
     `trust="${e.trust}"`,
     `at="${promptTime(e.created_at)}"`,
+    ...(message === undefined ? [] : [`message="${message}"`]),
     ...(e.digest === undefined ? [] : [`digest="${e.digest}"`]),
   ];
-  return `<event ${attrs.join(" ")}>\n${escapeFenceBody("event", body(e))}\n</event>`;
+  // `escapeFenceBody` closes the body's way out (`</event`) and every other fence; a nested opening `<event …>` is the
+  // one more way data could pose as another delivered event (D209), so it is escaped here too.
+  const safe = escapeFenceBody("event", body(e)).replace(/<(\s*)event(?![a-z0-9_-])/gi, "&lt;$1event");
+  return `<event ${attrs.join(" ")}>\n${safe}\n</event>`;
 }
 
 const ACK_RULE =
