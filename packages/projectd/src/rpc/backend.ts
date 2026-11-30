@@ -19,6 +19,7 @@ import type {
 } from "../backend/types.ts";
 import type { Clock } from "../clock/index.ts";
 import type { SpawnResult } from "../host/types.ts";
+import { outputText } from "../attach/output.ts";
 import { type PiRecord, parseUsage, type RpcLogLine, summarize, toSignal } from "./events.ts";
 
 /** The stderr ring: the last bytes of the child's stderr, for diagnosis of a failed launch (03 §1.6, S5 classes). */
@@ -97,6 +98,7 @@ export class RpcBackend implements ChildBackend {
   private readonly clock: Clock;
   private readonly child: RpcBackendOptions["child"];
   private readonly listeners = new Set<(e: BackendEvent) => void>();
+  private readonly outputListeners = new Set<(text: string) => void>();
   private readonly pending = new Map<string, (r: Response) => void>();
   private readonly splitter = new JsonlSplitter();
   private readonly ring: ByteRing;
@@ -135,6 +137,11 @@ export class RpcBackend implements ChildBackend {
   onEvent(listener: (event: BackendEvent) => void): () => void {
     this.listeners.add(listener);
     return () => this.listeners.delete(listener);
+  }
+
+  onOutput(listener: (text: string) => void): () => void {
+    this.outputListeners.add(listener);
+    return () => this.outputListeners.delete(listener);
   }
 
   /** The last `stderrRingBytes` of the child's stderr. */
@@ -242,6 +249,8 @@ export class RpcBackend implements ChildBackend {
     }
     const signal = toSignal(rec);
     if (signal !== undefined) this.emit(signal);
+    const text = this.outputListeners.size === 0 ? undefined : outputText(rec);
+    if (text !== undefined) for (const l of [...this.outputListeners]) l(text);
   }
 
   private onStderr(chunk: Buffer): void {

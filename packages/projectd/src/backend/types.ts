@@ -61,4 +61,6 @@ export interface ChildBackend {
   closeStdin(): void;
   /** Returns an unsubscribe function. */
   onEvent(listener: (event: BackendEvent) => void): () => void;
+  /** The child's live text for `pp attach` (04 §3), raw: the attach hub sanitizes it. Optional: only threads attach. */
+  onOutput?(listener: (text: string) => void): () => void;
 }

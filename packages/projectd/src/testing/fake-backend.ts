@@ -36,6 +36,7 @@ export class FakeBackend implements ChildBackend {
   private logSeq = 0;
   private readonly toolNames = new Map<string, string>();
   private readonly listeners = new Set<(e: BackendEvent) => void>();
+  private readonly outputListeners = new Set<(text: string) => void>();
   private readonly queued = new Map<FakeMethod, CommandResult[]>();
   private exited = false;
 
@@ -96,6 +97,14 @@ export class FakeBackend implements ChildBackend {
   onEvent(listener: (event: BackendEvent) => void): () => void {
     this.listeners.add(listener);
     return () => this.listeners.delete(listener);
+  }
+  onOutput(listener: (text: string) => void): () => void {
+    this.outputListeners.add(listener);
+    return () => this.outputListeners.delete(listener);
+  }
+  /** Raw live text, as `RpcBackend` derives it from pi's session events (the attach stream, 04 §3). */
+  emitOutput(text: string): void {
+    for (const l of [...this.outputListeners]) l(text);
   }
 
   /** The content-free RPC log lines of `RpcBackend` that the resume prompt reads (04 §7.2, ADR 0001 S9). */
