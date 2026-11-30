@@ -9,5 +9,8 @@ CREATE TABLE requests (event_id TEXT PRIMARY KEY REFERENCES events(id),
 CREATE INDEX requests_open ON requests(created_at) WHERE status = 'open';
 CREATE TABLE request_items (request_event_id TEXT NOT NULL REFERENCES requests(event_id), n INTEGER NOT NULL,
   text TEXT NOT NULL, state TEXT NOT NULL CHECK (state IN ('open','done','not_done','dropped')), note TEXT,
+  -- D274: `cited` is the URL, ID or sha the coordinator names for an external write; `evidence` says how far projectd
+  -- vouches for it: observed (its own ls-remote saw the branch at the sha) or cited (the coordinator's word).
+  cited TEXT, evidence TEXT CHECK (evidence IN ('observed','cited')),
   updated_at INTEGER NOT NULL, PRIMARY KEY (request_event_id, n)) STRICT;
 ALTER TABLE threads ADD COLUMN request_event_id TEXT REFERENCES requests(event_id);

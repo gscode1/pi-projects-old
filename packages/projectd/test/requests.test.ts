@@ -8,7 +8,7 @@ import { commitDispatch } from "../src/inbox/dispatch.ts";
 import { acceptOperatorMessage, createDigest, enqueueEvent } from "../src/inbox/events.ts";
 import { Operations } from "../src/ops/operations.ts";
 import { threadRecord } from "../src/requests/record.ts";
-import { attachCard, itemsOf, linkRequest, unsettledRequests } from "../src/requests/store.ts";
+import { applyReply, attachCard, itemsOf, linkRequest, renderItems, unsettledRequests } from "../src/requests/store.ts";
 import { inboxStore } from "./inbox-fixture.ts";
 
 function setup(text = "fix it and create PRs") {
@@ -207,6 +207,58 @@ describe("settle predicate and the terminal tools (D273 rules 2-3)", () => {
     expect(status(t)).toBe("done");
   });
 
+  it("operator reopen: a follow-up of a settled request reopens it and the item goes back to open", () => {
+    const t = setup();
+    t.link(1, "done");
+    expect(code(reply(t, { outcomes: [{ item: 1, state: "done", note: "tests pass" }] }))).toBe("ok");
+    expect(status(t)).toBe("done");
+    // The operator says it is not done: the coordinator follows up and marks the item open in its reply.
+    const e = enqueueEvent(t.s.ctx, { kind: "notice", target: "coordinator", payload: { text: "n" } });
+    const c2 = t.nextDispatch([e]);
+    const t2 = t.s.thread(2);
+    t.s.txns.tx("thread_start", () =>
+      linkRequest(t.s.db, t.s.clock, { threadId: t2.threadId, follows: "t1", dispatchId: c2.dispatchId }),
+    );
+    expect(status(t)).toBe("open");
+    t.s.txns.tx("reply", (db) =>
+      applyReply(db, t.s.clock, {
+        kind: "info",
+        messageId: "m",
+        dispatchId: c2.dispatchId,
+        threadIds: ["t1"],
+        marks: [{ item: 1, state: "open" }],
+      }),
+    );
+    expect(itemsOf(t.s.db, t.op).map((i) => i.state)).toEqual(["open"]);
+    expect(status(t)).toBe("open");
+    // With nothing live on it again, the reopened request is unsettled.
+    t.s.db.prepare("UPDATE threads SET state = 'done' WHERE id = 't2'").run();
+    expect(unsettledRequests(t.s.db)).toHaveLength(1);
+  });
+
+  it("D274: a done item carries its cited URL or ID; it is observed only when projectd saw the branch on the remote", () => {
+    const t = setup();
+    t.link(1, "done", { outcomes: ["the bug is fixed", "a pull request is open"] });
+    t.s.db
+      .prepare(
+        `INSERT INTO workspaces (thread_id, kind, path, branch, status, head_sha, push_remote, pushed_sha)
+         VALUES ('t1', 'worktree', '/w', 'pp/1-x', 'kept', 'abcdef0123456789', 'origin', 'abcdef0123456789')`,
+      )
+      .run();
+    const ok = reply(t, {
+      outcomes: [
+        { item: 1, state: "done", note: "tests pass", cited: "branch pp/1-x at abcdef0" },
+        { item: 2, state: "done", note: "t1 reported it", cited: "https://example.test/pr/12" },
+      ],
+    });
+    expect(code(ok)).toBe("ok");
+    expect(itemsOf(t.s.db, t.op).map((i) => [i.cited, i.evidence])).toEqual([
+      ["branch pp/1-x at abcdef0", "observed"],
+      ["https://example.test/pr/12", "cited"],
+    ]);
+    expect(renderItems(itemsOf(t.s.db, t.op))).toContain("{cited: https://example.test/pr/12}");
+  });
+
   it("invariant: whenever a terminal tool is accepted, no open request lacks a live thread and an open card", () => {
     const t = setup();
     t.link(1, "done");
@@ -230,9 +282,9 @@ describe("state of record (D273 rule 5)", () => {
       )
       .run();
     expect(threadRecord(t.s.db, "t1")).toBe(
-      "t1 (code) done; last report: none; branch pp/1-x head abcdef0123, on this machine only; no files saved",
+      "t1 (code) done; last report: none; branch pp/1-x head abcdef0123, not seen on the remote; no files saved",
     );
     t.s.db.prepare("UPDATE workspaces SET push_remote = 'origin', pushed_sha = 'abcdef0123456789'").run();
-    expect(threadRecord(t.s.db, "t1")).toContain("at origin abcdef0123");
+    expect(threadRecord(t.s.db, "t1")).toContain("on origin at abcdef0123 (seen by projectd)");
   });
 });

@@ -13,6 +13,9 @@ export interface RequestItem {
   text: string;
   state: ItemState;
   note: string | null;
+  /** D274: the coordinator's URL/ID/sha for an external write, and how far projectd vouches for it. */
+  cited: string | null;
+  evidence: "observed" | "cited" | null;
 }
 
 export interface RequestRow {
@@ -27,6 +30,7 @@ export interface ItemMark {
   item: number;
   state: ItemState;
   note?: string | undefined;
+  cited?: string | undefined;
 }
 
 const QUOTE_MAX = 240;
@@ -49,7 +53,7 @@ export function requestQuote(db: Db, eventId: string): string {
 
 export function itemsOf(db: Db, eventId: string): RequestItem[] {
   return db
-    .prepare("SELECT n, text, state, note FROM request_items WHERE request_event_id = ? ORDER BY n")
+    .prepare("SELECT n, text, state, note, cited, evidence FROM request_items WHERE request_event_id = ? ORDER BY n")
     .all(eventId) as RequestItem[];
 }
 
@@ -172,7 +176,9 @@ const ITEM_MARK = { open: "open", done: "done", not_done: "NOT DONE", dropped: "
 export function renderItems(items: readonly RequestItem[]): string {
   return items
     .map(
-      (i) => `  ${i.n}. [${ITEM_MARK[i.state]}] ${i.text}${i.note === null ? "" : ` (${clip(oneLine(i.note), 120)})`}`,
+      (i) =>
+        `  ${i.n}. [${ITEM_MARK[i.state]}] ${i.text}${i.note === null ? "" : ` (${clip(oneLine(i.note), 120)})`}` +
+        (i.cited === null ? "" : ` {${i.evidence ?? "cited"}: ${clip(oneLine(i.cited), 120)}}`),
     )
     .join("\n");
 }
@@ -273,9 +279,19 @@ export function applyReply(
           `item ${m.item}: dropped needs the operator's word: an answered card of this request or an operator message in this run`,
         );
       }
+      const cited = m.state === "done" && (m.cited ?? "").trim() !== "" ? (m.cited ?? "").trim() : null;
       db.prepare(
-        "UPDATE request_items SET state = ?, note = ?, updated_at = ? WHERE request_event_id = ? AND n = ?",
-      ).run(m.state, m.note ?? null, now, target, m.item);
+        `UPDATE request_items SET state = ?, note = ?, cited = ?, evidence = ?, updated_at = ?
+         WHERE request_event_id = ? AND n = ?`,
+      ).run(
+        m.state,
+        m.note ?? null,
+        cited,
+        cited === null ? null : evidenceClass(db, a.threadIds, cited),
+        now,
+        target,
+        m.item,
+      );
       // A mark back to open reopens a settled request (the operator said it is not done).
       if (m.state === "open") {
         db.prepare(
@@ -328,6 +344,20 @@ export function applyReply(
   assertSettled(db);
 }
 
+/**
+ * D274: "observed" when the cited text names a branch or sha that projectd's own `git ls-remote` saw on the remote for
+ * one of the named threads (`workspaces.pushed_sha`); otherwise "cited": the coordinator's word, not checked here.
+ */
+function evidenceClass(db: Db, threadIds: readonly string[], cited: string): "observed" | "cited" {
+  for (const id of threadIds) {
+    const w = db.prepare("SELECT branch, pushed_sha FROM workspaces WHERE thread_id = ?").get(id) as
+      { branch: string | null; pushed_sha: string | null } | undefined;
+    if (w?.pushed_sha == null) continue;
+    if (cited.includes(w.pushed_sha.slice(0, 7)) || (w.branch !== null && cited.includes(w.branch))) return "observed";
+  }
+  return "cited";
+}
+
 /** `dropped` is the operator's call: a resolved card of the request, or an operator message in this very run. */
 function dropAllowed(db: Db, eventId: string, dispatchId: string): boolean {
   const card = db
@@ -363,7 +393,14 @@ export function statusRequests(db: Db): {
   said: string;
   since: number;
   blocked_card?: string;
-  items: { n: number; text: string; state: ItemState; note?: string }[];
+  items: {
+    n: number;
+    text: string;
+    state: ItemState;
+    note?: string;
+    cited?: string;
+    evidence?: "observed" | "cited";
+  }[];
 }[] {
   return openRequests(db).map((r) => {
     const blocked =
@@ -379,6 +416,8 @@ export function statusRequests(db: Db): {
         text: i.text,
         state: i.state,
         ...(i.note === null ? {} : { note: i.note }),
+        ...(i.cited === null ? {} : { cited: i.cited }),
+        ...(i.evidence === null ? {} : { evidence: i.evidence }),
       })),
     };
   });

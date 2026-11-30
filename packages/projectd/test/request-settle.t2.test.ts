@@ -185,4 +185,63 @@ describe("operator requests settle (D273)", () => {
       expect(h.db.prepare("SELECT status FROM decisions WHERE id = ?").get(r.card_id)).toEqual({ status: "open" });
     },
   );
+
+  it(
+    "D274: an external write settles on the cited URL; the pushed branch projectd saw is labelled observed",
+    {
+      timeout: 120_000,
+    },
+    async () => {
+      const h = await startCoordinator(
+        {
+          steps: [
+            tool(
+              "thread_start",
+              { title: "Fix the parser", type: "code", brief: "Fix it and open a PR.", outcomes: ["fixed", "PR open"] },
+              "s1",
+            ),
+            terminal("reply", { event_ids: "$delivered", text: "Started t1.", kind: "info" }, "r0"),
+            terminal(
+              "reply",
+              {
+                event_ids: "$delivered",
+                text: "Both done.",
+                kind: "outcome",
+                refs: { thread_ids: ["t1"] },
+                outcomes: [
+                  { item: 1, state: "done", note: "tests pass", cited: "branch pp/t1-fix-the-parser" },
+                  {
+                    item: 2,
+                    state: "done",
+                    note: "t1 reported the PR",
+                    cited: "https://example.test/acme/repo/pull/7",
+                  },
+                ],
+              },
+              "o1",
+            ),
+          ],
+        },
+        "",
+        { threadTools: wiring },
+      );
+      const ev = h.send("fix it and create PRs");
+      await h.until(() => h.event(ev).status === "acked" && h.state() === "idle", "first reply");
+      // What `observe` records at done when its read-only `git ls-remote` sees the thread's own push.
+      h.db
+        .prepare(
+          "UPDATE workspaces SET push_remote = 'origin', pushed_sha = ?, branch = 'pp/t1-fix-the-parser' WHERE thread_id = 't1'",
+        )
+        .run("a".repeat(40));
+      const hint = threadDone(h, "t1");
+      await h.until(() => h.event(hint).status === "acked" && h.state() === "idle", "outcome reply");
+      expect(request(h).status).toBe("done");
+      expect(h.db.prepare("SELECT n, cited, evidence FROM request_items ORDER BY n").all()).toEqual([
+        { n: 1, cited: "branch pp/t1-fix-the-parser", evidence: "observed" },
+        { n: 2, cited: "https://example.test/acme/repo/pull/7", evidence: "cited" },
+      ]);
+      const outcome = h.posts().find((p) => p.kind === "outcome");
+      expect(outcome?.text).toContain("on origin at aaaaaaaaaa (seen by projectd)");
+    },
+  );
 });

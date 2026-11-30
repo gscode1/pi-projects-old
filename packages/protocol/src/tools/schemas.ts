@@ -30,6 +30,8 @@ export const ReplyArgs = Args({
         item: Int(1, 10),
         state: Enum(["done", "not_done", "dropped", "open"] as const),
         note: Type.Optional(Str(300)),
+        /** The URL, ID or sha of an external write (a pull request, a deploy, a post); labelled cited or observed (D274). */
+        cited: Type.Optional(Str(300)),
       }),
       { minItems: 1, maxItems: 10 },
     ),

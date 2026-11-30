@@ -180,6 +180,9 @@ export const StatusView = Type.Object({
             text: Type.String(),
             state: Enum(["open", "done", "not_done", "dropped"] as const),
             note: Type.Optional(Type.String()),
+            /** D274: the cited URL/ID/sha of an external write, and "observed" only when projectd's ls-remote saw it. */
+            cited: Type.Optional(Type.String()),
+            evidence: Type.Optional(Enum(["observed", "cited"] as const)),
           }),
         ),
       }),

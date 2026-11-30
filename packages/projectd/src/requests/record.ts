@@ -33,7 +33,9 @@ export function threadRecord(db: Db, threadId: string): string | undefined {
   if (ws !== undefined && ws.kind === "worktree" && ws.branch !== null) {
     const head = ws.snapshot_sha ?? ws.head_sha;
     const where =
-      ws.pushed_sha === null ? "on this machine only" : `at ${ws.push_remote ?? "remote"} ${short(ws.pushed_sha)}`;
+      ws.pushed_sha === null
+        ? "not seen on the remote"
+        : `on ${ws.push_remote ?? "the remote"} at ${short(ws.pushed_sha)} (seen by projectd)`;
     parts.push(`branch ${ws.branch}${head === null ? "" : ` head ${short(head)}`}, ${where}`);
   }
   const files = (
