@@ -50,7 +50,7 @@ import { reapable, settleShellRows } from "../restart/shell-rows.ts";
 import { FREE_RESUME_RUNGS, madeProgress, resumeIsFree, resumeWaitMs } from "../restart/waits.ts";
 import type { Operations } from "../ops/operations.ts";
 import type { IdGen } from "../ids.ts";
-import type { DigestLimits } from "../inbox/digest.ts";
+import { addHint, type DigestLimits } from "../inbox/digest.ts";
 import { commitDispatch, type CommittedDispatch, type DispatchMode, selectThreadEvents } from "../inbox/dispatch.ts";
 import { enqueueEvent, type InboxContext } from "../inbox/events.ts";
 import { postOperator } from "../inbox/posts.ts";
@@ -159,6 +159,7 @@ type Successor =
   | { kind: "wait"; state: WaitState; cause: string; readyAt?: number }
   | { kind: "finalize"; run: Run | undefined };
 
+const MIN_MS = 60_000;
 const realSleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 /** The R8c steer (01 §1.6): the run must end with a checkpoint report instead of starting new work. */
 const CHECKPOINT_STEER =
@@ -883,6 +884,18 @@ export class ThreadActor {
         successor: "extend",
         detail: { extension_ms: ms },
       });
+      // The coordinator learns of it at once (01 §5.3 `deadline_extended`) and the catch-up summary carries it on.
+      addHint(
+        this.ctx(db),
+        {
+          origin: "projectd",
+          threadId: this.threadId,
+          text: `t${this.a.seq} reached its deadline: extended in place by ${Math.round(ms / MIN_MS)} min (the one automatic extension).`,
+          flush: "deadline_extended",
+          data: { extension_ms: ms },
+        },
+        this.digestLimits(),
+      );
     });
   }
 
