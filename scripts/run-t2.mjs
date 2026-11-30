@@ -15,9 +15,17 @@ if (at >= 0) {
     process.exit(2);
   }
 }
+// On a PR, CI sets PP_TEST_CHANGED to the base sha and PP_T2_FULL=true when code that runs inside the pi children
+// changed (they load the test bundle, which no test file's module graph shows): otherwise only affected T2 tests run (D285).
+const changed =
+  process.env.PP_TEST_CHANGED && process.env.PP_T2_FULL !== "true"
+    ? ["--changed", process.env.PP_TEST_CHANGED, "--passWithNoTests"]
+    : [];
 for (let i = 1; i <= repeat; i++) {
   const started = performance.now();
-  const res = spawnSync("pnpm", ["exec", "vitest", "run", "--project", "t2", ...args], { stdio: "inherit" });
+  const res = spawnSync("pnpm", ["exec", "vitest", "run", "--project", "t2", ...changed, ...args], {
+    stdio: "inherit",
+  });
   const elapsed = Math.round(performance.now() - started);
   if (res.status !== 0) {
     if (repeat > 1) console.error(`T2 failed on run ${i} of ${repeat}`);

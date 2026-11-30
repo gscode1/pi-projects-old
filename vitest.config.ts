@@ -8,6 +8,15 @@ const pkg = JSON.parse(readFileSync(new URL("./packages/pi-projects/package.json
 export default defineConfig({
   define: { __PP_TEST__: "true", __PP_PKG_VERSION__: JSON.stringify(pkg.version) },
   test: {
+    // `--changed` (PR CI, D285) reruns everything when one of these moves: they change every test, not one module.
+    forceRerunTriggers: [
+      "**/package.json/**",
+      "**/vitest.config.*/**",
+      "**/pnpm-lock.yaml/**",
+      "**/tsconfig*.json/**",
+      "**/test/setup/**",
+      "**/scripts/**",
+    ],
     projects: [
       {
         extends: true,
