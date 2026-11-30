@@ -105,6 +105,7 @@ export function admitNext(db: Db, clock: Clock, req: AdmitRequest): AdmissionRes
     .prepare(
       `SELECT id, seq, type, model, cap_raises FROM threads
        WHERE state IN ('queued', 'ready') AND coalesce(ready_at, created_at) <= ?
+         AND NOT EXISTS (SELECT 1 FROM thread_runs r WHERE r.thread_id = threads.id AND r.run_state <> 'ended')
        ORDER BY CASE state WHEN 'ready' THEN 0 ELSE 1 END, coalesce(ready_at, created_at), seq`,
     )
     .all(now) as Candidate[];
