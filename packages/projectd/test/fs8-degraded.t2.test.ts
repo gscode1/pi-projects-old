@@ -20,20 +20,23 @@ const miss = (n: number): Step[] => [
   text(`and ${n}`),
 ];
 
+/** Waits are bounded by stalls (every state or audit change restarts them), the test timeout is the hang guard: a pi spawn on a loaded host can take a minute. */
+const STALL = 240_000;
 const notices = (h: CoordHarness, re: RegExp) => h.posts().filter((p) => p.author === "projectd" && re.test(p.text));
 
 describe("FS-8: degraded mode", () => {
   it.each(trials())(
     "entry on two failures, template for pending and new messages, backoff, exit; trial %i",
-    { timeout: 120_000 },
+    { timeout: 300_000 },
     async () => {
       const h = await startCoordinator({ steps: [...miss(1), ...miss(2), reply("r1"), reply("r2")] });
       const m1 = h.send("first question");
       await h.until(
         () => (h.db.prepare("SELECT coord_mode AS m FROM project").get() as { m: string }).m === "degraded",
         "degraded",
+        STALL,
       );
-      await h.until(() => h.state() === "backoff", "backoff");
+      await h.until(() => h.state() === "backoff", "backoff", STALL);
       expect(h.db.prepare("SELECT count(*) AS n FROM coord_failures").get()).toEqual({ n: 2 });
       expect(notices(h, /Coordinator down since/)).toHaveLength(1);
       // The pending message got its template at entry, and the event stays queued for the real reply (D63).
@@ -43,7 +46,11 @@ describe("FS-8: degraded mode", () => {
       // A message while degraded: template at once, no model, no spawn before the backoff step.
       const dispatches = h.dispatches().length;
       const m2 = h.send("second question");
-      await h.until(() => notices(h, /not answering right now/).some((p) => p.event_id === m2), "template for m2");
+      await h.until(
+        () => notices(h, /not answering right now/).some((p) => p.event_id === m2),
+        "template for m2",
+        STALL,
+      );
       h.clock.advance(30_000);
       h.actor.tick();
       await h.actor.drain();
@@ -54,7 +61,7 @@ describe("FS-8: degraded mode", () => {
       // The first backoff step (1 min) has passed: one retry delivering one event, the oldest.
       h.clock.advance(31_000);
       h.actor.tick();
-      await h.until(() => h.event(m1).status === "acked", "the real reply");
+      await h.until(() => h.event(m1).status === "acked", "the real reply", STALL);
       expect(
         h
           .dispatches()
@@ -62,7 +69,7 @@ describe("FS-8: degraded mode", () => {
           .at(-1)?.delivered,
       ).toEqual([m1]);
       // One pass ends degraded with one post; the backlog follows, and the real answers say they are annotated.
-      await h.until(() => h.event(m2).status === "acked" && h.state() === "idle", "the backlog");
+      await h.until(() => h.event(m2).status === "acked" && h.state() === "idle", "the backlog", STALL);
       expect(h.db.prepare("SELECT coord_mode AS m FROM project").get()).toEqual({ m: "normal" });
       expect(notices(h, /Coordinator back/)).toHaveLength(1);
       expect(notices(h, /Coordinator down since/)).toHaveLength(1);

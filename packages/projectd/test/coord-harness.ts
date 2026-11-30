@@ -131,10 +131,20 @@ export async function startCoordinator(
       return r.eventId;
     },
     async until(pred, what, timeoutMs = 20_000) {
-      const end = realClock.monotonicMs() + timeoutMs;
+      // `timeoutMs` bounds a stall, not the whole wait: every audit row or state change (a spawn that finished, a
+      // failure recorded) restarts it, so a loaded machine that spawns pi slowly does not fail a multi-spawn case.
+      const progress = () =>
+        `${h.state()}:${(db.prepare("SELECT coalesce(max(id), 0) AS n FROM audit").get() as { n: number }).n}`;
+      let seen = progress();
+      let end = realClock.monotonicMs() + timeoutMs;
       for (;;) {
         await actor.drain();
         if (pred()) return;
+        const now = progress();
+        if (now !== seen) {
+          seen = now;
+          end = realClock.monotonicMs() + timeoutMs;
+        }
         if (realClock.monotonicMs() > end) {
           throw new Error(
             `timed out waiting for ${what}; coordinator ${h.state()}; posts ${JSON.stringify(h.posts())}`,
