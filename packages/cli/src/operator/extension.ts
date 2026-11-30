@@ -379,7 +379,8 @@ export function createOperator<P extends { id: string }>(pi: ExtensionAPI, deps:
     },
   });
 
-  pi.on("input", async (event) => {
+  pi.on("input", async (event, ctx) => {
+    rememberCtx(ctx);
     if (!mode || event.source !== "interactive") return { action: "continue" };
     // Fail closed: while the mode is on nothing below may return `continue`, so no line reaches a model.
     try {
