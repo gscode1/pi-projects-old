@@ -321,7 +321,7 @@ $XDG_RUNTIME_DIR/pi-projects/<project-id>/op.sock   dir 0700, socket 0600 (macOS
 
 projectd opens `projectd.lock` as a separate SQLite DB with `PRAGMA locking_mode=EXCLUSIVE` and runs
 `BEGIN EXCLUSIVE` without ever committing. SQLite takes a POSIX `fcntl` lock, which the kernel releases when the process
-dies. A second instance gets `SQLITE_BUSY` and exits 75. Spike S16 verifies release on kill -9 on both OSes.
+dies. A second instance gets `SQLITE_BUSY` and exits 75, after up to 20 jittered retries over about a second (D172): two starts at once can each hold a SHARED lock while reading the schema and then both get `SQLITE_BUSY` with nobody holding the lock (FS-17). Spike S16 verifies release on kill -9 on both OSes.
 Two conditions make this valid, both MUST hold [code]: (1) the lock connection stays open for the whole process
 lifetime (held in a module-level handle, never closed or garbage-collected before exit); (2) no other code in the
 process opens `projectd.lock` (POSIX `fcntl` locks are per process, so closing any second descriptor on the same file

@@ -24,6 +24,7 @@ import {
 } from "@pp/projectd";
 import { CliError, EXIT, lastValue, parseFlags, usage } from "../args.ts";
 import type { Ctx, Result } from "../context.ts";
+import type { Command } from "./command.ts";
 
 const ROLES = ["coordinator", "readonly", "code"] as const;
 type Role = (typeof ROLES)[number];
@@ -127,7 +128,7 @@ export function piAuthCheck(provider: string, env: Readonly<Record<string, strin
   return { provider, status: "invalid", reason: why };
 }
 
-export async function init(ctx: Ctx, argv: readonly string[]): Promise<Result> {
+async function run(ctx: Ctx, argv: readonly string[]): Promise<Result> {
   const p = parseFlags(argv, {
     value: ["--model-map", "--token-cap", "--push-remote"],
     bool: ["--no-watchdog"],
@@ -199,7 +200,7 @@ export async function init(ctx: Ctx, argv: readonly string[]): Promise<Result> {
       warnings.push(`auth: ${a.provider} is ${a.status} (${a.reason ?? "?"}); run \`pi auth login ${a.provider}\``);
     }
   }
-  for (const w of warnings) ctx.err(`pp: warning: ${w}`);
+  for (const w of warnings) ctx.warn(w);
   return {
     data: { project_id: id, root, vcs, state_dir: paths.stateDir, config: paths.configToml, models, auth, warnings },
     lines: [
@@ -211,3 +212,12 @@ export async function init(ctx: Ctx, argv: readonly string[]): Promise<Result> {
     ],
   };
 }
+
+export const init: Command = {
+  name: "init",
+  summary: "register a project",
+  usage: [
+    "init [path] --model-map <type=model|model>... [--token-cap project=N,thread=N] [--push-remote <r>] [--no-watchdog]",
+  ],
+  run,
+};

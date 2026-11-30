@@ -9,8 +9,8 @@ import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-/** Gates M5 (06 §2.2): FS-8, FS-12 and FS-18 gate M8, FS-13 and FS-14 are M3 acceptance, FS-17 is M6. */
-export const REQUIRED = [1, 2, 3, 4, 5, 6, 7, 9, 10, 11, 15, 16, 19];
+/** Gates M5 (06 §2.2): FS-8, FS-12 and FS-18 gate M8, FS-13 and FS-14 are M3 acceptance, FS-17 gates M6-1 (concurrent `pp` start). */
+export const REQUIRED = [1, 2, 3, 4, 5, 6, 7, 9, 10, 11, 15, 16, 17, 19];
 export const TRIALS = 10;
 
 const idPattern = (id) => new RegExp(`\\bFS-${id}\\b`);

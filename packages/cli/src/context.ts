@@ -6,14 +6,20 @@ export interface Ctx {
   env: Env;
   cwd: string;
   json: boolean;
-  /** `--no-start`: never start projectd on demand. */
+  /** `--no-start`: never start projectd on demand. Forced on for a command declared `readOnly`. */
   noStart: boolean;
+  /** `--quiet`: no warnings on stderr (results and errors still print). */
+  quiet: boolean;
+  /** `--color` resolved against the TTY and `NO_COLOR`: true only when ANSI may be written to stdout. */
+  color: boolean;
   project?: string;
   socket?: string;
   /** stdout. In `--json` mode only the final object goes here. */
   out(text: string): void;
-  /** stderr: warnings and human-mode errors. */
+  /** stderr: human-mode errors and unfiltered diagnostics. Warnings go through `warn`. */
   err(text: string): void;
+  /** A `pp: warning:` line on stderr unless `--quiet`. */
+  warn(text: string): void;
 }
 
 /** A command's result: human lines (printed unless `--json`) and the `data` of the `--json` object. */

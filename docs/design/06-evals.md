@@ -122,7 +122,7 @@ still non-empty 10 s after the daemon is gone (a pi that is still the test proce
 the file's cleanup). `m-inv.test.ts` seeds a violation of each and a control.
 
 Gates (D77): FS-1..7, FS-9..11, FS-15, FS-16 and FS-19 gate M5; FS-8, FS-12 and FS-18 gate M8; FS-13 and FS-14 are M3
-acceptance; FS-17 is M6 acceptance.
+acceptance; FS-17 is M6 acceptance and joins the fault suite gate from M6-1 (D173).
 
 **Fault cases added in rev 3.1** (T2, gates per the list above): **FS-11** `kill -9` projectd with two
 live children and nothing restarting it → every pi process and shell group is gone within 30 s (03 §2.1 step 4,
@@ -369,7 +369,7 @@ alternating order), so its planner and report code can be borrowed as patterns.
 | Trigger | Runs | Gate |
 |---|---|---|
 | Every commit | T1 + T2 (Linux; macOS nightly) | Required check |
-| Every PR | Fault suite gate `pnpm test:fs` (§2.2): FS-1..7, FS-9..11, FS-15, FS-16, FS-19, each case at 10 trials, on Linux and macOS (D164) | Required check (`fault suite 10/10`) |
+| Every PR | Fault suite gate `pnpm test:fs` (§2.2): FS-1..7, FS-9..11, FS-15..17, FS-19, each case at 10 trials, on Linux and macOS (D164) | Required check (`fault suite 10/10`) |
 | PR touching `projectd/prompts/**`, tool schemas, `limits` defaults, model map | T3 smoke (8 scenarios × 2 repeats) vs stored nightly baseline; posts a table to the PR with the MDE | Must-metrics block; others are not evidence (D57) |
 | PR labelled `eval:compare` | Full paired experiment (§5) on affected categories | Decision rule §5.3 |
 | Nightly | T3 full dev + the core T4 set (5, D56) on the default model; stores the baseline | Alert on Must miss or > 2σ drift |

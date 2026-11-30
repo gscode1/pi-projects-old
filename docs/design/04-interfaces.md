@@ -335,16 +335,16 @@ operation rows. `ChildBackend` is the RPC-level interface over a `SpawnResult` (
 
 Grammar: `pp [global flags] <command> [args]`. Global flags: `--project <id|path>` (default: longest-prefix lookup of
 `realpath(cwd)`, 02 §6.1), `--socket <path>` (env `PP_SOCKET`; for a forwarded socket, D23), `--json`, `--no-start`
-(do not start projectd on demand), `--quiet`, `--color auto|always|never` (`NO_COLOR` honoured), `-h/--help`,
-`--version`. Every command that needs projectd starts it on demand (02 §6.1) unless `--no-start`, by spawning the
-`projectd` that ships beside `pp` (D115); read-only commands marked (ro) never start it and fall back to opening
-`project.db` read-only when the socket is unreachable. M3 serves `init` (minimal, D115), `send`, `inbox`, `status` and
-`daemon`; the other commands exit 2 until their milestone.
+(do not start projectd on demand), `--quiet` (no warnings on stderr), `--color auto|always|never` (`auto`: a TTY and
+`NO_COLOR` unset or empty), `-h/--help`, `--version`. Every command that needs projectd starts it on demand (02 §6.1) unless `--no-start`, by spawning the
+`projectd` that ships beside `pp` (D115); read-only commands marked (ro) never start it (the dispatcher forces `--no-start` for them) and fall back to opening
+`project.db` read-only when the socket is unreachable. A command not yet built exits 2. Verbs are a table, one file each
+(`packages/cli/src/commands/<verb>.ts`, one line in `commands/index.ts`; pattern in `commands/command.ts`, D171).
 
 | Command | Args / flags | Notes |
 |---|---|---|
 | `pp init` | `[path] [--model-map type=model …] [--token-cap project=N,thread=N] [--push-remote <r>] [--no-watchdog]` | registers in `index.db`, creates state dir, `instructions.md`, `config.toml`, ntfy topic; runs `pi auth check` per provider (03 §1.3); requires the token caps when a mapped model has no price (D7); warns: non-git, threat model (03 §5), no irreversible gate (D3); installs the watchdog unless `--no-watchdog` |
-| `pp chat` | (none) | launcher only, no UI of its own: runs pi with the chat-mode extension (D129, below); returns pi's exit code; no `pi` on PATH → one-line error with a code from the exit-code table below |
+| `pp chat` | (none) | launcher only, no UI of its own: runs pi with the chat-mode extension (D129, below); returns pi's exit code; no `pi` on PATH → `pp: pi not found on PATH`, exit 4, `E_TOOL_NOT_FOUND` (D170) |
 | `pp send` | `<text…> [--wait <dur>]` | one message; `--wait` blocks until the first `MessageView` with `dir='out'` whose `acks` contains the message's event, or whose `event_id` is it (a degraded, capped or dead template, D61, D63) |
 | `pp inbox` | `[--all] [--no-mark]` | pull unseen posts once |
 | `pp attach` | `<thread>` | live sanitized output; typed lines → `attach.input` (D12); refuses terminal threads with the state |
@@ -388,7 +388,7 @@ key, with `null` for a key that has no static default (required, unset or derive
 project without a state dir → exit 78.
 
 **Exit codes:** 0 ok; 1 error (generic, `E_INTERNAL`); 2 usage error, not in a project, or unavailable in this build;
-3 projectd unreachable or did not start in 10 s; 4 not found; 5 rejected by state or conflict (`E_STATE`,
+3 projectd unreachable or did not start in 10 s; 4 not found (an id, or a tool `pp` runs, `pi` for `pp chat`, is not on PATH: `E_TOOL_NOT_FOUND`); 5 rejected by state or conflict (`E_STATE`,
 `E_CONFLICT`, `E_STALE_REVISION`, `E_OVER_LIMIT`); 6 permission (`E_ANCESTRY`, `E_NOT_ALLOWED`,
 `E_RESERVED`); 7 timeout (`--wait`); 8 `doctor` warnings; 9 `doctor` failures; 130 interrupted. projectd itself: 0
 clean, 70 internal fatal, 75 already running (02 §4), 78 config invalid, downgrade refused, a test hook in a release

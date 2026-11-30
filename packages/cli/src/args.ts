@@ -12,6 +12,9 @@ export const EXIT = {
   rejected: 5,
   permission: 6,
   timeout: 7,
+  /** `pp doctor` (M9): warnings / failures. Reserved here so the table is whole. */
+  doctorWarnings: 8,
+  doctorFailures: 9,
   interrupted: 130,
 } as const;
 
@@ -28,6 +31,10 @@ export class CliError extends Error {
 }
 
 export const usage = (message: string): CliError => new CliError(EXIT.usage, "E_USAGE", message);
+
+/** A tool `pp` shells out to (`pi` for `pp chat`) is not on PATH: exit 4, one line naming it (D170). */
+export const toolMissing = (tool: string): CliError =>
+  new CliError(EXIT.notFound, "E_TOOL_NOT_FOUND", `${tool} not found on PATH`);
 
 /** Socket errors → exit codes (04 §5). */
 export function exitFor(code: string): number {
