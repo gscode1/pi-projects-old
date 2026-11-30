@@ -611,23 +611,27 @@ async function eventually(check: () => void, ms = 5_000): Promise<void> {
 }
 
 describe("operator extension: footer counts and /pp threads (D271)", () => {
-  it("the footer shows active threads and cards, drops zero parts, and clears when idle and off", async () => {
-    const t = await threadsFixture({ active: 0, cards: 0 });
-    const r = await rig({ p1: t.f });
-    await r.pp("on");
-    await eventually(() => expect(r.status["pp"]).toBe("pp chat: p1 · coord idle"));
-    t.st.active = 2;
-    t.st.cards = 1;
-    // No replies or commands are needed for an activity refresh.
-    await eventually(() => expect(r.status["pp"]).toBe("pp chat: p1 · 1 needs you · coord idle · 2 running"), 7_000);
-    await r.pp("off");
-    await r.pp("");
-    await eventually(() => expect(r.status["pp"]).toBe("pp: 2 active · 1 needs you"));
-    t.st.active = 0;
-    t.st.cards = 0;
-    await r.pp("");
-    await eventually(() => expect(r.status["pp"]).toBeUndefined());
-  });
+  it(
+    "the footer shows active threads and cards, drops zero parts, and clears when idle and off",
+    { timeout: 25_000 },
+    async () => {
+      const t = await threadsFixture({ active: 0, cards: 0 });
+      const r = await rig({ p1: t.f });
+      await r.pp("on");
+      await eventually(() => expect(r.status["pp"]).toBe("pp chat: p1 · coord idle"));
+      t.st.active = 2;
+      t.st.cards = 1;
+      // No replies or commands are needed for an activity refresh.
+      await eventually(() => expect(r.status["pp"]).toBe("pp chat: p1 · 1 needs you · coord idle · 2 running"), 18_000);
+      await r.pp("off");
+      await r.pp("");
+      await eventually(() => expect(r.status["pp"]).toBe("pp: 2 active · 1 needs you"));
+      t.st.active = 0;
+      t.st.cards = 0;
+      await r.pp("");
+      await eventually(() => expect(r.status["pp"]).toBeUndefined());
+    },
+  );
 
   it("/pp threads lists live threads, a pick shows the last 8 lines in a widget, and it never writes", async () => {
     const t = await threadsFixture({ active: 2, cards: 0 });
@@ -691,17 +695,127 @@ describe("operator extension: footer counts and /pp threads (D271)", () => {
 });
 
 describe("operator extension: activity lifecycle", () => {
+  it.each(["success", "failure"] as const)(
+    "ignores a late %s from a replaced connection and retries promptly",
+    async (outcome) => {
+      const t = await threadsFixture({ active: 0, cards: 0 });
+      let disconnect: (() => void) | undefined;
+      let finish: ((value: unknown) => void) | undefined;
+      let fail: ((reason: Error) => void) | undefined;
+      let made = 0;
+      let secondReads = 0;
+      const connect = async (): Promise<OperatorClient> => {
+        const number = ++made;
+        return {
+          close: vi.fn(),
+          closed: new Promise<void>((resolve) => {
+            if (number === 1) disconnect = resolve;
+          }),
+          call: (method: string) => {
+            if (method === "message.send") return Promise.resolve({});
+            if (method !== "status") return new Promise(() => undefined);
+            if (number === 1)
+              return new Promise((resolve, reject) => {
+                finish = resolve;
+                fail = reject;
+              });
+            secondReads++;
+            return Promise.resolve({
+              project_id: "p1",
+              coordinator: "streaming",
+              threads: { running: 2 },
+              open_cards: 0,
+            });
+          },
+        } as unknown as OperatorClient;
+      };
+      const r = await rig({ p1: t.f }, { connect });
+      await r.pp("on");
+      await eventually(() => expect(finish).toBeDefined());
+      disconnect?.();
+      await eventually(() => expect(r.status["pp"]).toBe("pp chat: p1 · disconnected"));
+      await r.input("send on replacement");
+      expect(made).toBe(2);
+      expect(secondReads).toBe(0);
+      if (outcome === "success")
+        finish?.({ project_id: "p1", coordinator: "idle", threads: { stalled: 9 }, open_cards: 0 });
+      else fail?.(new Error("late status failure"));
+      await eventually(() => expect(r.status["pp"]).toBe("pp chat: p1 · coord streaming · 2 running"), 1_000);
+      expect(secondReads).toBe(1);
+    },
+  );
+
+  it("does not replace disconnected with stale after a late failure", async () => {
+    const t = await threadsFixture({ active: 0, cards: 0 });
+    let disconnect: (() => void) | undefined;
+    let fail: ((e: Error) => void) | undefined;
+    const connect = async (): Promise<OperatorClient> =>
+      ({
+        close: vi.fn(),
+        closed: new Promise<void>((resolve) => {
+          disconnect = resolve;
+        }),
+        call: (method: string) =>
+          method === "status"
+            ? new Promise((_resolve, reject) => {
+                fail = reject;
+              })
+            : new Promise(() => undefined),
+      }) as unknown as OperatorClient;
+    const r = await rig({ p1: t.f }, { connect });
+    await r.pp("on");
+    await eventually(() => expect(fail).toBeDefined());
+    disconnect?.();
+    await eventually(() => expect(r.status["pp"]).toBe("pp chat: p1 · disconnected"));
+    fail?.(new Error("late failure"));
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(r.status["pp"]).toBe("pp chat: p1 · disconnected");
+  });
+
+  it("keeps delivery and the shared socket alive when a real status request times out", async () => {
+    const methods = coreMethods();
+    let reads = 0;
+    methods.set(
+      "status",
+      defineMethod({
+        gate: "none",
+        params: StatusParams,
+        handle: () => {
+          reads++;
+          return new Promise(() => undefined);
+        },
+      }),
+    );
+    const f = await opsockFixture({ methods });
+    const r = await rig({ p1: f });
+    await r.pp("on");
+    await eventually(() => expect(reads).toBe(1));
+    await r.input("before timeout");
+    f.post("reply while status hangs");
+    await eventually(() => expect(r.pi.posts()).toContain("reply while status hangs"));
+    await eventually(() => expect(r.status["pp"]).toBe("pp chat: p1 · stale"), 7_000);
+    expect(r.clients).toHaveLength(1);
+    await r.input("after timeout");
+    expect(inRows(f).map((row) => (row as { text: string }).text)).toEqual(["before timeout", "after timeout"]);
+    expect(r.clients).toHaveLength(1);
+  });
+
   it("bounds status calls and backs off serially on timeouts", async () => {
     const t = await threadsFixture({ active: 0, cards: 0 });
     const calls: unknown[] = [];
     const closes: ReturnType<typeof vi.fn>[] = [];
+    let disconnect: (() => void) | undefined;
     const connect = async (): Promise<OperatorClient> => {
       const close = vi.fn();
       closes.push(close);
       return {
         close,
-        closed: new Promise<void>(() => undefined),
+        closed: new Promise<void>((resolve) => {
+          if (closes.length === 1) disconnect = resolve;
+        }),
         call: (method: string, _params: unknown, opts: unknown) => {
+          if (method === "message.send") return Promise.resolve({});
           if (method !== "status") return new Promise(() => undefined);
           calls.push(opts);
           return Promise.reject(new PpError("E_TIMEOUT", "status timeout"));
@@ -714,14 +828,20 @@ describe("operator extension: activity lifecycle", () => {
       await r.pp("on");
       await vi.advanceTimersByTimeAsync(0);
       expect(calls).toEqual([{ timeoutMs: 5_000 }]);
-      expect(closes[0]).toHaveBeenCalled();
+      expect(closes[0]).not.toHaveBeenCalled();
       expect(r.status["pp"]).toBe("pp chat: p1 · stale");
+      disconnect?.();
+      await vi.advanceTimersByTimeAsync(0);
+      await r.input("reconnect during backoff");
+      await vi.advanceTimersByTimeAsync(0);
+      expect(closes).toHaveLength(2);
+      expect(calls).toHaveLength(1);
       const entries = r.pi.entries.length;
-      await vi.advanceTimersByTimeAsync(9_999);
+      await vi.advanceTimersByTimeAsync(29_999);
       expect(calls).toHaveLength(1);
       await vi.advanceTimersByTimeAsync(1);
       expect(calls).toHaveLength(2);
-      await vi.advanceTimersByTimeAsync(19_999);
+      await vi.advanceTimersByTimeAsync(29_999);
       expect(calls).toHaveLength(2);
       await vi.advanceTimersByTimeAsync(1);
       expect(calls).toHaveLength(3);
@@ -729,6 +849,9 @@ describe("operator extension: activity lifecycle", () => {
       expect(calls).toHaveLength(3);
       await vi.advanceTimersByTimeAsync(1);
       expect(calls).toHaveLength(4);
+      expect(closes).toHaveLength(2);
+      expect(closes[0]).not.toHaveBeenCalled();
+      expect(closes[1]).not.toHaveBeenCalled();
       expect(r.pi.entries).toHaveLength(entries);
     } finally {
       r.shutdown();
@@ -835,7 +958,7 @@ describe("operator extension: activity lifecycle", () => {
 });
 
 describe("operator extension: the pp chat footer (D272)", () => {
-  it("--pp-chat replaces pi's footer with project, coordinator model and counts", async () => {
+  it("--pp-chat replaces pi's footer with project, coordinator model and counts", { timeout: 25_000 }, async () => {
     const t = await threadsFixture({ active: 2, cards: 1, model: "anthropic/claude-x" });
     const r = await rig({ p1: t.f }, { chat: true });
     expect(r.ui.footers).toBe(1);
@@ -847,7 +970,7 @@ describe("operator extension: the pp chat footer (D272)", () => {
     t.st.cards = 0;
     await eventually(
       () => expect(r.ui.footerText()).toBe(" pp chat: p1 · coord idle · model anthropic/claude-x"),
-      7_000,
+      18_000,
     );
   });
 

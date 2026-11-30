@@ -29,8 +29,8 @@ const BACKOFF_START_MS = 1_000;
 const BACKOFF_MAX_MS = 30_000;
 const SEEN_MAX = 2_000;
 const WATCH_LINES = 8;
-// One local status snapshot every five seconds while chat is enabled.
-const ACTIVITY_INTERVAL_MS = 5_000;
+// Full status reads include historical data: limit each chat to four snapshots per minute.
+const ACTIVITY_INTERVAL_MS = 15_000;
 const ACTIVITY_TIMEOUT_MS = 5_000;
 const TERMINAL = new Set<string>(["done", "failed", "cancelled", "closed"]);
 const LIVE_STATES = THREAD_STATES.filter((st) => !TERMINAL.has(st));
@@ -78,6 +78,7 @@ export function createOperator<P extends { id: string }>(pi: ExtensionAPI, deps:
   let activity: Activity = { freshness: "initial" };
   let activityToken = 0;
   let activityWake: (() => void) | undefined;
+  let activityBackingOff = false;
   let footerRender: (() => void) | undefined;
   /** `/pp threads`: one watch at a time, on its own second connection (D271). */
   let watch: { threadId: string; conn: OperatorClient } | undefined;
@@ -116,14 +117,14 @@ export function createOperator<P extends { id: string }>(pi: ExtensionAPI, deps:
             throw new Error("project binding changed");
           }
           client = c;
-          if (mode) activityWake?.();
+          if (mode && activity.freshness === "disconnected" && !activityBackingOff) activityWake?.();
           void c.closed.then(() => {
             if (client === c) {
               client = undefined;
               if (mode) {
                 activity = { freshness: "disconnected" };
                 setStatus();
-                activityWake?.();
+                if (!activityBackingOff) activityWake?.();
               }
               if (connecting === pending) connecting = undefined;
             }
@@ -404,6 +405,7 @@ export function createOperator<P extends { id: string }>(pi: ExtensionAPI, deps:
     if (!mode) return;
     const token = ++activityToken;
     const gen = generation;
+    activityBackingOff = false;
     void (async () => {
       let backoff = ACTIVITY_INTERVAL_MS;
       while (mode && token === activityToken && gen === generation) {
@@ -412,19 +414,31 @@ export function createOperator<P extends { id: string }>(pi: ExtensionAPI, deps:
           const p = project();
           c = await getClient(p, gen);
           if (!mode || token !== activityToken || gen !== generation) break;
-          if (client !== c) throw new Error("connection changed");
+          if (client !== c) continue;
           const st = await c.call("status", {}, { timeoutMs: ACTIVITY_TIMEOUT_MS });
           if (!mode || token !== activityToken || gen !== generation) break;
-          if (client !== c || st.project_id !== p.id) throw new Error("connection or project changed");
+          if (client !== c) {
+            if (client !== undefined) continue;
+            throw new Error("connection closed");
+          }
+          if (st.project_id !== p.id) throw new Error("project changed");
           activity = activityFromStatus(st);
           backoff = ACTIVITY_INTERVAL_MS;
           setStatus();
         } catch {
           if (!mode || token !== activityToken || gen !== generation) break;
-          activity = { freshness: c === undefined ? "disconnected" : "stale" };
-          if (c !== undefined && client === c) dropClient();
+          if (c !== undefined && client !== c) {
+            // A late result from a replaced connection cannot paint over its successor.
+            if (client !== undefined) continue;
+            activity = { freshness: "disconnected" };
+            backoff = ACTIVITY_INTERVAL_MS;
+          } else {
+            activity = { freshness: c === undefined ? "disconnected" : "stale" };
+            backoff = Math.min(backoff * 2, BACKOFF_MAX_MS);
+            activityBackingOff = true;
+          }
+          // A status failure is not proof that the shared transport is unhealthy.
           setStatus();
-          backoff = Math.min(backoff * 2, BACKOFF_MAX_MS);
         }
         await new Promise<void>((resolve) => {
           const done = (): void => {
@@ -436,12 +450,14 @@ export function createOperator<P extends { id: string }>(pi: ExtensionAPI, deps:
           activityWake = done;
           if (!mode || token !== activityToken || gen !== generation) done();
         });
+        if (token === activityToken) activityBackingOff = false;
       }
     })();
   }
 
   function stopActivity(): void {
     activityToken++;
+    activityBackingOff = false;
     activityWake?.();
     activity = { freshness: "initial" };
     counts = { active: 0, cards: 0, model: undefined };
