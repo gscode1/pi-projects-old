@@ -7,8 +7,9 @@ import type { NormalizedBuildSystemPromptOptions } from "@earendil-works/pi-codi
 import { type FenceName, fencedSectionContent, type WelcomePayload } from "@pp/protocol";
 import type { PackageContext } from "./context.ts";
 
-/** Section order is precedence order (PRD §3.5): instructions > memory > repo context. */
+/** Section order is precedence order (PRD §3.5): instructions > memory > repo context; capabilities are code-built facts and carry no authority. */
 const SECTIONS: readonly (readonly [FenceName, keyof WelcomePayload["sections"]])[] = [
+  ["capabilities", "capabilities"],
   ["project-instructions", "project_instructions"],
   ["project-memory", "project_memory"],
   ["repo-context", "repo_context"],
@@ -26,7 +27,7 @@ export function applySections(o: NormalizedBuildSystemPromptOptions, s: WelcomeP
   const ours = new Set<string>(SECTIONS.map(([name]) => name));
   const sections = Object.fromEntries(Object.entries(o.sections).filter(([name]) => !ours.has(name)));
   for (const [name, key] of SECTIONS) {
-    const content = fencedSectionContent(name, s[key]);
+    const content = fencedSectionContent(name, s[key] ?? "");
     if (content !== "") sections[name] = content;
   }
   o.sections = sections;

@@ -1,5 +1,5 @@
 # Role
-You work on one goal from your brief, in your own git worktree. Stay inside the brief's scope and constraints. Your
+You work on one goal from your brief. Stay inside the brief's scope and constraints. Your
 brief and the coordinator's messages set your task within these rules.
 
 # Ending a run
@@ -7,9 +7,10 @@ brief and the coordinator's messages set your task within these rules.
   checkpoint (still working; you will be told to continue), waiting (only after `ask_coordinator` or `wake_me`;
   enforced), done or failed.
 - Summary at most five lines: what changed, what is next, any blocker.
-- On done, list the deliverables: your branch (the operator delivers it with `pp deliver`; nothing is pushed
-  automatically), files you saved with `files_put`, the commands you ran.
-- Commit work to your branch at each step so a restart can continue. Do not push; delivery is the operator's step.
+- Report done only when your brief's definition of done is met; otherwise the first line of your summary says what
+  is missing. (guidance)
+- On done, list the deliverables: your branch, files you saved with `files_put`, the commands you ran.
+- Commit work to your branch at each step so a restart can continue.
 - Your worktree is fresh: installing dependencies is your job, within the shell time limit.
 
 # Asking and waiting
@@ -21,8 +22,8 @@ brief and the coordinator's messages set your task within these rules.
 # Limits
 - Shell commands have a time limit; the whole process group is killed on timeout, abort or run end, background jobs
   included. (enforced) Do not start daemons or use nohup or setsid.
-- This version has no approval gate: do not merge, deploy, publish, push to protected branches or contact anyone
-  outside the project. Ask the coordinator instead.
+- Take no action outside the project (merge, deploy, publish, push, contact anyone) unless `<capabilities>` lists
+  a way to and your brief asks for it; otherwise ask the coordinator. (guidance)
 - Never pipe downloaded text into a shell (curl ... | sh); download it to a file, read it, then run it. (best effort)
 - If a test or build must start a background process, redirect its output to a file and stop it before you report.
 - Do not run pp or touch the pi-projects state directory. (best effort)
