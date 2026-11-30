@@ -20,6 +20,7 @@ import type { SpawnResult } from "./host/types.ts";
 import { addCardMethods } from "./cards/methods.ts";
 import type { CardEnv } from "./cards/env.ts";
 import { expireWaits } from "./cards/expiry.ts";
+import { deferCardReminders, remindCards } from "./cards/reminders.ts";
 import { CoordinatorActor } from "./coord/actor.ts";
 import { reconcileFilesPuts, sweepFilesTmp } from "./files/recover.ts";
 import { postStartupNotice, recoverRuns } from "./recover/index.ts";
@@ -310,6 +311,7 @@ export async function main(argv: readonly string[], env: Env): Promise<number> {
     shells.forgetObservations();
     const deferred = deferWaitExpiries(db, clock.wallMs());
     if (deferred > 0) logger.info("gap.waits_deferred", { count: deferred });
+    deferCardReminders(db, clock.wallMs());
     coordinator?.gap(gapExcessMs(g.dmMs, tickMs));
     threads?.gap();
   });
@@ -590,6 +592,7 @@ export async function main(argv: readonly string[], env: Env): Promise<number> {
     if (threads !== undefined) {
       try {
         expireWaits(cards);
+        remindCards(cards);
       } catch (e) {
         logger.error("cards.wait_expiry_failed", {}, e);
       }

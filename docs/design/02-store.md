@@ -733,6 +733,7 @@ the same PR. † = no writer yet: the `detail` shown is the target shape, and th
 | `project_row` | — | `{project_id, root}` | first start of a registered project: the `project` row from the `index.db` registry (D93) |
 | `card_created` | thread id, or the card id for a non-blocking card | `{decision_id, blocking, tickets}` (`op_id` = `decision_request` or `projectd_card`; actor `coordinator` or `projectd`) | card created (§7.1, D65, D119) |
 | `card_answered` | thread id, or the card id | `{decision_id, option, action, message_id}`; a T20 resolution has `option: null`, `action: ticket_answer` (actor `coordinator`, D125) | T-decision winner (§7.1, 01 T19, T20, D66) |
+| `card_reminded` | thread id, or the card id | `{decision_id, step}` (actor `projectd`) | a reminder post of an open card (`waits.reminders`, D190) |
 | `report_accepted` | thread id | `{report_id, kind, dispatch_id}` (`op_id`, `run_gen` columns) | T-report (§7.1, 01 T8, D122) |
 | `ticket_opened` | thread id | `{ticket_id}` (`op_id`, `run_gen` columns) | `ask_coordinator` (01 §1.5, D122) |
 | `timer_set` | owner (`coordinator` or thread id) | `{timer_id, fire_at, replaced}` (`op_id`, `run_gen` columns) | `wake_me` (01 §1.5, D76, D123) |

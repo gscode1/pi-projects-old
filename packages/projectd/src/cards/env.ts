@@ -60,3 +60,17 @@ export function extensionMs(env: CardEnv, type: "readonly" | "code"): number {
     c === undefined ? Number(defaultOf("limits.deadline_extension_pct")) : c.number("limits.deadline_extension_pct");
   return Math.round((deadline * pct) / 100);
 }
+
+/** `waits.reminders` as offsets from card creation, in ms. */
+export function reminderOffsets(env: Pick<CardEnv, "config">): number[] {
+  const live = env.config?.get("waits.reminders");
+  const def = CONFIG_KEYS["waits.reminders"]?.default;
+  const list = Array.isArray(live) ? live : Array.isArray(def) ? def : [];
+  return list.map((d) => parseDuration(d));
+}
+
+/** `decisions.next_reminder_at` of a card created at `createdAt`; null when no reminder is configured. */
+export function firstReminderAt(env: Pick<CardEnv, "config">, createdAt: number): number | null {
+  const first = reminderOffsets(env)[0];
+  return first === undefined ? null : createdAt + first;
+}
