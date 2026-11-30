@@ -182,7 +182,7 @@ export function createOperator<P extends { id: string }>(pi: ExtensionAPI, deps:
       const gen = generation;
       let st: StatusView;
       try {
-        st = await (await getClient(p)).call("status", {});
+        st = await (await getClient(p, gen)).call("status", {});
       } catch (e) {
         // A shutdown or rebind closed the connection under us: do not open a new one for a footer.
         if (gen !== generation || !isUnavailable(e)) return;
