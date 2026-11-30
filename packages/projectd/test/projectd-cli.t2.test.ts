@@ -61,13 +61,13 @@ describe("projectd CLI (04 §5)", () => {
     expect(g.stderr).toContain(`${join(global, "config.toml")}: log.level:`);
   });
 
-  it("an unpriced model without token caps is rejected at start (D7)", () => {
+  it("a thread cap above the project cap is rejected at start (D275: only when both are numbers)", () => {
     const t = testEnvironment({
-      config: `[models.default]\ncoordinator = "a/b"\nreadonly = "a/b"\ncode = "a/b"\n`,
+      config: `[models.default]\ncoordinator = "a/b"\nreadonly = "a/b"\ncode = "a/b"\n[cost]\nproject_cap = 1\nthread_cap = 2\n`,
     });
     const r = runProjectd(["--project", t.projectId], t.env);
     expect(r.status).toBe(78);
-    expect(r.stderr).toContain("cost.project_token_cap: required because model a/b has no price");
+    expect(r.stderr).toContain("cost.thread_cap: must not exceed cost.project_cap");
   });
 
   it("a store from a newer projectd exits 78 (downgrade refused)", async () => {
