@@ -198,6 +198,7 @@ try {
   r = pp([
     "--json",
     "init",
+    "--no-watchdog", // the release runner is real: never load a unit from a check
     join(sandbox, "faux"),
     "--model-map",
     "pp-faux/faux-1",
@@ -210,7 +211,7 @@ try {
     "init without a faux path",
     r,
   );
-  r = pp(["--json", "init", join(sandbox, "real"), "--model-map", "anthropic/claude-sonnet-4-5"]);
+  r = pp(["--json", "init", "--no-watchdog", join(sandbox, "real"), "--model-map", "anthropic/claude-sonnet-4-5"]);
   expectThat(r.status === 0 && r.json?.data?.auth?.[0]?.status === "ready", "init runs pi auth check", r);
   r = pp(["--json", "status"], join(sandbox, "real"));
   expectThat(r.status === 0 && r.json?.data?.running === false && r.json?.data?.coordinator === "down", "status", r);
