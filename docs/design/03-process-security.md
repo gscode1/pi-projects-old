@@ -99,7 +99,7 @@ the bash env is an allowlist, §2.1.) `bash_env_passthrough` keys (§2.1) go to 
   `forceSystemPrompt` on every run); the fence itself is guidance-level [S10/S11].
 - **Prompt assembly (D88).** projectd builds every text of `welcome.sections` (04 §2): `role_prompt` from
   `packages/projectd/prompts/` (`coordinator.md`, `thread-code.md` or `thread-readonly.md`, then `shared.md`, inlined
-  into the bundle), `project_instructions` (the pinned `instructions.md`: the last confirmed text, a change on disk is unused until `pp instructions confirm`, D202), `project_memory` (§6.2) and
+  into the bundle), `project_instructions` (the pinned `instructions.md`: the last confirmed text, a change on disk is unused until `pp instructions confirm`, D202; one projectd line names an unconfirmed change by hash prefix, D212), `project_memory` (§6.2) and
   `repo_context`. The package (`pi-package/src/prompt.ts`) replaces pi's preamble with the role prompt
   (`customPrompt`) and adds the other three as the fenced sections `project-instructions`, `project-memory` and
   `repo-context`, in that (precedence) order; an empty one is left out. `run_stamp` records `role_prompt_hash`

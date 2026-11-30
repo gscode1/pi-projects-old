@@ -12,16 +12,28 @@ export * from "./role.ts";
 export interface SectionInputs {
   /** The pinned `instructions.md` text (PRD §3.5); empty when there is none. */
   instructions: string;
+  /** Hash of an unconfirmed on-disk change (`pinnedInstructions().pending_hash`); null when there is none. */
+  instructionsPending?: string | null;
   memory: readonly MemoryLine[];
   /** `readRepoContext(...)` for the child's cwd. */
   repoContext: string;
   nowMs: number;
 }
 
+/**
+ * The pinned text, plus one projectd line when a newer file awaits `pp instructions confirm` (D212). The line carries
+ * the hash prefix only, never the pending text, so an unconfirmed edit cannot reach a prompt through it.
+ */
+export function renderInstructions(text: string, pending: string | null | undefined): string {
+  if (pending == null) return text;
+  const note = `[projectd: instructions.md changed on disk (${pending.slice(0, 12)}) and is not confirmed; the text above is the confirmed version.]`;
+  return text.trim() === "" ? note : `${text.trimEnd()}\n\n${note}`;
+}
+
 export function welcomeSections(role: ToolRole, i: SectionInputs): WelcomePayload["sections"] {
   return {
     role_prompt: rolePrompt(role).text,
-    project_instructions: i.instructions,
+    project_instructions: renderInstructions(i.instructions, i.instructionsPending),
     project_memory: renderMemory(i.memory, i.nowMs),
     repo_context: i.repoContext,
   };

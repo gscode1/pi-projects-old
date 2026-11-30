@@ -4,9 +4,12 @@
 // then K6 rotation, only unacked ids redelivered); a provider error stop is K8, not a failure (D64).
 
 import { error, slow, type Step, terminal, text, tool } from "@pp/faux/script";
-import { readdirSync, readFileSync } from "node:fs";
+import { readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
+import { sha256Hex } from "../src/canonical.ts";
+import { promptStamp } from "../src/prompts/index.ts";
+import { readRunStamp } from "../src/trace/stamp.ts";
 import { type CoordHarness, startCoordinator } from "./coord-harness.ts";
 
 const reply = (id: string, ids: string | string[] = "$delivered", t = `answer ${id}`): Step =>
@@ -80,6 +83,29 @@ describe("coordinator: operator message → acked reply", () => {
       // One reply acks both queued messages.
       expect(h.event(b).ack_op_id).toBe(h.event(c).ack_op_id);
       expect(h.posts().filter((p) => p.author === "coordinator")).toHaveLength(2);
+    },
+  );
+});
+
+describe("coordinator: run stamp (04 §7.3, D213)", () => {
+  it(
+    "K2 records run_stamp with the pinned instructions hash and the coordinator prompt hashes",
+    { timeout: 60_000 },
+    async () => {
+      const h = await startCoordinator({ steps: [reply("r0")] });
+      const text = "Answer in English.\n";
+      writeFileSync(h.project.paths.instructions, text);
+      const ev = h.send("hello");
+      await h.until(() => h.event(ev).status === "acked" && h.state() === "idle", "reply");
+      const stamps = h.audit("run_stamp");
+      expect(stamps).toHaveLength(1);
+      const stamp = readRunStamp(h.db, stamps[0]?.subject ?? "");
+      expect(stamp).toMatchObject({
+        instructions_hash: sha256Hex(text),
+        role_prompt_hash: promptStamp("coordinator").rolePromptHash,
+        prompt_hashes: promptStamp("coordinator").promptHashes,
+      });
+      expect(stamp?.model).not.toBe("");
     },
   );
 });
