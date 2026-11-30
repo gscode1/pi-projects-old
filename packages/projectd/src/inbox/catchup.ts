@@ -50,11 +50,13 @@ export function catchUpSummary(db: Db, nowMs: number): string | null {
     .all() as { id: string; question: string; created_at: number; seq: number | null }[];
   if (cards.length > 0) {
     out.push("Open decisions:");
+    const perThread = new Map<number, number>();
+    for (const c of cards) if (c.seq !== null) perThread.set(c.seq, (perThread.get(c.seq) ?? 0) + 1);
     for (const c of cards) {
       const who = c.seq === null ? "blocks nothing" : `t${c.seq} waits`;
-      out.push(
-        `- ${c.id} (${who}, ${ago(nowMs - c.created_at)}): ${oneLine(c.question)}  [pp decide ${c.id} <option>]`,
-      );
+      // D288: the thread names its card unless it has several open; then the id does.
+      const ref = c.seq !== null && perThread.get(c.seq) === 1 ? `t${c.seq}` : c.id;
+      out.push(`- ${c.id} (${who}, ${ago(nowMs - c.created_at)}): ${oneLine(c.question)}  [pp decide ${ref} <option>]`);
     }
   }
 

@@ -6,7 +6,7 @@
 
 import { randomUUID } from "node:crypto";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
-import { decide, type OperatorClient, pullFromCursor } from "@pp/cli/client";
+import { decide, namesCard, type OperatorClient, pullFromCursor } from "@pp/cli/client";
 import { PpError, THREAD_STATES } from "@pp/protocol";
 import type { MessageView, StatusView, ThreadView } from "@pp/protocol";
 import { truncateToWidth } from "@earendil-works/pi-tui";
@@ -490,18 +490,29 @@ export function createOperator<P extends { id: string }>(pi: ExtensionAPI, deps:
   });
 
   pi.registerCommand("pp-decide", {
-    description: "/pp-decide <card> <option> [text] answers a decision card (option: its number or its label)",
+    description:
+      "/pp-decide [<card>] <option> [text] answers a decision card (card: its thread or id, else the only open card; " +
+      "option: its number or its label)",
     handler: async (args, ctx) => {
       rememberCtx(ctx);
-      const m = /^(\S+)\s+(\S+)(?:\s+([\s\S]+))?$/.exec(args.trim());
-      if (m === null) {
-        note("usage: /pp-decide <card> <option> [text]", "error");
+      const line = args.trim();
+      if (line === "") {
+        note("usage: /pp-decide [<card>] <option> [text]", "error");
         return;
       }
-      const [, card = "", option = "", text] = m;
+      // Splits off one word; the text keeps its own spacing and lines.
+      const word = (s: string): [string, string] => {
+        const m = /^(\S+)\s*([\s\S]*)$/.exec(s);
+        return [m?.[1] ?? "", m?.[2] ?? ""];
+      };
       try {
         const p = project();
-        const res = await call(p, (c) => decide(c, card, option, text?.trim() === "" ? undefined : text?.trim()));
+        const res = await call(p, async (c) => {
+          const [first, after] = word(line);
+          const named = after !== "" && (await namesCard(c, first));
+          const [option, text] = named ? word(after) : [first, after];
+          return decide(c, named ? first : undefined, option, text === "" ? undefined : text);
+        });
         note(`${res.status}: ${res.note}`, res.status === "resolved" ? "info" : "error");
         ensurePoller();
       } catch (e) {

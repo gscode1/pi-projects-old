@@ -4,7 +4,7 @@
 
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
-import { decide, resolveCard, resolveOption } from "@pp/cli/client";
+import { decide, namesCard, resolveCard, resolveOption, soleCard } from "@pp/cli/client";
 import { PpError } from "@pp/protocol";
 import { describe, expect, it, onTestFinished } from "vitest";
 import { createProjectdCard } from "../src/cards/create.ts";
@@ -52,6 +52,13 @@ describe("resolving what the operator typed", () => {
     { decision_id: "01JAAAAAAAAAAAAAAAAAAAAAAA", options: ["sqlite", "postgres", "Postgres replica"] },
     { decision_id: "01JABBBBBBBBBBBBBBBBBBBBBB", options: ["yes", "no"] },
   ];
+
+  it("the sole card, or a refusal listing the open ones", () => {
+    const view = cards as unknown as Parameters<typeof soleCard>[0];
+    expect(() => soleCard([])).toThrow(expect.objectContaining({ code: "E_NOT_FOUND" }));
+    expect(soleCard(view.slice(0, 1)).decision_id).toBe("01JAAAAAAAAAAAAAAAAAAAAAAA");
+    expect(() => soleCard(view)).toThrow(/2 open cards/);
+  });
 
   it("a card by full id or unique prefix, any case", () => {
     const view = cards as unknown as Parameters<typeof resolveCard>[0];
@@ -119,6 +126,53 @@ describe("decide over the operator socket", () => {
     const ev = x.s.db.prepare("SELECT payload FROM events WHERE kind = 'decision_answer'").get() as { payload: string };
     expect(JSON.parse(ev.payload)).toMatchObject({ option: 1, text: "focus on the parser only" });
     expect(x.s.db.prepare("SELECT state FROM threads WHERE id = ?").get(t.threadId)).toEqual({ state: "ready" });
+  });
+
+  it("D288: a thread names its sole open card; the card post says so; a loser by thread is told when", async () => {
+    const x = await rig();
+    const t = x.s.thread(1);
+    x.s.db
+      .prepare("UPDATE threads SET state = 'waiting_operator', state_cause = 'deadline' WHERE id = ?")
+      .run(t.threadId);
+    const id = x.s.txns.tx("decision", (db) =>
+      createProjectdCard(x.env, db, { threadId: t.threadId, cause: "deadline", since: 1 }),
+    ).decisionId;
+    const post = x.s.db.prepare("SELECT text FROM messages WHERE kind = 'card' AND decision_id = ?").get(id) as {
+      text: string;
+    };
+    expect(post.text).toContain(`Answer: /pp-decide ${t.threadId} <option>  (or pp decide ${t.threadId} <option>)`);
+    expect(await namesCard(x.client, t.threadId)).toBe(true);
+    expect(await namesCard(x.client, "0")).toBe(false);
+    expect(await namesCard(x.client, id.slice(0, 8))).toBe(true);
+    expect(await namesCard(x.client, "extend")).toBe(false);
+    expect(await decide(x.client, t.threadId, "extend")).toMatchObject({ status: "resolved", decision_id: id });
+    const lost = await decide(x.client, t.threadId, "0");
+    expect(lost.status).toBe("already_resolved");
+  });
+
+  it("D288: with no card named the sole open card is answered; none or several are refused with the list", async () => {
+    const x = await rig();
+    expect(await code(decide(x.client, undefined, "0"))).toBe("E_NOT_FOUND");
+    const a = x.card("first?");
+    expect(await decide(x.client, undefined, "postgres")).toMatchObject({ status: "resolved", decision_id: a });
+    x.card("second?");
+    x.card("third?");
+    await expect(decide(x.client, undefined, "0")).rejects.toThrow(/2 open cards; name one/);
+  });
+
+  it("D288: a thread with several open cards needs the id", async () => {
+    const x = await rig();
+    const t = x.s.thread(1);
+    x.s.db
+      .prepare("UPDATE threads SET state = 'waiting_operator', state_cause = 'deadline' WHERE id = ?")
+      .run(t.threadId);
+    const mk = (cause: string, since: number) =>
+      x.s.txns.tx("decision", (db) => createProjectdCard(x.env, db, { threadId: t.threadId, cause, since })).decisionId;
+    const a = mk("deadline", 1);
+    mk("thread_cost", 2);
+    await expect(decide(x.client, t.threadId, "0")).rejects.toThrow(new RegExp(`has 2 open cards; name one by id`));
+    expect(await decide(x.client, a, "0")).toMatchObject({ status: "resolved", decision_id: a });
+    expect(await decide(x.client, t.threadId, "0")).toMatchObject({ status: "resolved" });
   });
 
   it("an unknown card is E_NOT_FOUND", async () => {

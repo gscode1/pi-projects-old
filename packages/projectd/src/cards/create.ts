@@ -23,11 +23,18 @@ export interface NewCard {
   ticketIds: readonly string[];
 }
 
-/** The operator's view of a card: question, numbered options, the reason and how to answer. */
+/**
+ * The operator's view of a card: question, numbered options, the reason and how to answer. The answer hint names the
+ * thread (D288: `pp decide t3 1`); a card without a thread (only from before D287) is named by its id.
+ */
 export function renderCard(id: string, c: Omit<NewCard, "opId" | "ticketIds">): string {
   const head = c.threadId === null ? `Decision ${id}` : `Decision ${id} (${c.threadId})`;
   const lines = c.options.map((o, i) => `  [${i}] ${o}${i === c.recommended ? "  (recommended)" : ""}`);
-  return [`${head}: ${c.question}`, ...lines, `Why: ${c.reason}`, `Answer: pp decide ${id} <option>`].join("\n");
+  const answer =
+    c.threadId === null
+      ? `Answer: pp decide ${id} <option>`
+      : `Answer: /pp-decide ${c.threadId} <option>  (or pp decide ${c.threadId} <option>)`;
+  return [`${head}: ${c.question}`, ...lines, `Why: ${c.reason}`, answer].join("\n");
 }
 
 /** Transaction body: inserts the card and its post; returns the decision id. */
