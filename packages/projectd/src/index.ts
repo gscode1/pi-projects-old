@@ -31,6 +31,7 @@ export * from "./ops/identity.ts";
 export * from "./ops/operations.ts";
 export * from "./prompts/index.ts";
 export * from "./opsock/index.ts";
+export * from "./opverbs/index.ts";
 export * from "./store/layout.ts";
 export * from "./startup.ts";
 export * from "./version.ts";

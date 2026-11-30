@@ -127,6 +127,27 @@ for (const make of [localHarness, fakeHarness]) {
       expect(h.branchTip(intent.branch)).toBe(intent.baseSha);
     });
 
+    it("diffStat counts what a snapshot adds over the base, and nothing for the base itself (D194)", async () => {
+      const h = make();
+      const { intent } = await prepared(h);
+      h.write(intent.path, "a.txt", 10);
+      h.write(intent.path, "b.txt", 20);
+      const { snapshotSha } = await h.provider.snapshot({ ...intent, maxFiles: 10, maxBytes: BIG }, "op-snap");
+      if (snapshotSha === undefined) throw new Error("no snapshot");
+      const stat = await h.provider.diffStat({ baseSha: intent.baseSha, sha: snapshotSha });
+      expect(stat.files).toBe(2);
+      expect(stat.insertions).toBeGreaterThanOrEqual(2);
+      expect(stat.deletions).toBe(0);
+      expect(stat.text).toContain("a.txt");
+      expect(stat.text).toContain("b.txt");
+      expect(await h.provider.diffStat({ baseSha: intent.baseSha, sha: intent.baseSha })).toEqual({
+        files: 0,
+        insertions: 0,
+        deletions: 0,
+        text: "",
+      });
+    });
+
     it("push is a plain push of the recorded sha; the probe reads the remote", async () => {
       const h = make();
       const { intent } = await prepared(h);

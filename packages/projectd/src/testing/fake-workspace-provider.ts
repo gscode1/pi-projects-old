@@ -7,6 +7,8 @@ import type { ThreadType } from "../host/types.ts";
 import { hasOpTrailer, opTrailer, worktreeNames } from "../workspace/names.ts";
 import type {
   CreateIntent,
+  DiffStatQuery,
+  DiffStatResult,
   ProbeOp,
   ProbeResult,
   PushIntent,
@@ -23,6 +25,8 @@ testModule("__pp_test_sentinel__ fake-workspace-provider");
 interface FakeCommit {
   parent: string | null;
   message: string;
+  /** Files this commit changes (a snapshot: the worktree's dirty files), each counted as one inserted line. */
+  files?: string[];
 }
 
 interface FakeWorktree {
@@ -33,7 +37,7 @@ interface FakeWorktree {
   partial: boolean;
 }
 
-export type FakeWorkspaceMethod = "inspect" | "prepare" | "snapshot" | "push" | "cleanup" | "probe";
+export type FakeWorkspaceMethod = "inspect" | "prepare" | "snapshot" | "push" | "cleanup" | "probe" | "diffStat";
 
 export interface FakeWorkspaceCall {
   method: FakeWorkspaceMethod;
@@ -138,10 +142,32 @@ export class FakeWorkspaceProvider implements WorkspaceProvider {
       if (files === 0) return { headSha: head };
       const bytes = [...wt.dirty.values()].reduce((a, b) => a + b, 0);
       if (files > intent.maxFiles || bytes > intent.maxBytes) return { headSha: head, skipped: { files, bytes } };
-      const sha = this.commit(head, `pi-projects snapshot of ${intent.threadId}\n\n${opTrailer(opId)}\n`);
+      const sha = this.commit(head, `pi-projects snapshot of ${intent.threadId}\n\n${opTrailer(opId)}\n`, [
+        ...wt.dirty.keys(),
+      ]);
       this.branches.set(wt.branch, sha);
       wt.dirty.clear();
       return { headSha: head, snapshotSha: sha };
+    });
+  }
+
+  diffStat(q: DiffStatQuery): Promise<DiffStatResult> {
+    return this.call({ method: "diffStat" }, () => {
+      const files = new Set<string>();
+      for (
+        let cur: string | null = q.sha;
+        cur !== null && cur !== q.baseSha;
+        cur = this.commits.get(cur)?.parent ?? null
+      ) {
+        for (const f of this.commits.get(cur)?.files ?? []) files.add(f);
+      }
+      const names = [...files].sort();
+      return {
+        files: names.length,
+        insertions: names.length,
+        deletions: 0,
+        text: names.map((f) => ` ${f} | 1 +`).join("\n"),
+      };
     });
   }
 
@@ -193,9 +219,9 @@ export class FakeWorkspaceProvider implements WorkspaceProvider {
     return wt !== undefined && !wt.partial && wt.branch === intent.branch && wt.dirty.size === 0 ? "done" : "not_done";
   }
 
-  private commit(parent: string | null, message: string): string {
+  private commit(parent: string | null, message: string, files?: string[]): string {
     const sha = (++this.seq).toString(16).padStart(40, "0");
-    this.commits.set(sha, { parent, message });
+    this.commits.set(sha, { parent, message, ...(files === undefined ? {} : { files }) });
     return sha;
   }
 

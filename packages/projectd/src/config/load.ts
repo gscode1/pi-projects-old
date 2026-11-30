@@ -37,12 +37,22 @@ export interface ConfigInputs {
 }
 
 export class EffectiveConfig {
-  private readonly values: ReadonlyMap<string, ConfigValue>;
-  private readonly sources: ReadonlyMap<string, ConfigSource>;
+  private values: ReadonlyMap<string, ConfigValue>;
+  private sources: ReadonlyMap<string, ConfigSource>;
 
   constructor(values: ReadonlyMap<string, ConfigValue>, sources: ReadonlyMap<string, ConfigSource>) {
     this.values = values;
     this.sources = sources;
+  }
+
+  /**
+   * `pp config set` and `reload` (D196): every holder of this object sees the new values at its next read, which is
+   * what the `live` and `spawn` reload classes of 04 §6 mean. A `restart` key changes here but not in the component
+   * that read it at startup.
+   */
+  replaceWith(next: EffectiveConfig): void {
+    this.values = next.values;
+    this.sources = next.sources;
   }
 
   get(key: string): ConfigValue | undefined {

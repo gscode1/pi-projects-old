@@ -10,8 +10,7 @@ import {
   type WorkspaceView,
 } from "@pp/protocol";
 import type { Db } from "../../store/db.ts";
-import { sysScope } from "../../ops/operations.ts";
-import { workspaceRow } from "../../workspace/rows.ts";
+import { snapshotSkipped, workspaceRow } from "../../workspace/rows.ts";
 import type { ThreadToolsEnv } from "./env.ts";
 
 interface ThreadDbRow {
@@ -145,16 +144,7 @@ function workspaceView(db: Db, t: ThreadDbRow): WorkspaceView {
     const kind = t.type === "readonly" ? "none" : vcs === "git" ? "worktree" : "shared";
     return { kind, status: "creating", base_dirty: false };
   }
-  const snap = db
-    .prepare(
-      `SELECT result FROM operations WHERE scope = ? AND tool = 'worktree_snapshot' AND status = 'done'
-       ORDER BY completed_at DESC, id DESC LIMIT 1`,
-    )
-    .get(sysScope("worktree_snapshot", t.id)) as { result: string | null } | undefined;
-  const skipped =
-    snap?.result == null
-      ? undefined
-      : (JSON.parse(snap.result) as { skipped?: { files: number; bytes: number } }).skipped;
+  const skipped = snapshotSkipped(db, t.id);
   return {
     kind: row.kind,
     status: row.status,
@@ -168,27 +158,56 @@ function workspaceView(db: Db, t: ThreadDbRow): WorkspaceView {
   };
 }
 
-export function threadRead(env: ThreadToolsEnv, raw: Readonly<Record<string, unknown>>): unknown {
-  const args = raw as ToolArgs<"thread_read">;
-  const t = env.db.prepare(`${THREAD_SELECT} WHERE t.id = ?`).get(args.thread_id) as ThreadDbRow | undefined;
-  if (t === undefined) throw new PpError("E_NOT_FOUND", `no thread ${args.thread_id}`);
+/** One thread with its reports, open obligations and workspace; `undefined` for an unknown id. */
+export function readThread(
+  db: Db,
+  threadId: string,
+  reportsLimit: number,
+):
+  | {
+      thread: ThreadView;
+      reports: ReportView[];
+      obligations: ObligationView[];
+      workspace: WorkspaceView;
+      brief: string;
+    }
+  | undefined {
+  const t = db.prepare(`${THREAD_SELECT} WHERE t.id = ?`).get(threadId) as ThreadDbRow | undefined;
+  if (t === undefined) return undefined;
   return {
     thread: threadView(t),
-    reports: reports(env.db, t.id, args.reports ?? 3),
-    obligations: obligations(env.db, t.id),
-    workspace: workspaceView(env.db, t),
+    reports: reports(db, t.id, reportsLimit),
+    obligations: obligations(db, t.id),
+    workspace: workspaceView(db, t),
+    brief: t.brief,
+  };
+}
+
+/** Newest first (`seq` descending), optionally only the given states. */
+export function listThreads(db: Db, states: readonly string[], limit: number): ThreadView[] {
+  const where = states.length === 0 ? "" : ` WHERE t.state IN (${states.map(() => "?").join(", ")})`;
+  const rows = db
+    .prepare(`${THREAD_SELECT}${where} ORDER BY t.seq DESC LIMIT ?`)
+    .all(...states, limit) as ThreadDbRow[];
+  return rows.map(threadView);
+}
+
+export function threadRead(env: ThreadToolsEnv, raw: Readonly<Record<string, unknown>>): unknown {
+  const args = raw as ToolArgs<"thread_read">;
+  const r = readThread(env.db, args.thread_id, args.reports ?? 3);
+  if (r === undefined) throw new PpError("E_NOT_FOUND", `no thread ${args.thread_id}`);
+  return {
+    thread: r.thread,
+    reports: r.reports,
+    obligations: r.obligations,
+    workspace: r.workspace,
     // The brief is the thread's own instructions, so only on request (D117).
-    ...(args.include_brief === true ? { brief: t.brief } : {}),
+    ...(args.include_brief === true ? { brief: r.brief } : {}),
     replayed: false,
   };
 }
 
 export function threadList(env: ThreadToolsEnv, raw: Readonly<Record<string, unknown>>): unknown {
   const args = raw as ToolArgs<"thread_list">;
-  const states = args.states ?? [];
-  const where = states.length === 0 ? "" : ` WHERE t.state IN (${states.map(() => "?").join(", ")})`;
-  const rows = env.db
-    .prepare(`${THREAD_SELECT}${where} ORDER BY t.seq DESC LIMIT ?`)
-    .all(...states, args.limit ?? 30) as ThreadDbRow[];
-  return { threads: rows.map(threadView), replayed: false };
+  return { threads: listThreads(env.db, args.states ?? [], args.limit ?? 30), replayed: false };
 }

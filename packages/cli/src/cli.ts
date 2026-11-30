@@ -22,10 +22,12 @@ export interface Io {
   err(text: string): void;
   /** Whether stdout is a terminal (for `--color auto`). */
   isTTY?: boolean;
+  /** One yes/no question to the operator (see `Ctx.confirm`); without it every question is answered no. */
+  confirm?(question: string): Promise<boolean>;
 }
 
 interface Global {
-  ctx: Omit<Ctx, "out" | "err" | "warn" | "color">;
+  ctx: Omit<Ctx, "out" | "err" | "warn" | "color" | "confirm">;
   color: "auto" | "always" | "never";
   rest: string[];
   help: boolean;
@@ -98,6 +100,7 @@ export async function run(argv: readonly string[], env: Ctx["env"], cwd: string,
     }
     const ctx: Ctx = {
       ...g.ctx,
+      confirm: io.confirm?.bind(io) ?? (() => Promise.resolve(false)),
       // A (ro) verb cannot start projectd, whatever its code does.
       noStart: g.ctx.noStart || cmd.readOnly === true,
       color: colorOn(g.color, env, io.isTTY === true),
@@ -108,6 +111,7 @@ export async function run(argv: readonly string[], env: Ctx["env"], cwd: string,
       },
     };
     const res = await cmd.run(ctx, args);
+    if (res.streamed === true) return res.exit ?? EXIT.ok;
     if (json) io.out(JSON.stringify({ ok: true, data: res.data }));
     else for (const l of res.lines) io.out(l);
     return res.exit ?? EXIT.ok;

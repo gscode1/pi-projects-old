@@ -15,9 +15,10 @@ import { postOperator } from "../inbox/posts.ts";
 import { type Operations, sysScope } from "../ops/operations.ts";
 import type { Db } from "../store/db.ts";
 import type { TxnOp, Txns } from "../store/txn.ts";
-import { hasOpenRun, releaseShared, retentionDue, workspaceRow } from "./rows.ts";
+import { hasOpenRun, releaseShared, retentionDue, snapshotSkipped, type WorkspaceRow, workspaceRow } from "./rows.ts";
 import type {
   CreateIntent,
+  DiffStatResult,
   ProbeKind,
   PushIntent,
   RemoveIntent,
@@ -57,6 +58,15 @@ export interface WorkspaceServiceDeps {
 }
 
 export type DeliverOutcome = { pushedSha: string; replayed: boolean } | { pushError: string };
+
+export interface DeliverPreview {
+  branch: string;
+  baseSha: string;
+  sha: string;
+  diff: DiffStatResult;
+  skipped?: { files: number; bytes: number };
+  pushedSha?: string;
+}
 
 export interface ReconcileSummary {
   done: number;
@@ -198,20 +208,11 @@ export class WorkspaceService {
     threadId: string,
     opts: { remote: string; sha?: string; actor?: "projectd" | "operator"; notify?: boolean },
   ): Promise<DeliverOutcome> {
-    const db = this.d.db;
-    const thread = db.prepare(`SELECT state FROM threads WHERE id = ?`).get(threadId) as { state: string } | undefined;
-    if (thread === undefined) throw new PpError("E_NOT_FOUND", `no thread ${threadId}`);
-    const row = workspaceRow(db, threadId);
-    if (row === undefined || row.kind !== "worktree" || row.branch === null) {
-      throw new PpError("E_NOT_ALLOWED", `${threadId} has no worktree branch; shared and none workspaces never push`);
-    }
-    if (thread.state !== "done" && thread.state !== "closed") {
-      throw new PpError("E_STATE", `${threadId} is ${thread.state}; only done or closed threads are delivered`);
-    }
-    if (opts.remote === "none") throw new PpError("E_NOT_ALLOWED", "workspace.push_remote is none");
+    const { row } = this.deliverable(threadId, opts.remote);
+    const branch = row.branch ?? "";
     const sha = opts.sha ?? row.snapshot_sha ?? row.head_sha;
     if (sha === null) throw new PpError("E_STATE", `${threadId} has no recorded deliverable yet`);
-    const intent: PushIntent = { threadId, remote: opts.remote, branch: row.branch, sha };
+    const intent: PushIntent = { threadId, remote: opts.remote, branch, sha };
     let effectError: string | undefined;
     try {
       const out = await this.d.ops.runExternal(
@@ -248,6 +249,43 @@ export class WorkspaceService {
       );
       return { pushError: error };
     }
+  }
+
+  /** The preconditions of a push (D39): a `done` or `closed` thread with a `worktree` branch and a real remote. */
+  private deliverable(threadId: string, remote: string): { row: WorkspaceRow } {
+    const db = this.d.db;
+    const thread = db.prepare(`SELECT state FROM threads WHERE id = ?`).get(threadId) as { state: string } | undefined;
+    if (thread === undefined) throw new PpError("E_NOT_FOUND", `no thread ${threadId}`);
+    const row = workspaceRow(db, threadId);
+    if (row === undefined || row.kind !== "worktree" || row.branch === null) {
+      throw new PpError("E_NOT_ALLOWED", `${threadId} has no worktree branch; shared and none workspaces never push`);
+    }
+    if (thread.state !== "done" && thread.state !== "closed") {
+      throw new PpError("E_STATE", `${threadId} is ${thread.state}; only done or closed threads are delivered`);
+    }
+    if (remote === "none") throw new PpError("E_NOT_ALLOWED", "workspace.push_remote is none");
+    return { row };
+  }
+
+  /**
+   * What `pp deliver` shows before it asks (D194): the branch, the sha a push would send, its diff stat against the
+   * base, and the uncommitted files the snapshot cap left out. Reads only.
+   */
+  async preview(threadId: string, remote: string): Promise<DeliverPreview> {
+    const { row } = this.deliverable(threadId, remote);
+    const sha = row.snapshot_sha ?? row.head_sha;
+    if (sha === null || row.base_sha === null)
+      throw new PpError("E_STATE", `${threadId} has no recorded deliverable yet`);
+    const diff = await this.d.provider.diffStat({ baseSha: row.base_sha, sha });
+    const skipped = snapshotSkipped(this.d.db, threadId);
+    return {
+      branch: row.branch ?? "",
+      baseSha: row.base_sha,
+      sha,
+      diff,
+      ...(skipped === undefined ? {} : { skipped }),
+      ...(row.pushed_sha === null ? {} : { pushedSha: row.pushed_sha }),
+    };
   }
 
   /**

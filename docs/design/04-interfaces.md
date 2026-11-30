@@ -243,20 +243,20 @@ authoritative; a remote host would add partition handling, D24).
 | `status` | `{}` | `StatusView` (§1.3): project mode/state, coordinator state, threads by state, open cards, unseen count, cost 24 h, faults, failing push, `uncertain` ops, unkillable runs | — |
 | `message.send` | `{text ≤ 8000, client_msg_id}` | `{message_id, event_id, duplicate}`; stored as `messages(channel='cli', external_id=client_msg_id)` (02 §1.1 dedupe) | ancestry |
 | `replies.pull` | `{cursor?, limit? ≤ 200 (100), wait_ms? ≤ 25000 (0), mark_seen? (false)}` | `{items: MessageView[], cursor, unseen}` | ancestry (D90) |
-| `threads.list` / `thread.get` | `{states?, limit}` / `{thread_id, reports?}` | `{threads: ThreadView[]}` / `{thread: ThreadView, reports: ReportView[], obligations: ObligationView[], workspace: WorkspaceView}` | — |
-| `thread.cancel` / `.close` / `.restart` | `{thread_id, delete_branch?}` | `{state}` (`op.thread_*`) | ancestry |
+| `threads.list` / `thread.get` | `{states?, limit? ≤ 1000 (100)}` / `{thread_id, reports? ≤ 20 (3)}` | `{threads: ThreadView[]}` / `{thread: ThreadView, reports: ReportView[], obligations: ObligationView[], workspace: WorkspaceView}` | — |
+| `thread.cancel` / `.close` / `.restart` | `{thread_id}` / `{thread_id, delete_branch?}` / `{thread_id}` | `{thread_id, state, branch?}` (T24, T27, T26 as the operator, D195; `restart` only for a `failed` thread) | ancestry |
 | `attach.open` | `{thread_id}` | streams `evt attach.state{thread_id, state}`, then `evt attach.output{text}` (sanitized in projectd, 03 §5; D186, D187); `res {state}` on detach or when the thread ends; terminal thread → `E_STATE` with `details.state` (D188) | — |
 | `attach.input` | `{thread_id, text ≤ 8000}` | `{event_id, thread_state}` (`op.attach_input`, D12, D188); terminal thread → `E_STATE` | ancestry |
 | `decisions.list` / `decision.answer` | `{status?}` / `{decision_id, option: 0..4, text?}` (`text` for a re-brief or answer-by-text option, 01 §1.6) | `{decisions: DecisionView[]}` / `{status: resolved \| already_resolved \| cancelled, note}` ("already answered at T" etc., D121) | answer: ancestry |
 | `memory.get` / `.set` / `.delete` | `{keys?}` / `{key, value, expected_revision, expires_at?}` / `{key, expected_revision}` | rows / `{revision}` | set/delete: ancestry (any key; reserved prefixes only here, D3) |
 | `instructions.show` / `.confirm` | `{}` / `{hash}` | text + hashes / `{confirmed_at}` (`messages(kind='command')` row referenced by `instruction_versions`) | confirm: ancestry |
-| `config.get` / `.set` / `.reload` | `{key?, defaults?}` / `{key, value, expected_revision}` / `{}` | effective values with source / `{revision, reload}` | set: ancestry |
+| `config.get` / `.set` / `.reload` | `{key?, defaults?}` / `{key, value, expected_revision}` / `{}` | `{entries: {key, value, source, reload, revision}[]}` / `{key, revision, reload}` / `{changed: string[], reload}` (`reload` = the strictest class among the keys, D196; invalid → `E_CONFIG`, old config kept) | set, reload: ancestry |
 | `op.resolve` | `{op_id, outcome: "done"\|"not_done"}` | `{status}` (02 §1.5) | ancestry |
-| `run.forget` | `{run_id, reason}` | `{run_state: "ended"}` (D40, §5) | ancestry (`pp` confirms interactively first, D32) |
-| `deliver.preview` / `deliver` | `{thread_id}` / `{thread_id, remote?, snapshot_sha}` | `{branch, diff_stat, snapshot_sha, snapshot_skipped?}` / `{branch, pushed_sha}` (D39, §5; `done` or `closed` code threads whose branch exists) | ancestry |
-| `logs.tail` | `{since?, level?, follow, filter?}` | streams `evt log` | — |
+| `run.forget` | `{run_id, reason, dry_run?}` | `{run_id, run_state: "ended", thread_id?}`; a dry run answers `run_state: "ending", dry_run: true` and changes nothing (D40, D194, §5) | ancestry (`pp` checks with a dry run, then confirms interactively, D32) |
+| `deliver.preview` / `deliver` | `{thread_id, remote?}` / `{thread_id, remote?, snapshot_sha}` | `{thread_id, branch, remote, base_sha, snapshot_sha, diff_stat: {files, insertions, deletions, text}, snapshot_skipped?: {files, bytes}, pushed_sha?}` / `{thread_id, branch, remote, pushed_sha, replayed}` (D39, D194, §5; `done` or `closed` code threads whose branch exists; a deliverable that moved since the preview is `E_CONFLICT`; `remote` defaults to `workspace.push_remote`, unset → `E_NOT_ALLOWED`) | deliver: ancestry |
+| `logs.tail` | `{since? (wall ms), level?, follow, limit? ≤ 10000 (100), filter?: {thread_id?, run_id?}, child?: <run id>}` | streams `evt log` (a log record, or `{line}` for a child's stderr), then `{records}` (D197) | — |
 | `doctor` | `{}` | checks (§5) | — |
-| `trace.export` / `stats` | §8.3 / `{since, until}` | streams `evt trace` / metrics object | — |
+| `trace.export` / `stats` | `{run_id?, thread_id?, since?}` (§8.3) / `{since, until}` | streams `evt trace {record}`, then `{records}` / metrics object | — |
 | `daemon.stop` | `{}` | `{stopping: true}` then clean shutdown (§7.4) | ancestry |
 
 - **Cursor pull (D26):** `cursor` is the opaque string `"m:<message ULID>"` of the last item returned. projectd is the
@@ -349,20 +349,20 @@ Grammar: `pp [global flags] <command> [args]`. Global flags: `--project <id|path
 | `pp inbox` | `[--all] [--no-mark]` | pull unseen posts once |
 | `pp attach` | `<thread>` | live sanitized output; typed lines → `attach.input` (D12); refuses terminal threads with the state (exit 5); Ctrl-C detaches (130) (D189) |
 | `pp status` | `[--unseen]` (ro) | `--unseen` prints only the count (shell-prompt hook) |
-| `pp threads` | `[--state <s>…] [--all]` (ro) | default: non-closed |
-| `pp thread` | `show <t> \| cancel <t> \| close <t> [--delete-branch] \| restart <t>` | `restart` per T26 |
+| `pp threads` | `[--state <s>…] [--all]` (ro) | default: non-closed, newest first; a table (id, state(cause), type, cost, since, title) |
+| `pp thread` | `show <t> \| cancel <t> \| close <t> [--delete-branch] \| restart <t>` | `<t>` is `t3` or `3`; `restart` per T26, `failed` threads only (D195) |
 | `pp decide` | `[<card> <option>] [--text <t>]` | no args: list open cards; option = index, label or unique label prefix, card = id or unique prefix (D191); `--text` carries the re-brief text of a projectd card (01 §1.6, D66); never prompts (headless over `ssh` without `-t`); a call that loses the race prints the note and exits 5 (D192) |
 | `pp memory` | `get [<key>…] \| list \| set <key> <value> [--expires <dur>] \| delete <key>` | `expected_revision` fetched and sent by `pp` |
 | `pp instructions` | `show \| edit \| confirm` | `edit` opens `$EDITOR` on a temp copy, then writes and confirms |
-| `pp deliver` | `<thread> [--remote <r>] [--yes]` | D39: prints the diff stat of `pp/<id>-<slug>` against its base, warns "snapshot skipped: N uncommitted files not included" when the cap skipped it, and asks before a plain push of a `done` code thread, or a `closed` one whose branch exists (`--yes` skips the question); scope `sys:deliver:<tid>:<sha>`; the only retry path for a failed push (Fable FB25) |
-| `pp run forget` | `<run> --reason <text> [--yes]` | D40: only `run_state=ending` + `proc_status=unkillable`; asks to confirm (D32 as reversed; `--yes` skips); one txn: `run_state='ended'` (slot), audit `run_forget`; `child_pgids` rows stay `unkillable` for `pp doctor` |
+| `pp deliver` | `<thread> [--remote <r>] [--yes]` | D39, D194: prints the diff stat of `pp/<id>-<slug>` against its base, warns "snapshot skipped: N uncommitted files not included" when the cap skipped it, and asks before a plain push of a `done` code thread, or a `closed` one whose branch exists (the question is asked without a TTY too; `--yes` skips it; declined or no answer → exit 1 `E_DECLINED`); scope `sys:deliver:<tid>:<sha>`; already pushed at this sha → says so and asks nothing; the only retry path for a failed push (Fable FB25) |
+| `pp run forget` | `<run> --reason <text> [--yes]` | D40, D194: only `run_state=ending` + `proc_status=unkillable` (checked by a dry run before asking); asks to confirm (D32 as reversed; `--yes` skips); one txn: `run_state='ended'` (slot), audit `run_forget`; `child_pgids` rows stay `unkillable` for `pp doctor` |
 | `pp op resolve` | `<op> --done \| --not-done` | 02 §1.5 |
-| `pp logs` | `[-f] [--level <l>] [--thread <t>] [--run <r>] [--since <dur>] [--child <run>]` (ro) | §7.2 |
+| `pp logs` | `[-f] [--level <l>] [--thread <t>] [--run <r>] [--since <dur>] [--child <run>]` (ro) | §7.2, D197; a stream; without projectd it reads the log files itself; `--child` is a child's stderr, sanitized as `attach` output |
 | `pp doctor` | `[--fix-perms]` (ro) | node/pi pin/git versions, `rg`/`fd` resolve from the agent `bin` link or `PATH` (children run `--offline`, D80), build info, `pi auth check`, socket + dir modes, lock holder, watchdog unit, outbox lag, `uncertain` ops, `stale`/`unkillable`/`leaked_pgid`, orphaned worktrees, `containment=pgid_only`, `threads.ssh_agent`, notional dollars under a subscription login (D7), unpriced models without token caps, version skew |
-| `pp config` | `show [--defaults] [--source] \| get <key> \| set <key> <value> \| validate [file] \| reload \| path` | §6 |
+| `pp config` | `show [--defaults] [--source] \| get <key> \| set <key> <value> \| validate [file] \| reload \| path` | §6, D196; `show --defaults`, `validate` and `path` need no daemon; `set` takes JSON or a bare string and says when it takes effect; `validate` without a file checks the project file plus its `settings` rows |
 | `pp watchdog` | `install \| uninstall \| status \| check` | §7.4; `check` is what the timer/LaunchAgent runs |
-| `pp daemon` | `start \| stop \| restart \| status` | `stop` = clean shutdown (§7.4) |
-| `pp trace export` | `[--run <r> \| --thread <t> \| --since <dur>] [--format jsonl] [-o file]` (ro) | §8.3 |
+| `pp daemon` | `start \| stop \| restart \| status` | `stop` = clean shutdown (§7.4); `restart` = stop (if running) then start |
+| `pp trace export` | `[--run <r> \| --thread <t> \| --since <dur>] [--format jsonl] [-o file]` (ro) | §8.3, D197; JSON lines on stdout (or the file); the three filters are alternatives |
 | `pp stats` | `[--since <dur>] [--until <ts>]` (ro) | R-E12 metrics (06 §3.1) |
 | `pp eval` | `run \| compare \| report \| export` | test builds only (§8.6); release: exit 2 "test build required" |
 

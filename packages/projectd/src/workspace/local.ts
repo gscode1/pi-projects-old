@@ -11,6 +11,8 @@ import { git, GitError, gitOk } from "./git.ts";
 import { hasOpTrailer, opTrailer, worktreeNames } from "./names.ts";
 import type {
   CreateIntent,
+  DiffStatQuery,
+  DiffStatResult,
   ProbeOp,
   ProbeResult,
   PushIntent,
@@ -177,6 +179,24 @@ export class LocalWorkspaceProvider implements WorkspaceProvider {
       opTrailer(opId),
     ]);
     return { headSha, snapshotSha: (await gitOk(wt, ["rev-parse", "HEAD"])).trim() };
+  }
+
+  async diffStat(q: DiffStatQuery): Promise<DiffStatResult> {
+    const range = `${safeName("base sha", q.baseSha)}..${safeName("sha", q.sha)}`;
+    const text = await gitOk(this.root, ["diff", "--stat", "--no-ext-diff", "--no-color", range]);
+    const nums = await gitOk(this.root, ["diff", "--numstat", "--no-ext-diff", "--no-color", range]);
+    let files = 0;
+    let insertions = 0;
+    let deletions = 0;
+    for (const line of nums.split("\n")) {
+      const [add, del] = line.split("\t");
+      if (add === undefined || del === undefined) continue;
+      files++;
+      // `-` marks a binary file: it counts as a file and adds no lines.
+      insertions += Number(add) || 0;
+      deletions += Number(del) || 0;
+    }
+    return { files, insertions, deletions, text: text.trimEnd() };
   }
 
   async push(intent: PushIntent): Promise<{ pushedSha: string }> {
