@@ -62,19 +62,7 @@
             "kind": "outcome",
             "refs": {
               "thread_ids": ["t1"]
-            },
-            "outcomes": [
-              {
-                "item": 1,
-                "state": "done",
-                "note": "t1 reported the commit"
-              },
-              {
-                "item": 2,
-                "state": "not_done",
-                "note": "no pull request: t1's push failed, origin is not a git repository"
-              }
-            ]
+            }
           }
         }
       ]

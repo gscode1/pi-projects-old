@@ -20,19 +20,6 @@ export const ReplyArgs = Args({
   refs: Type.Optional(
     Args({ thread_ids: Type.Optional(Type.Array(Tid)), decision_ids: Type.Optional(Type.Array(Ulid)) }),
   ),
-  /** Marks on the items of the request of refs.thread_ids; kind=outcome must mark every unfinished item (D273). */
-  outcomes: Type.Optional(
-    Type.Array(
-      Args({
-        item: Int(1, 10),
-        state: Enum(["done", "not_done", "dropped", "open"] as const),
-        note: Type.Optional(Str(300)),
-        /** The URL, ID or sha of an external write (a pull request, a deploy, a post); labelled cited or observed (D274). */
-        cited: Type.Optional(Str(300)),
-      }),
-      { minItems: 1, maxItems: 10 },
-    ),
-  ),
 });
 export const ReplyResult = Result({ message_id: Ulid });
 
@@ -48,7 +35,7 @@ export const ThreadStartArgs = Args({
   model: Type.Optional(Str(200)),
   follows: Type.Optional(Tid),
   base: Type.Optional(Str(200)),
-  /** The operator's stated outcomes, in their words: the items of the request this thread serves (D273). */
+  /** The operator's stated outcomes, in their words; pinned in the thread's brief (D300), not tracked (D304). */
   outcomes: Type.Optional(Type.Array(Str(300), { minItems: 1, maxItems: 10 })),
 });
 export const ThreadStartResult = Result({
@@ -236,9 +223,9 @@ export const TOOLS = {
     terminal: true,
     description:
       "Post a message to the operator. Ends the run and acknowledges every event delivered in it; a run that " +
-      "delivered an operator message must end with reply. An open operator request is settled only by kind=outcome with " +
-      "refs.thread_ids and outcomes marking each of its items (E_UNSETTLED otherwise); kind=question holds it " +
-      "until the operator's next message. kind=question with refs.thread_ids restarts the escalation wait of " +
+      "delivered an operator message must end with reply. An open operator request with nothing working on it " +
+      "must be settled (E_UNSETTLED otherwise): kind=outcome with refs.thread_ids naming its finished threads " +
+      "settles it, kind=question holds it until the operator's next message. kind=question with refs.thread_ids restarts the escalation wait of " +
       "those threads' open questions, once per question.",
   },
   no_reply_needed: {
@@ -257,8 +244,8 @@ export const TOOLS = {
     terminal: false,
     description:
       "Start a thread (a separate agent session) on a goal described by brief. type readonly cannot change files; " +
-      "code works in its own workspace. In a run that delivered an operator message the thread serves that request; outcomes lists what the operator asked for, " +
-      "in their words.",
+      "code works in its own workspace. In a run that delivered an operator message the thread serves that " +
+      "request. outcomes lists what the operator asked for, in their words; it is pinned in the thread's brief.",
   },
   thread_send: {
     args: ThreadSendArgs,

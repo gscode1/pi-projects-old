@@ -167,7 +167,7 @@ export const StatusView = Type.Object({
   unkillable_runs: Count,
   /** Hash of an `instructions.md` change that is not in use until `pp instructions confirm` (D202); absent when none. */
   instructions_unconfirmed: Type.Optional(Str(64)),
-  /** Open operator requests with their item states (D273); absent when there is none. */
+  /** Open operator requests (D273, D304); absent when there is none. */
   open_requests: Type.Optional(
     Type.Array(
       Type.Object({
@@ -175,17 +175,6 @@ export const StatusView = Type.Object({
         said: Type.String(),
         since: EpochMs,
         blocked_card: Type.Optional(Str(64)),
-        items: Type.Array(
-          Type.Object({
-            n: Count,
-            text: Type.String(),
-            state: Enum(["open", "done", "not_done", "dropped"] as const),
-            note: Type.Optional(Type.String()),
-            /** D274: the cited URL/ID/sha of an external write, and "observed" only when projectd's ls-remote saw it. */
-            cited: Type.Optional(Type.String()),
-            evidence: Type.Optional(Enum(["observed", "cited"] as const)),
-          }),
-        ),
       }),
     ),
   ),

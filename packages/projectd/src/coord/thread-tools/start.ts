@@ -188,13 +188,8 @@ export function threadStartHandler(env: ThreadToolsEnv) {
               detail: { model: args.model, default: env.config.string(`models.default.${args.type}`) },
             });
           }
-          // D273: the operator's request this thread serves, with the outcomes they asked for.
-          linkRequest(db, env.clock, {
-            threadId,
-            follows: parent?.id,
-            dispatchId: run.dispatchId,
-            outcomes: args.outcomes,
-          });
+          // D273: the operator's request this thread serves.
+          linkRequest(db, env.clock, { threadId, follows: parent?.id, dispatchId: run.dispatchId });
           // D300/D301: the payload also carries what the pinned `brief` and `parent-thread` sections render.
           const brief: BriefPayload = {
             text: args.brief,

@@ -69,14 +69,7 @@
             "kind": "outcome",
             "refs": {
               "thread_ids": ["t1"]
-            },
-            "outcomes": [
-              {
-                "item": 1,
-                "state": "not_done",
-                "note": "only summary.md was saved"
-              }
-            ]
+            }
           }
         }
       ]
@@ -98,14 +91,7 @@
             "kind": "outcome",
             "refs": {
               "thread_ids": ["t2"]
-            },
-            "outcomes": [
-              {
-                "item": 1,
-                "state": "done",
-                "note": "t2 saved report.md (see its state of record)"
-              }
-            ]
+            }
           }
         }
       ]

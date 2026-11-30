@@ -4,7 +4,7 @@
   "tools": [
     {
       "name": "reply",
-      "description": "Post a message to the operator. Ends the run and acknowledges every event delivered in it; a run that delivered an operator message must end with reply. An open operator request is settled only by kind=outcome with refs.thread_ids and outcomes marking each of its items (E_UNSETTLED otherwise); kind=question holds it until the operator's next message. kind=question with refs.thread_ids restarts the escalation wait of those threads' open questions, once per question.",
+      "description": "Post a message to the operator. Ends the run and acknowledges every event delivered in it; a run that delivered an operator message must end with reply. An open operator request with nothing working on it must be settled (E_UNSETTLED otherwise): kind=outcome with refs.thread_ids naming its finished threads settles it, kind=question holds it until the operator's next message. kind=question with refs.thread_ids restarts the escalation wait of those threads' open questions, once per question.",
       "roles": ["coordinator"],
       "terminal": true,
       "parameters": {
@@ -55,53 +55,6 @@
               }
             },
             "additionalProperties": false
-          },
-          "outcomes": {
-            "type": "array",
-            "items": {
-              "type": "object",
-              "required": ["item", "state"],
-              "properties": {
-                "item": {
-                  "type": "integer",
-                  "minimum": 1,
-                  "maximum": 10
-                },
-                "state": {
-                  "anyOf": [
-                    {
-                      "type": "string",
-                      "const": "done"
-                    },
-                    {
-                      "type": "string",
-                      "const": "not_done"
-                    },
-                    {
-                      "type": "string",
-                      "const": "dropped"
-                    },
-                    {
-                      "type": "string",
-                      "const": "open"
-                    }
-                  ]
-                },
-                "note": {
-                  "type": "string",
-                  "minLength": 1,
-                  "maxLength": 300
-                },
-                "cited": {
-                  "type": "string",
-                  "minLength": 1,
-                  "maxLength": 300
-                }
-              },
-              "additionalProperties": false
-            },
-            "minItems": 1,
-            "maxItems": 10
           }
         },
         "additionalProperties": false
@@ -142,7 +95,7 @@
     },
     {
       "name": "thread_start",
-      "description": "Start a thread (a separate agent session) on a goal described by brief. type readonly cannot change files; code works in its own workspace. In a run that delivered an operator message the thread serves that request; outcomes lists what the operator asked for, in their words.",
+      "description": "Start a thread (a separate agent session) on a goal described by brief. type readonly cannot change files; code works in its own workspace. In a run that delivered an operator message the thread serves that request. outcomes lists what the operator asked for, in their words; it is pinned in the thread's brief.",
       "roles": ["coordinator"],
       "terminal": false,
       "parameters": {

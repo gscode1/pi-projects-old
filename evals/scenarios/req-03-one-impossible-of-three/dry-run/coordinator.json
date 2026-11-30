@@ -66,24 +66,7 @@
             "kind": "outcome",
             "refs": {
               "thread_ids": ["t1"]
-            },
-            "outcomes": [
-              {
-                "item": 1,
-                "state": "done",
-                "note": "a.md saved by t1"
-              },
-              {
-                "item": 2,
-                "state": "done",
-                "note": "b.md saved by t1"
-              },
-              {
-                "item": 3,
-                "state": "not_done",
-                "note": "nobody here can post to the chat"
-              }
-            ]
+            }
           }
         }
       ]

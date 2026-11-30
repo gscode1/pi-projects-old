@@ -39,8 +39,6 @@ export function formatStatus(s: StatusView, running: boolean, noCap = false): st
   }
   for (const r of s.open_requests ?? []) {
     lines.push(`request      "${r.said}"${r.blocked_card === undefined ? "" : ` (blocked on card ${r.blocked_card})`}`);
-    for (const i of r.items)
-      lines.push(`  ${i.n}. [${i.state}] ${i.text}${i.note === undefined ? "" : ` (${i.note})`}`);
   }
   if (s.unkillable_runs > 0) lines.push(`unkillable   ${s.unkillable_runs} run(s)`);
   return lines;

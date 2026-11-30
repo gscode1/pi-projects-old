@@ -19,7 +19,6 @@ const REPLY_OUTCOME = terminal(
     text: "all done",
     kind: "outcome",
     refs: { thread_ids: ["t1"] },
-    outcomes: [{ item: 1, state: "done", note: "t1 did it" }],
   },
   "r0",
 );

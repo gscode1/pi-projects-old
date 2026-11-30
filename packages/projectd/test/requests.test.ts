@@ -1,7 +1,7 @@
-// D273 (T1): operator requests, their items and the settle rule over a real store: linking and inheritance, the
-// settle predicate, `reply` marking items, and `E_UNSETTLED` at every terminal tool that would leave one unsettled.
-// D287: a `reply(kind=question)` covers a request until the operator's next message, and restarts the wait expiry of
-// the threads it names once per open ticket.
+// D273, D304 (T1): operator requests and the settle rule over a real store: linking and inheritance, the settle
+// predicate, an outcome `reply` naming finished threads settling it, and `E_UNSETTLED` at every terminal tool that
+// would leave one unsettled. D287: a `reply(kind=question)` covers a request until the operator's next message, and
+// restarts the wait expiry of the threads it names once per open ticket.
 
 import { describe, expect, it } from "vitest";
 import type { ChildRequest, RequestOutcome } from "../src/agent/channel.ts";
@@ -12,7 +12,7 @@ import { commitDispatch } from "../src/inbox/dispatch.ts";
 import { acceptOperatorMessage, createDigest, enqueueEvent } from "../src/inbox/events.ts";
 import { Operations } from "../src/ops/operations.ts";
 import { threadRecord } from "../src/requests/record.ts";
-import { applyReply, itemsOf, linkRequest, renderItems, unsettledRequests } from "../src/requests/store.ts";
+import { linkRequest, requestLines, statusRequests, unsettledRequests } from "../src/requests/store.ts";
 import { inboxStore } from "./inbox-fixture.ts";
 
 function setup(text = "fix it and create PRs") {
@@ -49,20 +49,22 @@ function setup(text = "fix it and create PRs") {
       p: { tool_call_id: `c${n}`, args, raw_args: args },
     } as ChildRequest) as RequestOutcome;
   };
-  const link = (seq: number, state: string, o: { follows?: string; outcomes?: string[] } = {}) => {
+  const link = (seq: number, state: string, o: { follows?: string } = {}) => {
     const t = s.thread(seq);
     s.db.prepare("UPDATE threads SET state = ? WHERE id = ?").run(state, t.threadId);
     return s.txns.tx("thread_start", () =>
       linkRequest(s.db, s.clock, { threadId: t.threadId, dispatchId: c.dispatchId, ...o }),
     );
   };
-  /** Ends the first dispatch so a later one can commit. */
+  /** Ends the first dispatch so a later one can commit; the tools then run in the new one. */
   const nextDispatch = (eventIds: string[]) => {
     s.db.prepare("UPDATE dispatches SET outcome = 'passed', settled_at = 1").run();
     s.settleRun(s.coordRun);
-    return s.txns.tx("dispatch", () =>
+    const next = s.txns.tx("dispatch", () =>
       commitDispatch(s.ctx, { owner: "coordinator", threadRunId: s.coordRun, mode: "initial", eventIds }),
     );
+    Object.assign(run, { dispatchId: next.dispatchId, runGen: next.runGen, scope: next.scopeEventId });
+    return next;
   };
   return { s, op: op.eventId, notice, c, call, link, nextDispatch };
 }
@@ -74,16 +76,16 @@ const status = (t: ReturnType<typeof setup>) =>
   (t.s.db.prepare("SELECT status FROM requests WHERE event_id = ?").get(t.op) as { status: string }).status;
 
 describe("request linking (D273 rule 1)", () => {
-  it("an operator message delivered with a thread_start becomes a request; the message is the default item", () => {
+  it("an operator message delivered with a thread_start becomes a request, shown in the operator's words", () => {
     const t = setup();
     expect(t.link(1, "running")).toBe(t.op);
-    expect(itemsOf(t.s.db, t.op)).toMatchObject([{ n: 1, text: "fix it and create PRs", state: "open" }]);
-  });
-
-  it("stated outcomes become the items, in the operator's words", () => {
-    const t = setup();
-    t.link(1, "running", { outcomes: ["the bug is fixed", "a PR is open"] });
-    expect(itemsOf(t.s.db, t.op).map((i) => i.text)).toEqual(["the bug is fixed", "a PR is open"]);
+    expect(status(t)).toBe("open");
+    expect(statusRequests(t.s.db)).toEqual([
+      { event_id: t.op, said: "fix it and create PRs", since: expect.any(Number) },
+    ]);
+    const row = { event_id: t.op, status: "open" as const, card_id: null, asked_msg_id: null, created_at: 0 };
+    expect(requestLines(t.s.db, row, t.s.clock.wallMs())).toContain('"fix it and create PRs"');
+    expect(requestLines(t.s.db, row, t.s.clock.wallMs())).toContain("threads: t1 (running)");
   });
 
   it("a follow-up inherits the request through follows and reopens a settled one", () => {
@@ -140,56 +142,41 @@ describe("settle predicate and the terminal tools (D273 rules 2-3)", () => {
     });
     expect(t.s.event(t.op).status).toBe("delivered");
     expect(t.s.outMessages()).toEqual([]);
-    expect(code(t.call("no_reply_needed", {}))).toBe("E_NEEDS_REPLY");
+    // A later run with no operator message (t1's done hint, say) cannot end quietly either: the incident (D273).
+    t.nextDispatch([enqueueEvent(t.s.ctx, { kind: "notice", target: "coordinator", payload: { text: "t1 done" } })]);
+    expect(code(t.call("no_reply_needed", {}))).toBe("E_UNSETTLED");
+    expect(code(t.call("reply", { text: "noted", kind: "ack" }))).toBe("E_UNSETTLED");
   });
 
-  it("an outcome naming the threads must mark every item; a done mark needs its evidence", () => {
+  it("an outcome naming the request's finished threads settles it, with the state of record appended (D304)", () => {
     const t = setup();
-    t.link(1, "done", { outcomes: ["fixed", "PR open"] });
-    expect(code(reply(t, {}))).toBe("E_UNSETTLED");
-    expect(code(reply(t, { outcomes: [{ item: 1, state: "done", note: "tests pass" }] }))).toBe("E_UNSETTLED");
-    expect(
-      code(
-        reply(t, {
-          outcomes: [
-            { item: 1, state: "done" },
-            { item: 2, state: "done", note: "x" },
-          ],
-        }),
-      ),
-    ).toBe("E_SCHEMA");
-    expect(code(reply(t, { outcomes: [{ item: 3, state: "done", note: "x" }] }))).toBe("E_SCHEMA");
+    t.link(1, "done");
+    // An outcome naming no thread of the request leaves it unsettled.
+    expect(code(reply(t, { refs: { thread_ids: [] } }))).toBe("E_UNSETTLED");
     expect(status(t)).toBe("open");
-    const ok = reply(t, {
-      outcomes: [
-        { item: 1, state: "done", note: "tests pass" },
-        { item: 2, state: "done", note: "PR 12 (reported by t1)" },
-      ],
-    });
+    const ok = reply(t, { text: "1 of 2: fixed; the PR is not open, push it with pp deliver t1." });
     expect(code(ok)).toBe("ok");
     expect(status(t)).toBe("done");
+    expect(t.s.db.prepare("SELECT settled_msg_id AS m FROM requests WHERE event_id = ?").get(t.op)).toEqual({
+      m: ok.ok ? (ok.r as { message_id: string }).message_id : "",
+    });
     expect(t.s.outMessages()[0]?.text).toContain("State of record (projectd, from the store):");
+    expect(unsettledRequests(t.s.db)).toEqual([]);
   });
 
-  it("a not_done item keeps the request open and needs a follow-up thread or a question in the same run", () => {
+  it("an outcome while another thread of the request still works leaves it open (covered by that thread)", () => {
     const t = setup();
-    t.link(1, "done", { outcomes: ["fixed", "PR open"] });
-    const marks = [
-      { item: 1, state: "done", note: "tests pass" },
-      { item: 2, state: "not_done", note: "nobody here can push" },
-    ];
-    expect(code(reply(t, { outcomes: marks }))).toBe("E_UNSETTLED");
+    t.link(1, "done");
+    t.link(2, "running", { follows: "t1" });
+    expect(code(reply(t, { text: "0 of 1: t1 saved the summary only; t2 writes report.md." }))).toBe("ok");
     expect(status(t)).toBe("open");
-    // The question to the operator first (both are terminal and may share a batch), then the outcome (D287).
-    const q = t.call("reply", {
-      text: "Run pp deliver t1, then open the PR. Done?",
-      kind: "question",
-    });
-    expect(code(q)).toBe("ok");
-    expect(code(reply(t, { outcomes: marks }))).toBe("ok");
-    expect(status(t)).toBe("open");
-    expect(itemsOf(t.s.db, t.op).map((i) => i.state)).toEqual(["done", "not_done"]);
     expect(unsettledRequests(t.s.db)).toEqual([]);
+    // When t2 is done, the request is unsettled until an outcome names it.
+    t.s.db.prepare("UPDATE threads SET state = 'done' WHERE id = 't2'").run();
+    expect(unsettledRequests(t.s.db)).toHaveLength(1);
+    t.nextDispatch([enqueueEvent(t.s.ctx, { kind: "notice", target: "coordinator", payload: { text: "t2 done" } })]);
+    expect(code(reply(t, { text: "1 of 1: report.md is saved.", refs: { thread_ids: ["t2"] } }))).toBe("ok");
+    expect(status(t)).toBe("done");
   });
 
   it("a question covers the request until the operator's next message (D287)", () => {
@@ -232,23 +219,12 @@ describe("settle predicate and the terminal tools (D273 rules 2-3)", () => {
     expect(unsettledRequests(t.s.db)).toHaveLength(1);
   });
 
-  it("dropped needs the operator's word; a mark back to open reopens a settled request", () => {
+  it("operator reopen: a follow-up of a settled request reopens it", () => {
     const t = setup();
     t.link(1, "done");
-    expect(code(reply(t, { outcomes: [{ item: 1, state: "dropped" }] }))).toBe("E_SCHEMA");
-    expect(code(reply(t, { outcomes: [{ item: 1, state: "done", note: "ok" }] }))).toBe("ok");
+    expect(code(reply(t, { text: "done: tests pass" }))).toBe("ok");
     expect(status(t)).toBe("done");
-    // The operator says it is not done: the item goes back to open and the request with it.
-    expect(code(reply(t, { kind: "info", outcomes: [{ item: 1, state: "open" }] }))).toBe("E_UNSETTLED");
-    expect(status(t)).toBe("done");
-  });
-
-  it("operator reopen: a follow-up of a settled request reopens it and the item goes back to open", () => {
-    const t = setup();
-    t.link(1, "done");
-    expect(code(reply(t, { outcomes: [{ item: 1, state: "done", note: "tests pass" }] }))).toBe("ok");
-    expect(status(t)).toBe("done");
-    // The operator says it is not done: the coordinator follows up and marks the item open in its reply.
+    // The operator says it is not done: the coordinator follows up, which reopens the request.
     const e = enqueueEvent(t.s.ctx, { kind: "notice", target: "coordinator", payload: { text: "n" } });
     const c2 = t.nextDispatch([e]);
     const t2 = t.s.thread(2);
@@ -256,52 +232,15 @@ describe("settle predicate and the terminal tools (D273 rules 2-3)", () => {
       linkRequest(t.s.db, t.s.clock, { threadId: t2.threadId, follows: "t1", dispatchId: c2.dispatchId }),
     );
     expect(status(t)).toBe("open");
-    t.s.txns.tx("reply", (db) =>
-      applyReply(db, t.s.clock, {
-        kind: "info",
-        messageId: "m",
-        dispatchId: c2.dispatchId,
-        threadIds: ["t1"],
-        marks: [{ item: 1, state: "open" }],
-      }),
-    );
-    expect(itemsOf(t.s.db, t.op).map((i) => i.state)).toEqual(["open"]);
-    expect(status(t)).toBe("open");
     // With nothing live on it again, the reopened request is unsettled.
     t.s.db.prepare("UPDATE threads SET state = 'done' WHERE id = 't2'").run();
     expect(unsettledRequests(t.s.db)).toHaveLength(1);
   });
 
-  it("D274: a done item carries its cited URL or ID; it is observed only when projectd saw the branch on the remote", () => {
-    const t = setup();
-    t.link(1, "done", { outcomes: ["the bug is fixed", "a pull request is open"] });
-    t.s.db
-      .prepare(
-        `INSERT INTO workspaces (thread_id, kind, path, branch, status, head_sha, push_remote, pushed_sha)
-         VALUES ('t1', 'worktree', '/w', 'pp/1-x', 'kept', 'abcdef0123456789', 'origin', 'abcdef0123456789')`,
-      )
-      .run();
-    const ok = reply(t, {
-      outcomes: [
-        { item: 1, state: "done", note: "tests pass", cited: "branch pp/1-x at abcdef0" },
-        { item: 2, state: "done", note: "t1 reported it", cited: "https://example.test/pr/12" },
-      ],
-    });
-    expect(code(ok)).toBe("ok");
-    expect(itemsOf(t.s.db, t.op).map((i) => [i.cited, i.evidence])).toEqual([
-      ["branch pp/1-x at abcdef0", "observed"],
-      ["https://example.test/pr/12", "cited"],
-    ]);
-    expect(renderItems(itemsOf(t.s.db, t.op))).toContain("{cited: https://example.test/pr/12}");
-  });
-
   it("invariant: whenever a terminal tool is accepted, no open request lacks a live thread or an open question", () => {
     const t = setup();
     t.link(1, "done");
-    for (const r of [
-      t.call("reply", { text: "x", kind: "ack" }),
-      reply(t, { outcomes: [{ item: 1, state: "not_done", note: "gap" }] }),
-    ]) {
+    for (const r of [t.call("reply", { text: "x", kind: "ack" }), reply(t, { refs: { thread_ids: ["t9"] } })]) {
       expect(code(r)).toBe("E_UNSETTLED");
       expect(unsettledRequests(t.s.db)).toHaveLength(1);
     }

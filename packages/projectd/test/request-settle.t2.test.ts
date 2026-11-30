@@ -1,6 +1,7 @@
-// D273 (T2): the incident, replayed through a real pi coordinator over pp-faux. The operator asks for work; the thread
-// ends; the coordinator acks the done hint with no_reply_needed, which used to pass the run-end check and idle. Now
-// the terminal tool is refused (E_UNSETTLED) until the request is continued, carded or settled by an outcome reply.
+// D273, D304 (T2): the incident, replayed through a real pi coordinator over pp-faux. The operator asks for work; the
+// thread ends; the coordinator acks the done hint with no_reply_needed, which used to pass the run-end check and idle.
+// Now the terminal tool is refused (E_UNSETTLED) until the request is continued, asked about or settled by an outcome
+// reply, and that reply carries projectd's state of record, so a claim about the remote can be checked.
 
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -57,8 +58,6 @@ function threadDone(h: CoordHarness, tid: string): string {
 
 const request = (h: CoordHarness) =>
   h.db.prepare("SELECT status, asked_msg_id FROM requests").get() as { status: string; asked_msg_id: string | null };
-const items = (h: CoordHarness) =>
-  h.db.prepare("SELECT n, state FROM request_items ORDER BY n").all() as { n: number; state: string }[];
 
 describe("operator requests settle (D273)", () => {
   it(
@@ -94,10 +93,6 @@ describe("operator requests settle (D273)", () => {
       const ev = h.send("fix it and create PRs");
       await h.until(() => h.event(ev).status === "acked" && h.state() === "idle", "first reply");
       expect(request(h)).toEqual({ status: "open", asked_msg_id: null });
-      expect(items(h)).toEqual([
-        { n: 1, state: "open" },
-        { n: 2, state: "open" },
-      ]);
 
       const hint = threadDone(h, "t1");
       await h.until(() => h.event(hint).status === "acked" && h.state() === "idle", "hint settled");
@@ -117,7 +112,7 @@ describe("operator requests settle (D273)", () => {
   );
 
   it(
-    "a question for what only the operator can do keeps the request open; the outcome carries the state of record",
+    "an outcome naming the finished thread settles the request and carries the state of record; no card",
     {
       timeout: 120_000,
     },
@@ -146,10 +141,6 @@ describe("operator requests settle (D273)", () => {
                   text: "1 of 2 done: fixed. Not done: the pull requests.",
                   kind: "outcome",
                   refs: { thread_ids: ["t1"] },
-                  outcomes: [
-                    { item: 1, state: "done", note: "t1 reported done" },
-                    { item: 2, state: "not_done", note: "nobody here can open them" },
-                  ],
                 },
                 "o1",
               ),
@@ -164,23 +155,17 @@ describe("operator requests settle (D273)", () => {
       const hint = threadDone(h, "t1");
       await h.until(() => h.event(hint).status === "acked" && h.state() === "idle", "outcome reply");
       const r = request(h);
-      expect(r.status).toBe("open");
-      expect(r.asked_msg_id).not.toBeNull();
-      expect(items(h)).toEqual([
-        { n: 1, state: "done" },
-        { n: 2, state: "not_done" },
-      ]);
+      expect(r.status).toBe("done");
       const outcome = h.posts().find((p) => p.kind === "outcome");
       expect(outcome?.text).toContain("State of record (projectd, from the store):");
       expect(outcome?.text).toContain("t1 (readonly) done");
-      // The question is unanswered and nothing is live: the run passed and the coordinator may idle (K7) (D287).
       expect(h.db.prepare("SELECT kind FROM messages WHERE id = ?").get(r.asked_msg_id)).toEqual({ kind: "question" });
       expect(h.db.prepare("SELECT count(*) AS n FROM decisions").get()).toEqual({ n: 0 });
     },
   );
 
   it(
-    "D274: an external write settles on the cited URL; the pushed branch projectd saw is labelled observed",
+    "D274: a pull request is the thread's claim; the state of record says whether projectd saw the branch pushed",
     {
       timeout: 120_000,
     },
@@ -200,15 +185,6 @@ describe("operator requests settle (D273)", () => {
                 text: "Both done.",
                 kind: "outcome",
                 refs: { thread_ids: ["t1"] },
-                outcomes: [
-                  { item: 1, state: "done", note: "tests pass", cited: "branch pp/t1-fix-the-parser" },
-                  {
-                    item: 2,
-                    state: "done",
-                    note: "t1 reported the PR",
-                    cited: "https://example.test/acme/repo/pull/7",
-                  },
-                ],
               },
               "o1",
             ),
@@ -228,10 +204,6 @@ describe("operator requests settle (D273)", () => {
       const hint = threadDone(h, "t1");
       await h.until(() => h.event(hint).status === "acked" && h.state() === "idle", "outcome reply");
       expect(request(h).status).toBe("done");
-      expect(h.db.prepare("SELECT n, cited, evidence FROM request_items ORDER BY n").all()).toEqual([
-        { n: 1, cited: "branch pp/t1-fix-the-parser", evidence: "observed" },
-        { n: 2, cited: "https://example.test/acme/repo/pull/7", evidence: "cited" },
-      ]);
       const outcome = h.posts().find((p) => p.kind === "outcome");
       expect(outcome?.text).toContain("on origin at aaaaaaaaaa (seen by projectd)");
     },

@@ -38,7 +38,6 @@ describe("pp decide", () => {
                 text: "noted the choice",
                 kind: "outcome",
                 refs: { thread_ids: ["t1"] },
-                outcomes: [{ item: 1, state: "done", note: "t1 reported done" }],
               },
               "o0",
             ),

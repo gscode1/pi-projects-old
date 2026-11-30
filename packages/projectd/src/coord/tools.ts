@@ -169,14 +169,8 @@ export class CoordinatorTools {
             expiryMs: this.d.waitExpiryMs?.() ?? DEFAULT_WAIT_EXPIRY_MS,
           });
         }
-        // D273: marks the request's items and settles it, or refuses (E_UNSETTLED) so nothing above commits.
-        applyReply(db, clock, {
-          kind: args.kind,
-          messageId,
-          dispatchId: run.dispatchId,
-          threadIds: args.refs?.thread_ids ?? [],
-          marks: args.outcomes ?? [],
-        });
+        // D273/D304: settles or holds the operator's requests, or refuses (E_UNSETTLED) so nothing above commits.
+        applyReply(db, clock, { kind: args.kind, messageId, threadIds: args.refs?.thread_ids ?? [] });
         return { message_id: messageId };
       });
       // An identical repeat (02 §2): the message exists once; events delivered again in this run are acked by it.

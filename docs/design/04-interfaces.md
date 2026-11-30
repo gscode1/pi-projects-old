@@ -64,7 +64,7 @@ C = coordinator, R = thread `readonly`, K = thread `code`. Identity fields are 0
 
 | Tool | Roles | Term. | Identity fields | Txn (02 §7.1) | Tool-specific errors |
 |---|---|---|---|---|---|
-| `reply` | C | yes | all args | `reply` (`kind=question`: marks uncovered requests asked and restarts the named threads' wait expiry once per open ticket, D287) | `E_TOO_LARGE`, `E_UNSETTLED`, `E_SCHEMA` (a bad `outcomes` mark) |
+| `reply` | C | yes | all args | `reply` (`kind=question`: marks uncovered requests asked and restarts the named threads' wait expiry once per open ticket, D287) | `E_TOO_LARGE`, `E_UNSETTLED` |
 | `no_reply_needed` | C | yes | none (one per scope) | DB tool call | `E_NEEDS_REPLY`, `E_UNSETTLED` |
 | `thread_start` | C | no | normalised `title` | `thread_start` (DB; the worktree is created by projectd afterwards, D68) | `E_OVER_LIMIT` (`starts_per_24h`), `E_NOT_ALLOWED` (model), `E_STATE` (`follows` not `done`/`failed`) |
 | `thread_send` | C | no | all args | DB tool call + T-satisfy | `E_STATE` (D11, T28), `E_OVER_LIMIT` (T29), `E_NO_TICKET` |
@@ -97,14 +97,14 @@ const Title = T.String({ minLength: 3, maxLength: 60 });           // 3-6 words 
 // ---- coordinator visible actions (terminal) ----
 // each acks every event delivered in its run (§1.1, D303)
 reply            { text: Str(4000), kind: Union("outcome","info","question","ack"),
-                   refs?: { thread_ids?: Tid[], decision_ids?: string[] },
-                   outcomes?: { item: Int(1..10), state: "done"|"not_done"|"dropped"|"open", note?: Str(300) }[1..10]  /* D273 */ }
+                   refs?: { thread_ids?: Tid[], decision_ids?: string[] } }
+                   /* kind=outcome settles the requests of refs.thread_ids with no live thread left (D304) */
                                                                                        → { message_id }
 no_reply_needed  { }  /* E_NEEDS_REPLY while an operator message of the run has no reply */ → { }
 // ---- coordinator, non-terminal ----
 thread_start     { title: Title, type: Union("readonly","code"), brief: Str(8000),
                    model?: string, follows?: Tid, base?: Str(200),
-                   outcomes?: Str(300)[1..10] /* the operator's stated outcomes, in their words: the request's items (D273) */ }
+                   outcomes?: Str(300)[1..10] /* the operator's stated outcomes, in their words; brief data, not tracked (D304) */ }
                    /* brief + outcomes are pinned in the thread's `<brief>` section; with follows, the parent's brief,
                       last report and state of record in `<parent-thread>` (D300, D301) */
                    → { thread_id, state: "queued", workspace: { kind: "worktree"|"shared"|"none",
@@ -157,7 +157,7 @@ DecisionView   { decision_id, thread_id?, origin, question, options /* ≤ 5: a 
                  resolved_by?, ticket_ids: string[], created_at }
 StatusView     { project_id, mode: { coord_mode, capped, safe, fault_class? }, coordinator: CoordState, coordinator_model? /* D272 */, threads: { [state]: number },
                  open_cards, unseen, cost_24h_usd, push_failing, uncertain_ops, unkillable_runs,
-                 instructions_unconfirmed?, open_requests?: { event_id, said, since, blocked_card?, items: { n, text, state, note? }[] }[] /* D273 */ }
+                 instructions_unconfirmed?, open_requests?: { event_id, said, since, blocked_card? }[] /* D273, D304 */ }
 ```
 
 `KeyPat = ^[a-z0-9][a-z0-9_./-]{0,63}$`. `RelPath` is relative, NFC, no `..`, no leading `/`, ≤ 200 chars; it resolves
@@ -492,7 +492,7 @@ Shape everywhere: `{code, message, retryable, details?}`. "Retry" = may the same
 | `E_FETCH_TO_SHELL` | no | prefix of the package's hook block reason for a `bash` command that pipes fetched text into a shell; projectd sees it only as `run_label{fetch_to_shell}` (03 §2.2, D74) |
 | `E_PROTECTED_PATH` | no | prefix of the package's best-effort path guard block reason: `read`/`edit`/`write` of the state dir or `~/.pi`, or `bash` text naming `pp`, `op.sock` or the state dir (03 §2.2, D91) |
 | `E_NEEDS_REPLY` | no | `no_reply_needed` in a run whose operator message has no `reply` (01 §4, D17, D303) |
-| `E_UNSETTLED` | no | an operator request is open with no live thread and no open card, or a `reply(kind=outcome)` left an item unmarked or a `not_done` item with nothing following it up; the message quotes the request and lists the ways to settle it (01 §4, D273) |
+| `E_UNSETTLED` | no | at a coordinator terminal tool, an operator request is open with no live thread, no unanswered question and no settling action; the message quotes the request, names its threads and lists the ways to settle it (01 §4, D273, D304) |
 | `E_NO_OBLIGATION` / `E_NO_TICKET` | no | `report(waiting)` without obligation / bad `ticket_id` (01 §1.4-1.5) |
 | `E_STATE` | no | transition not allowed in the current state (D11, T28, terminal) |
 | `E_OVER_LIMIT` | no | deadline/thread-cost wait (T29), `threads.starts_per_24h` reached |

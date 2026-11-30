@@ -16,7 +16,7 @@ import { selectThreadEvents } from "../../inbox/dispatch.ts";
 import type { InboxContext } from "../../inbox/events.ts";
 import { postOperator } from "../../inbox/posts.ts";
 import { threadRecord } from "../../requests/record.ts";
-import { itemsOf, renderItems, requestQuote } from "../../requests/store.ts";
+import { requestQuote } from "../../requests/store.ts";
 import { settleDispatch } from "../../inbox/settle.ts";
 import type { Db } from "../../store/db.ts";
 import { classifyProviderStop } from "../../restart/provider.ts";
@@ -191,15 +191,15 @@ function terminal(
 }
 
 /**
- * D273: the operator request this thread serves, quoted, with its items and the thread's state of record (store
- * facts only), so the coordinator settles each stated outcome against evidence. Empty for a thread with no request.
+ * D273: the operator request this thread serves, quoted, with the thread's state of record (store facts only), so the
+ * coordinator reports the outcome against evidence. Empty for a thread with no request.
  */
 function requestData(db: Db, threadId: string): Record<string, unknown> {
   const r = db.prepare("SELECT request_event_id AS id FROM threads WHERE id = ?").get(threadId) as
     { id: string | null } | undefined;
   if (r?.id == null) return {};
   return {
-    request: { event_id: r.id, operator_said: requestQuote(db, r.id), items: renderItems(itemsOf(db, r.id)) },
+    request: { event_id: r.id, operator_said: requestQuote(db, r.id) },
     state_of_record: threadRecord(db, threadId) ?? null,
   };
 }
