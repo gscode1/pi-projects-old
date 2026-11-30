@@ -29,7 +29,7 @@ export const TEXT_ACTIONS: readonly OptionAction[] = ["answer_text", "rebrief"];
 
 /** The causes a projectd card is made for (01 T13, T18, T25, §1.6). Any other T18 cause gets the `no_report` set. */
 export type ProjectdCardCause =
-  "ask" | "no_report" | "no_progress" | "wait_escalation" | "deadline" | "provider_error" | "thread_cost" | "restart";
+  "ask" | "no_report" | "no_progress" | "deadline" | "provider_error" | "thread_cost" | "restart";
 
 export interface CardOption {
   label: string;

@@ -148,7 +148,7 @@ const EXAMPLES: Record<ToolName, { min: unknown; full: unknown; result: unknown 
   wake_me: {
     min: { in_minutes: 1, reason: "poll" },
     full: { in_minutes: 1440, target: "ci", reason: "poll" },
-    result: { timer_id: "tm1", fire_at: 60_000, floored: false, replaced: true, replayed: false },
+    result: { timer_id: "tm1", fire_at: 60_000, replaced: true, replayed: false },
   },
   report: {
     min: { kind: "done", summary: "ok" },

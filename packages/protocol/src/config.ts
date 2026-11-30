@@ -69,6 +69,11 @@ export const REMOVED_KEYS: Readonly<Record<string, { decision: string; why: stri
     decision: "D278",
     why: "bash has no default timeout; a command is stopped only when it shows no output, no CPU and no process change for bash.stuck_after",
   },
+  "waits.wake_backoff": { decision: "D292", why: "wake_me has no backoff floor; in_minutes is the caller's" },
+  "waits.wake_escalate_after": {
+    decision: "D292",
+    why: "repeated timer wakes no longer escalate to the coordinator (T16 is gone)",
+  },
   "memory.proposal_ttl": {
     decision: "D290",
     why: "propose_fact and its proposals are gone; a thread names a fact in its report and the coordinator saves it",
@@ -143,8 +148,6 @@ export const CONFIG_KEYS: Readonly<Record<string, ConfigKey>> = {
   "waits.coordinator_expiry": key(Duration, "30m", "live"),
   "waits.reminders": key(Durations, ["1h", "4h", "24h"], "live"),
   "waits.timer_max": key(Duration, "24h", "live"),
-  "waits.wake_backoff": key(Durations, ["5m", "10m", "20m", "40m"], "live"),
-  "waits.wake_escalate_after": key(Count(1), 4, "live"),
   "waits.queued_reminder": key(Duration, "1h", "live"),
   "digest.window": key(Duration, "5m", "live"),
   "digest.max_hints": key(Count(1), 10, "live"),

@@ -96,8 +96,7 @@ the slot is released only by `int.reaped`.
 | T12 | `stalled` | `int.action_done(resume)` | budget exhausted | kill; operator post "failed: cause, last checkpoint, one action" | `failed` | wd |
 | T13 | `stalled` | `int.action_done(wait:<state,cause>)` | — | kill; create cause card if `waiting_operator` | that state | wd |
 | T14 | `stalled` | `int.action_done(finalize)` | aborted run had an accepted report | apply §1.4 for that report | per §1.4 | wd |
-| T15 | `waiting_timer` | `tm.wake_due` | not the 4th consecutive wake of this thread | timer → `satisfied` | `ready` | pd |
-| T16 | `waiting_timer` | `tm.wake_due` | 4th consecutive wake of this thread with no non-waiting report between (keyed by thread, D1) | hint (flush) "waited N min" | `waiting_coordinator(wait_escalation)` | pd |
+| T15 | `waiting_timer` | `tm.wake_due` | — | timer → `satisfied` | `ready` | pd |
 | T17 | `waiting_coordinator` | `cmd.thread_send(ticket_id?)` or `cmd.thread_restart` | ticket matches an open ticket, or no ticket given | ticket → `satisfied`; message → inbox | `ready` | co |
 | T18 | `waiting_coordinator` | `tm.wait_expiry` (`threads.wait_expires_at`, D76) | still waiting for this cause; no open card linked to the ticket (D65) | projectd card (blocking): thread's `ask` options + "cancel thread", or for other causes "resume / re-brief by text / cancel" (options §1.6) | `waiting_operator` | pd |
 | T19 | `waiting_operator` | `op.decision_answer` (from `pp decide`, §1.5) | CAS card `open → resolved` | linked tickets → `satisfied` (D65); answer → inbox (`decision_answer`, one event); digest hint "card D answered: option X"; operator ack posted; a projectd card applies its option's action (§1.6, D66) | `ready`, or the option's state (cancel → T24) | op |
@@ -146,9 +145,8 @@ cap; no progress heuristic exists (D1).
   `thread_send(thread_id, text, ticket_id?)` (P45). A `ticket_id` that is not an open ticket of that thread →
   `E_NO_TICKET`, unless it matches a ticket escalated to a still-open projectd card (T20).
 - A `wake_me` whose target matches an open timer of the same owner re-arms that timer (new `fire_at`, same
-  `timer_id`, the backoff floor still applies) and returns `replaced: true` (D76). The floor for a thread's `wake_me` is
-  `waits.wake_backoff[n]`, with `n` its wakes so far (last step once past the end); `floored` says `in` was raised to it. The
-  coordinator has no floor (D216).
+  `timer_id`) and returns `replaced: true` (D76). `in` is the caller's: there is no backoff floor and no wake count
+  (D292; T16 is gone).
 - **Tickets and cards (D65, D287).** Cards are projectd's only: the coordinator has no card tool. To ask the operator
   about a ticket it uses `reply(kind=question)` naming the thread in `refs.thread_ids`, and relays the operator's
   answer with `thread_send(ticket_id)` (T17, or T20 if the T18 card came first). That question restarts the thread's
@@ -194,7 +192,7 @@ cap; no progress heuristic exists (D1).
 | Card (cause) | Option | Action |
 |---|---|---|
 | T18 `ask` | one of the ticket's options | answer → inbox as the ticket answer (ticket `satisfied`) → `ready` |
-| T18 other causes (`no_report`, `no_progress`, `wait_escalation`) | resume / re-brief / cancel | resume → `ready` with a `notice` event "operator: resume"; re-brief → the answer's `text` (`decision.answer{text}`, `pp decide --text`) as an inbox event → `ready`; cancel → T24 |
+| T18 other causes (`no_report`, `no_progress`) | resume / re-brief / cancel | resume → `ready` with a `notice` event "operator: resume"; re-brief → the answer's `text` (`decision.answer{text}`, `pp decide --text`) as an inbox event → `ready`; cancel → T24 |
 | `deadline` | extend / cancel | `deadline_ms += 50 %` of the type deadline, `extensions + 1` → `ready`; cancel → T24 |
 | `provider_error` | resume / restart / cancel | resume → `ready` with `provider_error_streak` reset; restart → T26; cancel → T24 |
 | `thread_cost` | raise / cancel | `threads.cap_raises + 1` (effective thread $ and token caps × (1 + `cap_raises`)) → `ready`; cancel → T24 |
@@ -451,7 +449,7 @@ Documented gaps (P43): total channel failure, and projectd itself down (dead-man
 | Inbox event dead (D61) | operator notice; for an operator message a template reply naming it | at once |
 | Thread keeps failing on a provider error (D64 repeat rule) | projectd card "t<n> keeps failing on a provider error: <class, status>" (resume / restart / cancel, §1.6) | at once |
 | Event superseded at `done`/`failed` (D71) | coordinator hint; operator post for an `operator_attached` event | at once |
-| No report twice (O7) / wake escalation (T16) / checkpoint loop (O4 `no_progress`) | coordinator hint; then T18 card after 30 min | chained |
+| No report twice (O7) / checkpoint loop (O4 `no_progress`) | coordinator hint; then T18 card after 30 min | chained |
 | Thread-start budget refused (T1, `starts_per_24h`, only when set) | "Thread starts paused until T: N started in 24 h; raise `threads.starts_per_24h`" | first refusal per window |
 | `waiting_coordinator` expiry (T18) | projectd card | 30 min after delivery, or after entry while `capped` or under a project fault (D72) |
 | Deadline after extension / thread cost cap | projectd card | at once |
@@ -617,7 +615,7 @@ nudges are redeliveries of existing events (02 §1.1), not kinds. `trigger` (v1.
 | P43 | §5 persisted operator posts (DB-only CLI, push outbox with retry); §5.1 table; documented gaps (G3 rewording goes into prd rev 3) |
 | P44 | Deferred with presence (D2): one 5 min digest window; no present/away band in v1 |
 | P45 | Coordinator `wake_me` = `origin=timer` event, run ends with `no_reply_needed`; `thread_send(…, ticket_id?)` §1.5 |
-| P46 | Backoff floors `in` (5, 10, 20, 40 min per thread, Fable FB15), 4th consecutive wake → T16; no target-state detection (D1). Counter, reset and T16 hint: D216; gap: D217 |
+| P46 | No backoff floor and no wake escalation (D292, replaces D216); no target-state detection (D1); gap: D217 |
 | P47 | §7 |
 | P48 | §6 gap detection by wall vs monotonic delta |
 | P49 | §6 clock table, persisted active time, coalescing |

@@ -177,8 +177,6 @@ export const WakeMeArgs = Args({ in_minutes: Int(1, 1440), target: Type.Optional
 export const WakeMeResult = Result({
   timer_id: Id,
   fire_at: EpochMs,
-  /** Raised to the per-thread backoff floor (01 P46). */
-  floored: Type.Boolean(),
   /** An open timer with this target was re-armed (D76). */
   replaced: Type.Boolean(),
 });

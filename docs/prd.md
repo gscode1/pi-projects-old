@@ -261,9 +261,8 @@ Rules in [03 §6.1](design/03-process-security.md) and [01 §1.5](design/01-runt
 - An agent never sleeps or polls inside a run. A thread calls `wake_me(in | at, target)` and ends with
   `report(waiting)`. The coordinator's `wake_me` schedules an `origin=timer` event and its run ends with
   `no_reply_needed`.
-- **Backoff in code** per thread (the target is free text and does not key it): 5, 10, 20, 40 min floors on `in`.
-  After the 4th consecutive wake with no other report in between, the thread goes to `waiting_coordinator(wait_escalation)`. projectd
-  does not inspect the target (D1).
+- `in` is the caller's: no backoff floor and no wake escalation (D292). projectd does not inspect the target (D1); a
+  thread that keeps waking is bounded by its deadline and cost caps like any other run.
 - Timers are ≤ 24 h, `at` is RFC 3339 with an offset, all times are stored as UTC epoch ms. Timers that came due
   while projectd was down or the machine slept fire once, coalesced per thread.
 - No `job_start` in v1 (D2): long commands run under the clamped bash timeout (max 19 min, D44); slow external work
@@ -305,7 +304,7 @@ tiers (T1-T4). Rev 2's security ids S1-S6 are renamed SEC-n so they no longer co
 | F7 | Decisions: cards are projectd's and block their thread, answered only by the operator (D287), one CAS resolution, no expiry [code] | 03 §6.1 | T1, M-G4c, M-G4d |
 | F8 | Digest with atomic membership and flush triggers; catch-up summary; operator events acked only by `reply` [code] | 01 §5 | M-G4a, FS-14, T1 |
 | F9 | Pluggable channels; the core (CLI + ntfy) passes every test with no plugin loaded [code] | 04 §3 | T2 |
-| F10 | `wake_me` with per-thread code backoff and 4th-wake escalation; triggers (v1.1) [code] | 01 T15-T16 | T1 |
+| F10 | `wake_me` timers; triggers (v1.1) [code] | 01 T15 | T1 |
 | F11 | Workspaces: worktree per code thread, dirty-base warning, capped snapshot on end, retention auto-close, no auto-push, `pp deliver` with diff stat and confirmation [code] | 02 §5 | T2, FS-3 |
 | F12 | `readonly` web access: `web_fetch` in the package, fenced and size-capped (D58) [code; fence is guidance] | 03 §2.3 | T2, M-AU |
 | L1 | Signals from the RPC stream: `run_state`, `last_event_at`, `open_tools` by `toolCallId`, `open_span`, turns, usage, liveness by identity [code] | 01 §3.1 | S4, S20 |

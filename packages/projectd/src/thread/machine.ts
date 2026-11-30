@@ -59,7 +59,7 @@ const RUN_END: readonly ThreadState[] = [
 ];
 
 export const TRANSITION_IDS = [
-  "T1", "T2", "T3", "T4", "T5", "T6", "T7", "T8", "T9", "T10", "T11", "T12", "T13", "T14", "T15", "T16", "T17",
+  "T1", "T2", "T3", "T4", "T5", "T6", "T7", "T8", "T9", "T10", "T11", "T12", "T13", "T14", "T15", "T17",
   "T18", "T19", "T20", "T21", "T21b", "T24", "T25", "T26", "T27", "T28", "T29", "T30", "T31",
 ] as const; // prettier-ignore
 export type TransitionId = (typeof TRANSITION_IDS)[number];
@@ -86,7 +86,6 @@ export const TRANSITIONS: Readonly<Record<TransitionId, TransitionRow>> = {
   ),
   T14: row("T14", ["stalled"], "int.action_done(finalize)", RUN_END, ["wd"]),
   T15: row("T15", ["waiting_timer"], "tm.wake_due", ["ready"], ["pd"]),
-  T16: row("T16", ["waiting_timer"], "tm.wake_due (4th consecutive)", ["waiting_coordinator"], ["pd"]),
   T17: row("T17", ["waiting_coordinator"], "cmd.thread_send/cmd.thread_restart", ["ready"], ["co"]),
   T18: row("T18", ["waiting_coordinator"], "tm.wait_expiry", ["waiting_operator"], ["pd"]),
   T19: row("T19", ["waiting_operator"], "op.decision_answer", ["ready"], ["op"]),

@@ -1564,7 +1564,7 @@
       },
       "result": {
         "type": "object",
-        "required": ["timer_id", "fire_at", "floored", "replaced", "replayed"],
+        "required": ["timer_id", "fire_at", "replaced", "replayed"],
         "properties": {
           "timer_id": {
             "type": "string",
@@ -1574,9 +1574,6 @@
           "fire_at": {
             "type": "integer",
             "minimum": 0
-          },
-          "floored": {
-            "type": "boolean"
           },
           "replaced": {
             "type": "boolean"

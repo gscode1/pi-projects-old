@@ -133,8 +133,7 @@ files_read       { path: RelPath, offset?: Int(≥0), max_bytes?: Int(1..262144)
                        next_offset? /* when not eof */ }
 files_put        { path: RelPath, content: Str(524288), encoding?: Union("utf8","base64") }  → { path, size, sha256 }
 wake_me          { in_minutes: Int(1..1440), target?: Str(120), reason: Str(200) }
-                   → { timer_id, fire_at, floored: boolean /* raised to the per-thread backoff floor, 01 P46 */,
-                       replaced: boolean /* an open timer with this target was re-armed, D76 */ }
+                   → { timer_id, fire_at, replaced: boolean /* an open timer with this target was re-armed, D76 */ }
 // ---- thread ----
 report           { kind: Union("waiting","done","failed","checkpoint"), summary: Str(1024) /* ≤ 1024 bytes: handler, E_TOO_LARGE */, next?: Str(500),
                    deliverables?: { files?: RelPath[], commands?: Str(200)[≤20] } }
@@ -419,7 +418,7 @@ reason), on `reload` (invalid → keep the old config, `E_CONFIG`), and by `pp c
 `cost.operator_reserve_tokens` is required whenever `cost.project_token_cap` is a number (D72), and
 defaults to 5 % of it (rounded down, at least 1); `limits.<t>.checkpoint_lead < deadline`; `cost.thread_cap ≤
 cost.project_cap` only when both are numbers (D275; the old rule that an unpriced model requires token caps is gone);
-`coordinator.degraded_window > 2 × limits.coordinator.run_deadline` (D279). (The old rule `bash.default_timeout ≤ limits.code.per_tool − 1m` is gone with the key, D278; the 1 min margin of R2 is fixed in code.) **Removed keys (D281):** `bash.default_timeout` (D278), `deliver.push` (D280) and `memory.proposal_ttl` (D290) are in `REMOVED_KEYS`; a file or `settings` row that still holds one loads with a warning naming the decision. A
+`coordinator.degraded_window > 2 × limits.coordinator.run_deadline` (D279). (The old rule `bash.default_timeout ≤ limits.code.per_tool − 1m` is gone with the key, D278; the 1 min margin of R2 is fixed in code.) **Removed keys (D281):** `bash.default_timeout` (D278), `deliver.push` (D280), `memory.proposal_ttl` (D290), `waits.wake_backoff` and `waits.wake_escalate_after` (D292) are in `REMOVED_KEYS`; a file or `settings` row that still holds one loads with a warning naming the decision. A
 `[limits.idle_factor]` table merges over the default field by field. Reload column: `live` = next use, `spawn` = next child,
 `restart` = projectd restart. `pp config show --defaults` prints this table.
 
@@ -461,7 +460,7 @@ cost.project_cap` only when both are numbers (D275; the old rule that an unprice
 | `coordinator.degraded_failures` / `.degraded_window` / `.backoff` | `2` / `45m` / `["1m","2m","5m","10m"]` | live | 01 §2.2 |
 | `waits.coordinator_expiry` | `30m` (from delivery) | live | 01 T18 |
 | `waits.reminders` | `["1h","4h","24h"]` then daily | live | 01 §1.1, 03 §6.1 |
-| `waits.timer_max` / `.wake_backoff` / `.wake_escalate_after` | `24h` / `["5m","10m","20m","40m"]` per thread / `4` | live | 01 T15/T16, P46 |
+| `waits.timer_max` | `24h` | live | 01 T15 |
 | `waits.queued_reminder` | `1h` | live | 01 §1.1 |
 | `digest.window` / `digest.max_hints` | `5m` / `10` | live | 01 §5.3 |
 | `catch_up.silence` | `1h` | live | 01 §5.1 |

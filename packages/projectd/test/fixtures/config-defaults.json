@@ -99,8 +99,6 @@
   "waits.queued_reminder": "1h",
   "waits.reminders": ["1h", "4h", "24h"],
   "waits.timer_max": "24h",
-  "waits.wake_backoff": ["5m", "10m", "20m", "40m"],
-  "waits.wake_escalate_after": 4,
   "watchdog.hang_after": "3m",
   "watchdog.interval": "60s",
   "web_fetch.max_bytes": "256KiB",
