@@ -78,6 +78,7 @@ export function createOperator<P extends { id: string }>(pi: ExtensionAPI, deps:
   let activity: Activity = { freshness: "initial" };
   let activityToken = 0;
   let activityWake: (() => void) | undefined;
+  let activityConnectionWake: (() => void) | undefined;
   let activityBackingOff = false;
   let footerRender: (() => void) | undefined;
   /** `/pp threads`: one watch at a time, on its own second connection (D271). */
@@ -99,6 +100,7 @@ export function createOperator<P extends { id: string }>(pi: ExtensionAPI, deps:
     const c = client;
     client = undefined;
     connecting = undefined;
+    if (c !== undefined) activityConnectionWake?.();
     c?.close();
   }
 
@@ -121,6 +123,7 @@ export function createOperator<P extends { id: string }>(pi: ExtensionAPI, deps:
           void c.closed.then(() => {
             if (client === c) {
               client = undefined;
+              activityConnectionWake?.();
               if (mode) {
                 activity = { freshness: "disconnected" };
                 setStatus();
@@ -415,8 +418,25 @@ export function createOperator<P extends { id: string }>(pi: ExtensionAPI, deps:
           c = await getClient(p, gen);
           if (!mode || token !== activityToken || gen !== generation) break;
           if (client !== c) continue;
-          const st = await c.call("status", {}, { timeoutMs: ACTIVITY_TIMEOUT_MS });
+          // A confirmed transport change abandons this wait; the old request retains its own timeout.
+          // Promise.race attaches rejection handlers even if the old request settles later.
+          const changed = Symbol("connection changed");
+          let signal: (() => void) | undefined;
+          const connectionChanged = new Promise<typeof changed>((resolve) => {
+            signal = () => resolve(changed);
+            activityConnectionWake = signal;
+          });
+          let st: StatusView | typeof changed;
+          try {
+            st = await Promise.race([c.call("status", {}, { timeoutMs: ACTIVITY_TIMEOUT_MS }), connectionChanged]);
+          } finally {
+            if (activityConnectionWake === signal) activityConnectionWake = undefined;
+          }
           if (!mode || token !== activityToken || gen !== generation) break;
+          if (st === changed) {
+            if (client !== undefined) continue;
+            throw new Error("connection closed");
+          }
           if (client !== c) {
             if (client !== undefined) continue;
             throw new Error("connection closed");
@@ -458,6 +478,7 @@ export function createOperator<P extends { id: string }>(pi: ExtensionAPI, deps:
   function stopActivity(): void {
     activityToken++;
     activityBackingOff = false;
+    activityConnectionWake?.();
     activityWake?.();
     activity = { freshness: "initial" };
     counts = { active: 0, cards: 0, model: undefined };

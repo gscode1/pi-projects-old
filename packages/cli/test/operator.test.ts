@@ -736,11 +736,15 @@ describe("operator extension: activity lifecycle", () => {
       await eventually(() => expect(r.status["pp"]).toBe("pp chat: p1 · disconnected"));
       await r.input("send on replacement");
       expect(made).toBe(2);
-      expect(secondReads).toBe(0);
+      // B must refresh while A's request is still pending, not merely after A settles.
+      await eventually(() => expect(r.status["pp"]).toBe("pp chat: p1 · coord streaming · 2 running"), 1_000);
+      expect(secondReads).toBe(1);
       if (outcome === "success")
         finish?.({ project_id: "p1", coordinator: "idle", threads: { stalled: 9 }, open_cards: 0 });
       else fail?.(new Error("late status failure"));
-      await eventually(() => expect(r.status["pp"]).toBe("pp chat: p1 · coord streaming · 2 running"), 1_000);
+      await Promise.resolve();
+      await Promise.resolve();
+      expect(r.status["pp"]).toBe("pp chat: p1 · coord streaming · 2 running");
       expect(secondReads).toBe(1);
     },
   );
