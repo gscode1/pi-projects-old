@@ -46,6 +46,7 @@ import type { Operations } from "../ops/operations.ts";
 import { promptStamp, readRepoContext, renderHandoff, welcomeSections } from "../prompts/index.ts";
 import { ChildSignals } from "../rpc/signals.ts";
 import { watchdogLimits } from "../watchdog/limits.ts";
+import { GapGrace } from "../watchdog/gap.ts";
 import { selectRung } from "../watchdog/rungs.ts";
 import type { Db } from "../store/db.ts";
 import type { StatePaths } from "../store/layout.ts";
@@ -107,6 +108,8 @@ interface Child {
   channel: AgentChannel;
   exited: Promise<ExitInfo>;
   spawnedMono: number;
+  /** The grace window after `int.gap` (01 §6): per child, so a new child starts without one. */
+  grace: GapGrace;
   handshake: AbortController;
   /** The K1 handoff, sent with the first dispatch of a rotated session only. */
   handoff?: string;
@@ -123,8 +126,8 @@ interface Run extends ToolRun {
   progress: number;
   lastStop: { stopReason: string | null; errorMessage: string | null } | null;
   rotate: "now" | "at_settle" | null;
-  /** No R0/R2/R4/R6 before this monotonic time (one idle window after `int.gap`, 01 §6). */
-  graceUntil: number;
+  /** Monotonic ms of `int.gap` deltas that are not run time (D73); the run deadline excludes them. */
+  gapExcludedMs: number;
 }
 
 const realSleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
@@ -191,19 +194,24 @@ export class CoordinatorActor {
 
   /** The 01 §3.1 tick: rungs, then K1/K3 if an event is deliverable. */
   tick(): void {
-    void this.enqueue("tick", () => this.onTick());
+    // The tick's own time: the mailbox may run it after the clock has moved on (a loaded host, a harness that writes
+    // lines faster than the actor handles them), and a rung must see the time the tick stood for.
+    const at = this.d.clock.monotonicMs();
+    void this.enqueue("tick", () => this.onTick(at));
   }
 
-  /** `int.gap` (01 §6): reset the watchdog baselines and grant one idle window of grace. */
-  gap(): void {
+  /**
+   * `int.gap` (01 §6): reset the watchdog baselines, grant one idle window of grace and take the gap out of the run
+   * time, so a suspend never fires R8 (D73). `excessMs` is `gapExcessMs` of the gap's monotonic delta.
+   */
+  gap(excessMs: number): void {
+    const at = this.d.clock.monotonicMs();
     void this.enqueue("gap", () => {
+      const child = this.child;
+      if (child === undefined) return;
       const run = this.run;
-      if (run === undefined) return;
-      const now = this.d.clock.monotonicMs();
-      run.signals.lastEventAt = now;
-      for (const t of run.signals.openTools.values()) t.startedAt = now;
-      if (run.signals.openSpan !== null) run.signals.openSpan.startedAt = now;
-      run.graceUntil = now + watchdogLimits(this.d.config, "coordinator").idleMs;
+      child.grace.open(at, watchdogLimits(this.d.config, "coordinator").idleMs, run?.signals);
+      if (run !== undefined) run.gapExcludedMs += excessMs;
     });
   }
 
@@ -365,6 +373,7 @@ export class CoordinatorActor {
       channel: new AgentChannel(res.agent),
       exited: res.exited,
       spawnedMono: clock.monotonicMs(),
+      grace: new GapGrace(),
       handshake: new AbortController(),
       owned: false,
     };
@@ -457,7 +466,7 @@ export class CoordinatorActor {
       progress: 0,
       lastStop: null,
       rotate: null,
-      graceUntil: 0,
+      gapExcludedMs: 0,
     };
     this.run = run;
     // The prompt result is an input like any other: the mailbox never waits on the child.
@@ -740,10 +749,9 @@ export class CoordinatorActor {
 
   // ---- ticks: rungs (01 §3.3, coordinator column) ----
 
-  private onTick(): Promise<void> | void {
+  private onTick(now: number): Promise<void> | void {
     const child = this.child;
     const run = this.run;
-    const now = this.d.clock.monotonicMs();
     const s = this.state();
     if (child !== undefined && !child.owned) {
       const runState = s === "launching" || s === "dispatching" || s === "streaming" ? s : ("idle" as const);
@@ -753,10 +761,10 @@ export class CoordinatorActor {
         runState,
         // R1 is `rpc.exit` or the agent stream's EOF for the coordinator (K6), never the tick.
         pgidAlive: true,
-        windowStartedAt: run === undefined ? child.spawnedMono : run.dispatchedMono,
-        graceUntil: run?.graceUntil ?? 0,
-        // The run deadline is gap-adjusted already (monotonic time, D73).
-        elapsedMs: run === undefined ? 0 : now - run.dispatchedMono,
+        windowStartedAt: child.grace.windowStart(run === undefined ? child.spawnedMono : run.dispatchedMono),
+        graceUntil: child.grace.until,
+        // Gap-adjusted run time (D73): monotonic, without what `int.gap` found that no tick explains.
+        elapsedMs: run === undefined ? 0 : now - run.dispatchedMono - run.gapExcludedMs,
         deadlineMs: this.d.config.durationMs("limits.coordinator.run_deadline"),
         // R7's turn cap is checked at `turn_end`.
         cap: null,

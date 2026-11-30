@@ -8,6 +8,7 @@ import { fileURLToPath } from "node:url";
 import { DaemonStopParams, operatorSocketPath } from "@pp/protocol";
 import { ShellRegistry } from "./agent/shells.ts";
 import { type Clock, realClock } from "./clock/index.ts";
+import { deferWaitExpiries, gapExcessMs } from "./watchdog/gap.ts";
 import { gapWatcher, intervalTicks, type TickSource } from "./clock/tick.ts";
 import { writeAudit } from "./audit/audit.ts";
 import { ConfigError, defaultsSnapshot, type EffectiveConfig, loadConfig } from "./config/load.ts";
@@ -283,7 +284,8 @@ export async function main(argv: readonly string[], env: Env): Promise<number> {
   // also holds the event loop open. Under PP_CLOCK the harness's lines drive it instead of real time (04 §8.1).
   const tickMs = config.durationMs("clock.tick");
   const onTick = gapWatcher(clock, { tickMs, thresholdMs: config.durationMs("clock.gap_threshold") }, (g) => {
-    // `int.gap`: internal and audited, never an operator post (01 §5.1). Timer coalescing lands with M5-7.
+    // `int.gap`: internal and audited, never an operator post (01 §5.1). Due `wake_me` timers fire once per owner at
+    // this tick's `fireDueTimers`; due wait expiries move out by 5 min (D163).
     writeAudit(db, clock, {
       actor: "projectd",
       action: "clock_gap",
@@ -291,7 +293,10 @@ export async function main(argv: readonly string[], env: Env): Promise<number> {
     });
     logger.warn("int.gap", { kind: safe(g.gap ?? ""), dm_ms: g.dmMs, dw_ms: g.dwMs });
     shells.forgetObservations();
-    coordinator?.gap();
+    const deferred = deferWaitExpiries(db, clock.wallMs());
+    if (deferred > 0) logger.info("gap.waits_deferred", { count: deferred });
+    coordinator?.gap(gapExcessMs(g.dmMs, tickMs));
+    threads?.gap();
   });
 
   // Step 11: the operator socket (03 §3.3). An unsafe dir or socket is fatal; it never fixes itself, so the exit is

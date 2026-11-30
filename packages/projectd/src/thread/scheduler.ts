@@ -80,6 +80,11 @@ export class ThreadScheduler {
     this.kick();
   }
 
+  /** `int.gap` (01 §6): every live actor opens its grace window. */
+  gap(): void {
+    for (const a of this.actors.values()) a.gap();
+  }
+
   /** The live actor of a thread (the seam thread tools and outcomes reach a running child through). */
   actor(threadId: string): ThreadActor | undefined {
     const a = this.actors.get(threadId);

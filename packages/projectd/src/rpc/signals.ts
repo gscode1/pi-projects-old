@@ -63,6 +63,13 @@ export class ChildSignals {
     }
   }
 
+  /** `int.gap` (01 §6): nothing is known about the time that passed, so every baseline restarts at `now`. */
+  rebase(now: number): void {
+    this.lastEventAt = now;
+    for (const t of this.openTools.values()) t.startedAt = now;
+    if (this.openSpan !== null) this.openSpan.startedAt = now;
+  }
+
   /** The oldest non-exempt open tool, which R2 compares with the per-tool limit (01 §3.3). */
   oldestOpenTool(): (OpenTool & { toolCallId: string }) | undefined {
     let oldest: (OpenTool & { toolCallId: string }) | undefined;

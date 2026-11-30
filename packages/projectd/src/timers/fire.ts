@@ -3,7 +3,7 @@
 // `timer` inbox event. A `waiting_timer` thread becomes `ready` (T15); a running or stalled thread gets the event at
 // its run end (O4 re-prompts at once, FS-5); a thread waiting for the coordinator or the operator keeps waiting and
 // gets it with its next dispatch. The coordinator has no obligations: its timer is `delivered` with the event, which
-// K3 dispatches like any other. The 4th-consecutive-wake escalation (T16) and gap coalescing are M8-1 / M5-7.
+// K3 dispatches like any other. The 4th-consecutive-wake escalation (T16) is M8-1; a gap changes nothing here (one transaction per owner already coalesces, D163).
 
 import { writeAudit } from "../audit/audit.ts";
 import type { Clock } from "../clock/index.ts";
