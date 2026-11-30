@@ -9,7 +9,7 @@ import { postOperator } from "../inbox/posts.ts";
 import { sysScope } from "../ops/operations.ts";
 import type { Db } from "../store/db.ts";
 import { getThread, transitionThread } from "../thread/state.ts";
-import { type CardEnv, digestLimits, inboxCtx } from "./env.ts";
+import { type CardEnv, digestLimits, firstReminderAt, inboxCtx } from "./env.ts";
 import { type AskTicket, projectdCardSpec, type ProjectdCardCause } from "./options.ts";
 import { PROJECTD_CARD_TOOL } from "./rows.ts";
 
@@ -37,9 +37,21 @@ export function insertCard(env: CardEnv, db: Db, c: NewCard): string {
   const id = env.ids();
   const now = env.clock.wallMs();
   db.prepare(
-    `INSERT INTO decisions (id, thread_id, question, options, recommended, reason, origin, status, op_id, created_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, 'open', ?, ?)`,
-  ).run(id, c.threadId, c.question, JSON.stringify(c.options), c.recommended, c.reason, c.origin, c.opId, now);
+    `INSERT INTO decisions (id, thread_id, question, options, recommended, reason, origin, status, op_id, created_at,
+                            next_reminder_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, 'open', ?, ?, ?)`,
+  ).run(
+    id,
+    c.threadId,
+    c.question,
+    JSON.stringify(c.options),
+    c.recommended,
+    c.reason,
+    c.origin,
+    c.opId,
+    now,
+    firstReminderAt(env, now),
+  );
   const link = db.prepare("UPDATE tickets SET decision_id = ? WHERE id = ? AND thread_id = ?");
   for (const t of c.ticketIds) {
     if (link.run(id, t, c.threadId).changes !== 1) throw new RangeError(`ticket ${t} is not a ticket of ${c.threadId}`);

@@ -2,3 +2,4 @@
 export * from "./connection.ts";
 export * from "./cursor.ts";
 export * from "./paths.ts";
+export * from "./decide.ts";

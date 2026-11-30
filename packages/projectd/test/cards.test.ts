@@ -497,3 +497,60 @@ describe("operator-socket card methods (04 §3)", () => {
     expect(table.get("decisions.list")?.gate).toBe("none");
   });
 });
+
+describe("T-decision race: pp decide against decision_close (01 §1.5, P4; M6-5)", () => {
+  const winners = (x: ReturnType<typeof setup>, id: string) => ({
+    audits: (
+      x.s.db.prepare("SELECT detail FROM audit WHERE action = 'card_answered'").all() as { detail: string }[]
+    ).filter((a) => (JSON.parse(a.detail) as { decision_id: string }).decision_id === id).length,
+    acks: x.s.db
+      .prepare("SELECT count(*) AS n FROM messages WHERE dir = 'out' AND kind = 'ack' AND decision_id = ?")
+      .get(id) as { n: number },
+  });
+
+  it("pp decide first: decision_close gets E_STATE and changes nothing", () => {
+    const x = setup();
+    x.setState(x.t1, "waiting_coordinator", "ask");
+    const id = decisionId(x.request({ thread_id: x.t1 }));
+    const m = x.message("go with postgres");
+    expect(answerDecision(x.env, { decision_id: id, option: 1 })).toMatchObject({ status: "resolved" });
+    expect(err(x.call("decision_close", { decision_id: id, option: 0, operator_message_id: m.messageId }))).toBe(
+      "E_STATE",
+    );
+    expect(x.card(id)).toMatchObject({ resolved_by: "operator", answer: 1, answered_by_message_id: null });
+    expect(x.events(x.t1, "decision_answer")).toHaveLength(1);
+    expect(winners(x, id).audits).toBe(1);
+    expect(winners(x, id).acks.n).toBe(1);
+  });
+
+  it("decision_close first: pp decide is told when it was answered and changes nothing", () => {
+    const x = setup();
+    x.setState(x.t1, "waiting_coordinator", "ask");
+    const id = decisionId(x.request({ thread_id: x.t1 }));
+    const m = x.message("go with postgres");
+    expect(
+      res(x.call("decision_close", { decision_id: id, option: 1, operator_message_id: m.messageId })),
+    ).toMatchObject({
+      status: "resolved",
+    });
+    const late = answerDecision(x.env, { decision_id: id, option: 0 });
+    expect(late.status).toBe("already_resolved");
+    expect(late.note).toMatch(/^already answered at .*: postgres$/);
+    expect(x.card(id)).toMatchObject({ answer: 1, answered_by_message_id: m.messageId });
+    expect(x.events(x.t1, "decision_answer")).toHaveLength(1);
+    expect(winners(x, id).audits).toBe(1);
+    expect(winners(x, id).acks.n).toBe(1);
+  });
+
+  it("a card without a thread blocks nothing; its answer is one card event to the coordinator (D10)", () => {
+    const x = setup();
+    x.setState(x.t1, "running");
+    const id = decisionId(x.request());
+    expect(x.thread(x.t1).state).toBe("running");
+    expect(answerDecision(x.env, { decision_id: id, option: 0 }).status).toBe("resolved");
+    expect(answerDecision(x.env, { decision_id: id, option: 1 }).status).toBe("already_resolved");
+    expect(x.thread(x.t1).state).toBe("running");
+    expect(x.events("coordinator", "card_event")).toHaveLength(1);
+    expect(x.readied()).toBe(0);
+  });
+});

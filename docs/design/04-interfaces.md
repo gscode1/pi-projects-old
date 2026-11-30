@@ -351,7 +351,7 @@ Grammar: `pp [global flags] <command> [args]`. Global flags: `--project <id|path
 | `pp status` | `[--unseen]` (ro) | `--unseen` prints only the count (shell-prompt hook) |
 | `pp threads` | `[--state <s>…] [--all]` (ro) | default: non-closed |
 | `pp thread` | `show <t> \| cancel <t> \| close <t> [--delete-branch] \| restart <t>` | `restart` per T26 |
-| `pp decide` | `[<card> <option>] [--text <t>]` | no args: list open cards; option = index or label; `--text` carries the re-brief text of a projectd card (01 §1.6, D66) |
+| `pp decide` | `[<card> <option>] [--text <t>]` | no args: list open cards; option = index, label or unique label prefix, card = id or unique prefix (D191); `--text` carries the re-brief text of a projectd card (01 §1.6, D66); never prompts (headless over `ssh` without `-t`); a call that loses the race prints the note and exits 5 (D192) |
 | `pp memory` | `get [<key>…] \| list \| set <key> <value> [--expires <dur>] \| delete <key>` | `expected_revision` fetched and sent by `pp` |
 | `pp instructions` | `show \| edit \| confirm` | `edit` opens `$EDITOR` on a temp copy, then writes and confirms |
 | `pp deliver` | `<thread> [--remote <r>] [--yes]` | D39: prints the diff stat of `pp/<id>-<slug>` against its base, warns "snapshot skipped: N uncommitted files not included" when the cap skipped it, and asks before a plain push of a `done` code thread, or a `closed` one whose branch exists (`--yes` skips the question); scope `sys:deliver:<tid>:<sha>`; the only retry path for a failed push (Fable FB25) |

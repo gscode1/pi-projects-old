@@ -17,6 +17,8 @@ export interface CardRow {
   resolved_by: "operator" | "coordinator" | null;
   answer: number | null;
   answered_by_message_id: string | null;
+  reminder_step: number;
+  next_reminder_at: number | null;
   op_id: string;
   created_at: number;
   resolved_at: number | null;
