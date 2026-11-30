@@ -302,7 +302,7 @@ export class CoordinatorActor {
   }
 
   /**
-   * D273: a live change to a key `<capabilities>` lists (`deliver.push`, `workspace.push_remote`) reaches the live
+   * D273: a live change to a key `<capabilities>` lists (`workspace.push_remote`, `threads.ssh_agent`, `threads.bash_env_passthrough`) reaches the live
    * coordinator as one `notice` carrying the new text; a new child is welcomed with it instead.
    */
   private capabilitiesNotice(): void {

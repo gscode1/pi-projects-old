@@ -36,6 +36,7 @@ export function initWarnings(vcs: "git" | "none"): string[] {
   out.push(
     "threat model (03 §5): a hostile thread, or code a code thread runs, acts as your OS user: it can read ~/.pi/agent/auth.json and your files, and use the network",
     "no irreversible gate in v1 (D3): a code thread can merge, force-push, deploy or send mail; protect with branch protection and scoped tokens",
+    "threads can push and publish with your credentials when asked (D274): your SSH agent, `gh` auth and git credential helpers in HOME, and any env named in threads.bash_env_passthrough",
   );
   return out;
 }

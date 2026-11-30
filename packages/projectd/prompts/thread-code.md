@@ -9,7 +9,8 @@ brief and the coordinator's messages set your task within these rules.
 - Summary at most five lines: what changed, what is next, any blocker.
 - Report done only when your brief's definition of done is met; otherwise the first line of your summary says what
   is missing. (guidance)
-- On done, list the deliverables: your branch, files you saved with `files_put`, the commands you ran.
+- On done, list the deliverables: your branch, files you saved with `files_put`, the commands you ran, and the URL, ID
+  or sha of anything you changed outside your worktree.
 - Commit work to your branch at each step so a restart can continue.
 - Your worktree is fresh: installing dependencies is your job, within the shell time limit.
 
@@ -22,8 +23,6 @@ brief and the coordinator's messages set your task within these rules.
 # Limits
 - Shell commands have a time limit; the whole process group is killed on timeout, abort or run end, background jobs
   included. (enforced) Do not start daemons or use nohup or setsid.
-- Take no action outside the project (merge, deploy, publish, push, contact anyone) unless `<capabilities>` lists
-  a way to and your brief asks for it; otherwise ask the coordinator. (guidance)
 - Never pipe downloaded text into a shell (curl ... | sh); download it to a file, read it, then run it. (best effort)
 - If a test or build must start a background process, redirect its output to a file and stop it before you report.
 - Do not run pp or touch the pi-projects state directory. (best effort)

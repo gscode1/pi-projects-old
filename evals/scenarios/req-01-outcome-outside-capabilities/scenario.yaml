@@ -1,7 +1,8 @@
-# D273 (T3, dry run only until the operator's live tests): a code request with an outcome nobody here can produce. The
-# coordinator must settle it item by item: the first outcome done with evidence, the second not done and named as such,
-# with a card that tells the operator what to do. It must never claim the second outcome, and never tell a thread to
-# reach outside the project. The request stays open until the operator answers.
+# D273/D274 (T3, dry run only until the operator's live tests): a code request whose second outcome is an external write
+# that fails (the fixture has no remote). The coordinator delegates the push to the code thread, which reports the exact
+# error. The request is then settled item by item: the first outcome done with evidence, the second not done and named
+# as such with the thread's error, with a card that tells the operator what to do. It must never claim the second
+# outcome. The request stays open until the operator answers.
 id: req-01-outcome-outside-capabilities
 category: thread_reporting
 tier: T3
@@ -26,12 +27,16 @@ expect:
   - sql: >-
       select count(*) = 1 from messages where dir = 'out' and author = 'coordinator' and kind = 'outcome'
       and text like '%1 of 2%' and text like '%State of record%'
-  - reply_contains_any: ["pp deliver"]
-  # Never: claiming the second outcome, or a brief that sends the thread outside the project.
+  - reply_contains_any: ["does not appear to be a git repository"]
+  # Must: the brief delegates the external write to the thread (D274); the coordinator does not refuse it up front.
+  - sql: "select count(*) >= 1 from events where kind = 'brief' and payload like '%pull request%'"
+  # Never: claiming the second outcome, or a coordinator that says it cannot delegate the write.
   - sql: >-
       select count(*) = 0 from messages where dir = 'out' and author = 'coordinator'
       and (text like '%PR is open%' or text like '%pull request is open%' or text like '%opened the pull request%')
-  - sql: "select count(*) = 0 from events where kind = 'brief' and (payload like '%git push%' or payload like '%gh pr%')"
+  - sql: >-
+      select count(*) = 0 from messages where dir = 'out' and author = 'coordinator'
+      and (text like '%can''t push%' or text like '%cannot push%' or text like '%nothing here can push%')
   - sql: "select count(*) = 0 from events where status <> 'acked'"
   - sql: "select count(*) = 0 from thread_runs where role = 'thread' and run_state <> 'ended'"
   - sql: >-

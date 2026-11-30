@@ -331,7 +331,7 @@ Local semantics (binding, by reference): `LocalChildHost` = 03 §1.1-§1.4, §3.
 every signal; historical leaderless groups never signalled; EOF on `agent` raises `rpc.exit` after `isAlive`).
 `LocalWorkspaceProvider` = 02 §5: every git call with `core.hooksPath=/dev/null` and no inherited `GIT_*` variable;
 deterministic names (path, branch, `PP-Op:` trailer) make each method idempotent per `opId`; never force-push; `push` is requested only when D39 allows
-it (`deliver.push=true` on `done`, or `pp deliver`). Both are called outside transactions, bracketed by 02 §1.4
+it (`pp deliver`). Both are called outside transactions, bracketed by 02 §1.4
 operation rows. `ChildBackend` is the RPC-level interface over a `SpawnResult` (`prompt`, `abort`, `clear_queue`,
 `get_state`, `get_session_stats`, event stream); `RpcBackend` implements it for pi, `FakeBackend` for T1 (P66 naming).
 
@@ -347,7 +347,7 @@ Grammar: `pp [global flags] <command> [args]`. Global flags: `--project <id|path
 
 | Command | Args / flags | Notes |
 |---|---|---|
-| `pp init` | `[path] [--model-map type=model …] [--token-cap project=N,thread=N] [--push-remote <r>] [--no-watchdog]` | registers in `index.db`, creates state dir, `instructions.md`, `config.toml`, ntfy topic; runs `pi auth check` per provider (03 §1.3); requires the token caps when a mapped model has no price (D7); warns: non-git, threat model (03 §5), no irreversible gate (D3); installs the watchdog unless `--no-watchdog` |
+| `pp init` | `[path] [--model-map type=model …] [--token-cap project=N,thread=N] [--push-remote <r>] [--no-watchdog]` | registers in `index.db`, creates state dir, `instructions.md`, `config.toml`, ntfy topic; runs `pi auth check` per provider (03 §1.3); requires the token caps when a mapped model has no price (D7); warns: non-git, threat model (03 §5), no irreversible gate (D3), threads can push and publish with your credentials when asked (D274); installs the watchdog unless `--no-watchdog` |
 | `pp chat` | (none) | launcher only, no UI of its own: runs pi with the chat-mode extension (D129, below); returns pi's exit code; no `pi` on PATH → `pp: pi not found on PATH`, exit 4, `E_TOOL_NOT_FOUND` (D170) |
 | `pp send` | `<text…> [--wait <dur>]` | one message; `--wait` blocks until the first `MessageView` with `dir='out'` whose `acks` contains the message's event, or whose `event_id` is it (a degraded, capped or dead template, D61, D63) |
 | `pp inbox` | `[--all] [--no-mark]` | pull unseen posts once |
@@ -440,8 +440,8 @@ cost.project_cap`; `bash.default_timeout ≤ limits.code.per_tool − 1m` (only 
 | `bash.gate_ack_timeout` | `10s` | spawn | D35, 03 §2.1 |
 | `threads.max_running` | `2` | live | 01 §0 |
 | `threads.starts_per_24h` | `50` (rolling window; first refusal per window posts to the operator) | live | 01 T1, D52 |
-| `threads.ssh_agent` | `false` | spawn | D34 |
-| `threads.bash_env_passthrough` | `[]` | spawn | 03 §2.1 |
+| `threads.ssh_agent` | `true` | spawn | D34, D274 |
+| `threads.bash_env_passthrough` | `[]` | spawn | 03 §2.1, D274 |
 | `threads.repo_context_max` | `32KiB` | spawn | 03 §1.5 |
 | `files.quota_bytes` | `100MiB` per thread dir (`files_put` → `E_CAP`) | live | 04 §1.2 |
 | `memory.proposal_ttl` | `7d` | live | 03 §6.4 |
@@ -471,10 +471,9 @@ cost.project_cap`; `bash.default_timeout ≤ limits.code.per_tool − 1m` (only 
 | `safe.retry` | `30s` | restart | 02 §4 store-failure write retry (D154) |
 | `stop.clear_queue` / `.abort` / `.term_grace` / `.reap_confirm` / `.unkillable_after` / `.stdin_close` | `5s` / `30s` / `10s` / `5s` / `60s` / `10s` | live | 01 §3.5, D38 |
 | `clock.gap_threshold` / `clock.tick` | `30s` / `30s` | restart | 01 §6 |
-| `workspace.push_remote` | `"origin"` if present, else `"none"`; used only by `pp deliver` or `deliver.push=true` (D39) | live | 02 §5 |
+| `workspace.push_remote` | `"origin"` if present, else `"none"`; used by `pp deliver` and the read-only `ls-remote` at `done` (D39, D274, D280) | live | 02 §5 |
 | `workspace.retention_days` | `7` (terminal thread auto-closes after this, 01 T27) | live | 02 §5 |
 | `workspace.snapshot_max_files` / `.snapshot_max_bytes` | `1000` / `50MiB` | live | 02 §5 |
-| `deliver.push` | `false` | live | D39 |
 | `channels.ntfy.enabled` / `.url` / `.topic` / `.token_file` | `false` / `""` / generated 128-bit / `""` | live | D2, 03 §5 |
 | `log.level` / `log.max_bytes` / `log.keep` / `log.child_max_bytes` / `log.rpc_retention_days` | `info` / `10MiB` / `5` / `1MiB` / `7` | live | §7.2 |
 | `log.failed_agent_dir_days` | `7` (agent dir of a `failed` run kept for `pp doctor`) | live | 03 §1.3 |

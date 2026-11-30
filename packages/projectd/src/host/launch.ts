@@ -132,8 +132,10 @@ export interface EnvInput {
   /** `auth.source` (D33). With `env`, the `auth.env_keys` names are added. */
   authSource: "auth.json" | "env";
   authEnvKeys?: readonly string[];
-  /** `threads.ssh_agent` for a `code` thread (D34). */
+  /** `threads.ssh_agent` for a `code` thread (D34, D274). */
   sshAgent?: boolean;
+  /** `threads.bash_env_passthrough` for a `code` thread: operator-granted names, never `PP_*`/`PI_*` (03 §2.1, D274). */
+  bashPassthrough?: readonly string[];
 }
 
 /** pi's process env (03 §1.4). The bash env is a separate, narrower allowlist applied by the package (03 §2.1). */
@@ -146,6 +148,7 @@ export function buildChildEnv(env: Readonly<Record<string, string | undefined>>,
   for (const k of PI_ENV_KEYS) copy(k);
   if (i.authSource === "env") for (const k of i.authEnvKeys ?? []) copy(k);
   if (i.sshAgent === true) copy("SSH_AUTH_SOCK");
+  for (const k of i.bashPassthrough ?? []) copy(k);
   out["TERM"] = "dumb";
   out["NO_COLOR"] = "1";
   return out;

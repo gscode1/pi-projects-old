@@ -58,7 +58,14 @@ import { enqueueEvent, type InboxContext } from "../inbox/events.ts";
 import { postOperator } from "../inbox/posts.ts";
 import { type SettleCause, settleDispatch } from "../inbox/settle.ts";
 import { type Logger, safe } from "../log/logger.ts";
-import { capabilitiesHash, capabilityFacts, promptStamp, readRepoContext, welcomeSections } from "../prompts/index.ts";
+import {
+  capabilitiesHash,
+  capabilityFacts,
+  codeEnvOf,
+  promptStamp,
+  readRepoContext,
+  welcomeSections,
+} from "../prompts/index.ts";
 import type { Db } from "../store/db.ts";
 import type { StatePaths } from "../store/layout.ts";
 import type { Txns } from "../store/txn.ts";
@@ -319,6 +326,7 @@ export class ThreadActor {
           model,
           processEnv: this.d.spawn.processEnv,
           auth: this.d.spawn.auth,
+          codeEnv: codeEnvOf(config),
           ...(sessionFile === undefined ? {} : { sessionFile }),
         },
         this.d.spawn.test,
@@ -426,6 +434,7 @@ export class ThreadActor {
         capabilities: caps,
       }),
       tool_names: packageToolsFor(a.type),
+      ...(a.type === "code" ? { bash_env_passthrough: [...codeEnvOf(config).bashPassthrough] } : {}),
     };
     const handshake = this.d.handshake ?? launchHandshake;
     void handshake(child.channel, backend, this.d.expect, welcome, contract, { signal: child.handshake.signal }).then(

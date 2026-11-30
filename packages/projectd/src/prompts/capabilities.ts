@@ -9,31 +9,57 @@ import { sha256Hex } from "../canonical.ts";
 
 /** The live config keys the text depends on (a change sends the coordinator a notice). */
 export interface CapabilityFacts {
-  deliverPush: boolean;
   pushRemote: string | null;
+  /** `threads.ssh_agent`: the agent socket reaches a code thread's shell (D274). */
+  sshAgent: boolean;
+  /** `threads.bash_env_passthrough`: names only, never values (D274). */
+  passthrough: readonly string[];
 }
 
 export function capabilityFacts(config: EffectiveConfig): CapabilityFacts {
   const remote = config.get("workspace.push_remote");
-  return { deliverPush: config.boolean("deliver.push"), pushRemote: typeof remote === "string" ? remote : null };
+  return {
+    pushRemote: typeof remote === "string" ? remote : null,
+    sshAgent: config.boolean("threads.ssh_agent"),
+    passthrough: [...(config.get("threads.bash_env_passthrough") as string[])].sort(),
+  };
+}
+
+/** The env a `code` thread's shell gets beyond the fixed list (D274); the launch applies it to code threads only. */
+export function codeEnvOf(config: EffectiveConfig): { sshAgent: boolean; bashPassthrough: readonly string[] } {
+  return {
+    sshAgent: config.boolean("threads.ssh_agent"),
+    bashPassthrough: config.get("threads.bash_env_passthrough") as string[],
+  };
 }
 
 const list = (names: readonly string[]): string => names.join(", ");
 
 function finishedWork(f: CapabilityFacts): string {
-  return f.deliverPush && f.pushRemote !== null && f.pushRemote !== "none"
-    ? `When a code thread reports done, projectd pushes its branch to remote "${f.pushRemote}" (deliver.push is on).`
-    : "Finished work stays on this machine: nothing is pushed unless the operator runs `pp deliver <thread>`.";
+  const remote = f.pushRemote !== null && f.pushRemote !== "none" ? f.pushRemote : null;
+  return (
+    "projectd pushes nothing by itself; the operator can run `pp deliver <thread>` to push a done thread's branch. " +
+    "A code thread may change state outside its worktree (push, open a pull request, deploy, post) in its own shell " +
+    "when asked. projectd checks only that its branch is on the remote" +
+    (remote === null ? "" : ` (\`git ls-remote ${remote}\`, read-only, when the thread is done)`) +
+    "; a URL or ID a thread reports is cited, not verified."
+  );
 }
 
-const THREAD_LINES = (role: ToolRole): string[] => {
+const THREAD_LINES = (role: ToolRole, f: CapabilityFacts): string[] => {
   const code = role === "code";
   return [
     `- readonly thread: tools ${list(ROLE_TOOLS.readonly)}. No shell, no repository edits, no workspace (it reads the project root). ` +
       "Web: web_fetch only (public http(s) GET, no credentials, at most 256 KiB).",
     `- code thread: tools ${list(ROLE_TOOLS.code)}, plus a shell (bash) in its own git worktree on its own branch ` +
       "(the project root itself if the project is not a git repository). " +
-      "Network from its shell is unverified.",
+      "Its shell runs as the operator's OS user, so what that user can reach is reachable: files, the network, and the " +
+      "credentials in HOME (for example `gh` auth and git credential helpers). " +
+      (f.sshAgent ? "The operator's SSH agent socket is passed to it. " : "No SSH agent socket is passed to it. ") +
+      (f.passthrough.length === 0
+        ? "No extra environment variables are passed."
+        : `Environment variables passed by the operator: ${f.passthrough.join(", ")}.`) +
+      " Whether a given remote or service accepts it is unverified until a thread tries.",
   ].filter((_, i) => (role === "coordinator" ? true : code ? i === 1 : i === 0));
 };
 
@@ -44,10 +70,10 @@ export function renderCapabilities(role: ToolRole, f: CapabilityFacts): string {
     out.push(
       `You (coordinator): tools ${list(ROLE_TOOLS.coordinator)}. No shell, no files of your own, no network.`,
       "Thread types you can start:",
-      ...THREAD_LINES(role),
+      ...THREAD_LINES(role, f),
     );
   } else {
-    out.push(`You (${role} thread): tools ${list(ROLE_TOOLS[role])}.`, ...THREAD_LINES(role));
+    out.push(`You (${role} thread): tools ${list(ROLE_TOOLS[role])}.`, ...THREAD_LINES(role, f));
   }
   out.push(
     finishedWork(f),

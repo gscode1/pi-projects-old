@@ -40,6 +40,16 @@ describe("pp doctor: cost checks", () => {
     expect(priced.find((c) => c.name === "unpriced_models")).toMatchObject({ status: "ok" });
   });
 
+  it("D274: lists what a code thread's shell can reach, names only", async () => {
+    const c = await config(MODELS + CAPS + '[threads]\nbash_env_passthrough = ["GH_TOKEN"]\n');
+    const check = costChecks({ config: c, prices: NO_PRICES, auth: new Map() }).find(
+      (x) => x.name === "thread_credentials",
+    );
+    expect(check).toMatchObject({ status: "ok" });
+    expect(check?.detail).toContain("ssh agent on");
+    expect(check?.detail).toContain("env passed: GH_TOKEN");
+  });
+
   it("treats a $0 price as unpriced", async () => {
     const prices = stubPriceTable({ "x/m": { input: 0, output: 0 } });
     expect(await config(MODELS, prices)).toBeInstanceOf(ConfigError);

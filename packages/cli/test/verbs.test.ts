@@ -248,7 +248,7 @@ describe("pp deliver", () => {
     // Delivering again is a replay and asks nothing.
     const again = await pp(["deliver", "t1", "--remote", "origin"]);
     expect(again.asked).toEqual([]);
-    expect(again.out.at(-1)).toContain("already delivered");
+    expect(again.out.at(-1)).toContain("already on the remote");
   });
 
   it("declining the question pushes nothing (exit 1); without any way to ask it fails closed", async () => {

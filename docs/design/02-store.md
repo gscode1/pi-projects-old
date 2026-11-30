@@ -230,7 +230,7 @@ section). Signatures are owned by 04; semantics here:
 | `inspect(thread, base)` → `{kind, cwd, branch, base_sha, base_dirty, dirty_count}` | before `thread_start`'s transaction (D68): reads only, so `base_sha` and `base_dirty` return to the caller at once while the add runs later | `git rev-parse`, `git status` | — |
 | `prepare(intent)` | `worktree`: projectd's own operation `sys:worktree_create:<tid>`, inserted `pending` by `thread_start` (T1) and run after it returns; `shared`: lease row taken in the T2 admission transaction (D101, not a provider call); `none`: no-op (row only) | worktree add (repairs a partial add) | `worktree_create` |
 | `snapshot(intent)` → `{head_sha, snapshot_sha?, skipped?}` | every terminal state (O1, O2, T24), **after** `int.reaped`; its op is inserted `pending` in the terminal transaction (D67) | snapshot commit | `worktree_snapshot` |
-| `push(intent)` → `{pushed_sha}` | only on `pp deliver` or `deliver.push=true` on `done` (D39); intent `{remote, branch, sha}` takes the sha the snapshot recorded | `git push <remote> <sha>:refs/heads/<branch>` by projectd (D34) | `branch_push` |
+| `push(intent)` → `{pushed_sha}` | only on `pp deliver` (D39, D280: `deliver.push` is removed); intent `{remote, branch, sha}` takes the sha the snapshot recorded | `git push <remote> <sha>:refs/heads/<branch>` by projectd (D34) | `branch_push` |
 | `cleanup(intent)` | `close` (T27: operator, coordinator, or `tm.retention` auto-close), superseded parent | worktree remove (never forced) + prune | `worktree_remove` |
 | `probe(op)` | startup step 6 (§4) | the probes of §4 step 6 | — |
 
@@ -274,15 +274,17 @@ The child only ever sees `cwd`; it reaches the store, files and memory only thro
   it after a crash (D67).
   Branches are **never deleted automatically**.
   `files/<thread-id>/` is kept for the life of the project.
-- **Push (D34).** Threads get no `SSH_AUTH_SOCK` by default (03 §2.1), so projectd pushes the deliverable branch
-  itself, from its own environment, only when the operator runs `pp deliver <thread>` or the project sets `deliver.push=true` (D39, default false; never on plain `done`): external operation `branch_push` with intent `{remote, branch,
+- **Push (D34, D274).** projectd pushes the deliverable branch
+  itself, from its own environment, only when the operator runs `pp deliver <thread>` (D39, D280; never on `done`): external operation `branch_push` with intent `{remote, branch,
   sha}`, a plain (non-force) `git -c core.hooksPath=/dev/null push <remote> <sha>:refs/heads/<branch>` of exactly the intent's sha; `pp deliver` first
   prints the diff stat against the base, warns when the snapshot was skipped by the cap ("N uncommitted files not
   included"), and asks before pushing (04 §5); it works on `done` and on `closed` threads whose branch exists
   (04 §5). Reconciled by
-  `git ls-remote` (§4 step 6). Remote = setting `workspace.push_remote` (default `origin` if the project has it; `none` disables). Without `pp deliver` or `deliver.push=true` nothing is pushed. A failed push leaves the thread `done`, stores `last_error` on the op and posts an operator
+  `git ls-remote` (§4 step 6). Remote = setting `workspace.push_remote` (default `origin` if the project has it; `none` disables). Without `pp deliver` projectd pushes nothing; `pp deliver` answers "already on the remote" when `git ls-remote` shows the sha. A failed push leaves the thread `done`, stores `last_error` on the op and posts an operator
   notice; it is retried only by `pp deliver`, never at startup (D39, Fable FB25). `shared` and `none` workspaces never push.
-  With the per-project opt-in `threads.ssh_agent=true` a `code` thread may also push itself.
+  A `code` thread may also push or publish itself when asked (`threads.ssh_agent` defaults to true, D274). At `done`
+  projectd makes one read-only `git ls-remote <push_remote> refs/heads/<branch>`; a branch at the snapshot sha sets
+  `pushed_sha` and an audit `branch_observed` ("observed"). Nothing else is written to the remote.
 - **Linked follow-up (D11).** A new thread has `parent_thread_id` set. It gets a new branch from the parent's tip and a
   new worktree. The parent's worktree becomes `superseded` and is removed, because its branch holds everything.
 - **Cleanup.** The worktree is removed (`git worktree remove`, which is clean after the snapshot, then

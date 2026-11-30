@@ -59,6 +59,8 @@ export const WelcomePayload = Type.Object({
     capabilities: Type.Optional(Type.String()),
   }),
   tool_names: Type.Array(Str(64)),
+  /** `threads.bash_env_passthrough` for a `code` thread (D274): the names its bash env may carry beyond the fixed list. */
+  bash_env_passthrough: Type.Optional(Type.Array(Str(128))),
 });
 export type WelcomePayload = Static<typeof WelcomePayload>;
 

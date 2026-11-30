@@ -128,7 +128,7 @@ T-run-end transaction. Before O1-O7, a run that ended on a provider/transport er
 
 | # | Run result | Next |
 |---|---|---|
-| O1 | `report(done)` | open obligations → `cancelled` (hint); inbox events not yet delivered → `superseded` + hint, and an operator post for an `operator_attached` one (D71); kill; `done` with the `worktree_snapshot` op `pending` in the same transaction (D67); after `int.reaped`, `WorkspaceProvider.collect` (snapshot; push only if `deliver.push=true`, else on `pp deliver`, D39, 02 §5); flush digest |
+| O1 | `report(done)` | open obligations → `cancelled` (hint); inbox events not yet delivered → `superseded` + hint, and an operator post for an `operator_attached` one (D71); kill; `done` with the `worktree_snapshot` op `pending` in the same transaction (D67); after `int.reaped`, `WorkspaceProvider.collect` (snapshot, then one read-only `ls-remote` of the branch, D274; projectd pushes only on `pp deliver`, D39, D280, 02 §5); flush digest |
 | O2 | `report(failed)` | same, but `collect` snapshots only (no push); `failed`; projectd posts "t<n> failed: summary" to the operator (D73); flush digest |
 | O3 | `report(checkpoint)` or `report(waiting)`, and an open **blocking decision** | kill; `waiting_operator` (other satisfied events held) |
 | O4 | `report(checkpoint)`, or `report(waiting)` with a `satisfied` obligation or a pending inbox event | `dispatch` next run in the same child, all satisfied/inbox events coalesced into one prompt ("one event per thread run"); `checkpoint` alone dispatches "continue from your checkpoint". Exception: the 3rd consecutive `checkpoint` run with no built-in tool call and no inbox event → kill; `waiting_coordinator(no_progress)`; flush digest (D1, a count; "built-in" excludes role tools, D122) |
