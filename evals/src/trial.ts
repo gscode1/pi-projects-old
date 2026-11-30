@@ -166,6 +166,9 @@ const BUSY_SQL = `SELECT
   (SELECT count(*) FROM thread_runs WHERE role = 'thread' AND run_state <> 'ended') +
   (SELECT count(*) FROM threads WHERE state IN ('queued', 'ready', 'running', 'stalled')) AS busy`;
 
+/** D275: the cap a real-model trial gets when its scenario names none (the pre-D275 default of `cost.project_cap`). */
+const DEFAULT_PROJECT_CAP_USD = 20;
+
 const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 
 function fauxExpectFailures(agentsDir: string): string[] {
@@ -199,9 +202,10 @@ export async function runTrial(s: Scenario, o: TrialOptions): Promise<TrialResul
   const fixture = s.fixture?.repo;
   // A project id of its own: the operator socket path derives from it (04 §3), so trials can run side by side.
   const config: Record<string, unknown> = mergeConfig({ ...s.config }, o.real?.configOverlay ?? {});
-  if (real && s.limits.project_cap_usd !== undefined) {
-    // projectd's own D7 cap (06 §4.1); `cost.thread_cap` may not exceed it, so it follows the cap down.
-    const cap = s.limits.project_cap_usd;
+  if (real) {
+    // D275: projectd has no cost cap by default, so a real-money run sets one explicitly (06 §4.1): the scenario's, or
+    // the former default. `cost.thread_cap` may not exceed it, so it follows the cap down.
+    const cap = s.limits.project_cap_usd ?? DEFAULT_PROJECT_CAP_USD;
     config["cost"] = { project_cap: cap, thread_cap: Math.min(cap, 5), ...(config["cost"] as object | undefined) };
   }
   const project = createTestProject(o.dir, {
