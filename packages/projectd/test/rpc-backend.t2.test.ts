@@ -123,6 +123,18 @@ describe("S14: token accounting", () => {
       }
       steps.push(text("done", { usage: usageOf(TURNS - 1) }));
       const c = await startChild({ steps });
+      // A plain RPC round trip on the same child and runner: the yardstick for "stats is not slow" (#108).
+      const median = (xs: number[]) => [...xs].sort((a, b) => a - b)[Math.floor(xs.length / 2)] ?? Infinity;
+      const roundTrips = async () => {
+        const out: number[] = [];
+        for (let i = 0; i < 20; i++) {
+          const t0 = realClock.monotonicMs();
+          await c.backend.getState();
+          out.push(realClock.monotonicMs() - t0);
+        }
+        return median(out);
+      };
+      const baselineBefore = await roundTrips();
       const add = (a: TurnUsage, b: TurnUsage): TurnUsage => ({
         input_tokens: a.input_tokens + b.input_tokens,
         output_tokens: a.output_tokens + b.output_tokens,
@@ -161,11 +173,14 @@ describe("S14: token accounting", () => {
           `${samples.filter((s) => s.lead !== "none").length} lead by the in-flight turn; ` +
           `latency p50 ${p50.toFixed(1)} ms, max ${ms.at(-1)?.toFixed(1)} ms`,
       );
-      // "stats < 50 ms" is the median of the 20 calls (ADR 0001, S14): it is ~2 ms on macOS and CI, so a real
-      // regression still fails, while one call stalled by a loaded runner (53.8 ms seen, #48) does not. The per-call
-      // cap still catches a call that blocks.
-      expect(p50).toBeLessThan(50);
-      expect(ms.at(-1)).toBeLessThan(250);
+      // "stats < 50 ms" (ADR 0001, S14) is ~2 ms on macOS and CI when idle. A loaded runner slows every RPC, so the
+      // bound scales with a plain round trip measured here before and after (the slower of the two): the median must
+      // stay under max(50 ms, 10x that), and no single call may exceed max(250 ms, 100x that). A regression where
+      // stats does real work still fails by a factor; a stalled runner (310 ms seen, #108) moves the baseline too.
+      const baseline = Math.max(baselineBefore, await roundTrips());
+      console.log(`S14: RPC round-trip baseline p50 ${baseline.toFixed(1)} ms`);
+      expect(p50).toBeLessThan(Math.max(50, 10 * baseline));
+      expect(ms.at(-1)).toBeLessThan(Math.max(250, 100 * baseline));
     },
   );
 });
