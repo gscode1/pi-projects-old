@@ -1,18 +1,23 @@
 // The system prompt of every child (03 §1.5, §7; PRD §3.5). projectd builds the texts and sends them in
 // `welcome.sections`; here, in `before_agent_start`, the role prompt replaces pi's coding-assistant preamble and the
-// other three become fenced sections, highest authority first. Everything pi would add from disk is cleared on every
+// others become fenced sections, highest authority first. Everything pi would add from disk is cleared on every
 // run, so nothing enters the prompt unfenced [code]; what the fence makes the model do is guidance.
 
 import type { NormalizedBuildSystemPromptOptions } from "@earendil-works/pi-coding-agent";
 import { type FenceName, fencedSectionContent, type WelcomePayload } from "@pp/protocol";
 import type { PackageContext } from "./context.ts";
 
-/** Section order is precedence order (PRD §3.5): instructions > memory > repo context; capabilities are code-built facts and carry no authority. */
+/**
+ * Section order is precedence order (PRD §3.5, D300): instructions > memory > a thread's brief (coordinator-written)
+ * > repo context > the parent thread (thread data); capabilities are code-built facts and carry no authority.
+ */
 const SECTIONS: readonly (readonly [FenceName, keyof WelcomePayload["sections"]])[] = [
   ["capabilities", "capabilities"],
   ["project-instructions", "project_instructions"],
   ["project-memory", "project_memory"],
+  ["brief", "brief"],
   ["repo-context", "repo_context"],
+  ["parent-thread", "parent_thread"],
 ];
 
 /** Applies `welcome.sections` to pi's mutable prompt options (exported for the fence snapshot test). */
