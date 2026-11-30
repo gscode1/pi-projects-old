@@ -7,7 +7,9 @@
 // Pass: 0 protocol errors; 0 leaked pgids; total RSS ≤ 750 MB and ≤ 300 MB per child; spawn → `agent_start` p95 < 3 s.
 //
 // The full probe runs nightly (`PP_S18=1`, job `s18`) and gates on the budgets; every T2 run takes a short variant of
-// the same code (20 s, 10 spawns) that gates on protocol errors, leaked pgids and the spawn count only.
+// the same code that gates on protocol errors, leaked pgids and completed thread cycles only. The short form has no
+// wall window: it runs until SHORT_CYCLES threads have ended `done`, 3 children were seen at once and SPAWNS spawns were
+// measured, and fails only when nothing changes for STALL_MS (#162: a fixed 20 s saw too few spawns on a loaded host).
 // `PP_S18_MINUTES` overrides the soak length.
 
 import { execFileSync } from "node:child_process";
@@ -43,6 +45,10 @@ import { tempDir } from "./helpers.ts";
 
 const FULL = process.env["PP_S18"] === "1";
 const SOAK_MS = FULL ? Number(process.env["PP_S18_MINUTES"] ?? "30") * 60_000 : 20_000;
+/** Short form: completed thread cycles (done, next queued thread admitted) to wait for. */
+const SHORT_CYCLES = 3;
+/** Short form: longest stretch without any state change before it fails; every change restarts it. */
+const STALL_MS = 90_000;
 const SAMPLE_MS = FULL ? 10_000 : 2_000;
 const MESSAGE_MS = FULL ? 10_000 : 4_000;
 const SPAWNS = FULL ? 50 : 10;
@@ -99,7 +105,10 @@ function p95(xs: number[]): number {
 
 describe("S18: coordinator + 2 threads", () => {
   it(
-    `3 concurrent children for ${SOAK_MS / 1000} s, at least ${SPAWNS} spawns`,
+    FULL
+      ? `3 concurrent children for ${SOAK_MS / 1000} s, at least ${SPAWNS} spawns`
+      : `3 concurrent children, at least ${SHORT_CYCLES} thread cycles, at least ${SPAWNS} spawns`,
+    // The hang guard; the short form's own stall bound fires first.
     { timeout: SOAK_MS + 300_000 },
     async () => {
       const project = createTestProject(tempDir("pp-s18-"), { toml: "[threads]\nmax_running = 2\n" });
@@ -272,13 +281,30 @@ describe("S18: coordinator + 2 threads", () => {
         const start = realClock.monotonicMs();
         let nextSample = start;
         let nextMessage = start + MESSAGE_MS;
-        while (realClock.monotonicMs() - start < SOAK_MS) {
+        let seenMax = 0;
+        let progress = "";
+        let progressAt = start;
+        const soaked = () =>
+          FULL
+            ? realClock.monotonicMs() - start >= SOAK_MS
+            : runsOf.size >= SHORT_CYCLES && seenMax >= 3 && latencies.length >= SPAWNS;
+        while (!soaked()) {
           const t = realClock.monotonicMs();
+          if (!FULL) {
+            const sig = JSON.stringify([runsOf.size, threadRunsDone, latencies.length, seenMax, liveChildren().length]);
+            if (sig !== progress) {
+              progress = sig;
+              progressAt = t;
+            } else if (t - progressAt > STALL_MS) {
+              throw new Error(`S18 stalled for ${STALL_MS} ms at ${sig}: ${diag()}`);
+            }
+          }
           if (t >= nextSample) {
             const kids = liveChildren();
             const rss = rssKiB(kids.map((k) => k.pid));
             const values = [...rss.values()];
             samples.push({ total: values.reduce((a, b) => a + b, 0), max: Math.max(0, ...values), n: values.length });
+            seenMax = Math.max(seenMax, values.length);
             nextSample += SAMPLE_MS;
           }
           if (t >= nextMessage) {
@@ -292,9 +318,9 @@ describe("S18: coordinator + 2 threads", () => {
           n: 0,
         });
         expect(Math.max(...samples.map((s) => s.n))).toBe(3);
-        expect(runsOf.size, diag()).toBeGreaterThan(2);
+        expect(runsOf.size, diag()).toBeGreaterThanOrEqual(FULL ? 3 : SHORT_CYCLES);
 
-        // Spawn latency: every thread spawn of the soak counts; a short soak may still need a few more.
+        // Spawn latency: every thread spawn of the soak counts; the full soak may still need a few more.
         const deadline = realClock.monotonicMs() + 240_000;
         while (latencies.length < SPAWNS && realClock.monotonicMs() < deadline) {
           await sleep(50);
