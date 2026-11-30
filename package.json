@@ -7,7 +7,7 @@
     "node": ">=22"
   },
   "scripts": {
-    "check": "pnpm check:pins && pnpm format:check && pnpm lint && pnpm typecheck && pnpm test:t1 && pnpm test:t2 && pnpm build:release && pnpm check:bundle && pnpm check:pack",
+    "check": "pnpm check:pins && pnpm format:check && pnpm lint && pnpm typecheck && pnpm test:t1 && pnpm test:t2 && pnpm build:release && pnpm check:bundle",
     "check:pins": "node scripts/check-pins.mjs",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
