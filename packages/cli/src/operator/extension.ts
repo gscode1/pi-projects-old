@@ -232,7 +232,8 @@ export function createOperator<P extends { id: string }>(pi: ExtensionAPI, deps:
     pi.appendEntry<SentData>(ENTRY.sent, { text });
     try {
       const p = project();
-      await call(p, (c) => c.call("message.send", { text, client_msg_id: randomUUID() }));
+      const clientMsgId = randomUUID();
+      await call(p, (c) => c.call("message.send", { text, client_msg_id: clientMsgId }));
       ensurePoller();
     } catch (e) {
       note(`not sent: ${errorText(e)}`, "error");
