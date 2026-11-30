@@ -9,12 +9,25 @@ import { Operations } from "../src/ops/operations.ts";
 import { recoverThreadRuns, type RecoverThreadsDeps } from "../src/recover/threads.ts";
 import { FakeChildHost } from "../src/testing/fake-child-host.ts";
 import { reportRunEnd } from "../src/thread/report/outcomes.ts";
+import { FakeWorkspaceProvider } from "../src/testing/fake-workspace-provider.ts";
+import { threadWorkspaceHooks } from "../src/thread/workspace-hooks.ts";
+import { WorkspaceService } from "../src/workspace/service.ts";
+import { tempDir } from "./helpers.ts";
 import { threadStore } from "./thread-fixture.ts";
 
-async function setup(pending: string, o: { restartsUsed?: number; report?: "done" | "checkpoint" } = {}) {
+async function setup(
+  pending: string,
+  o: { restartsUsed?: number; report?: "done" | "checkpoint" | "failed"; worktree?: boolean } = {},
+) {
   const s = threadStore();
   const host = new FakeChildHost(s.clock);
-  const tid = s.thread(1, { state: "stalled" });
+  const tid = s.thread(1, {
+    state: "stalled",
+    ...(o.worktree === true
+      ? { type: "code" as const, workspace: { kind: "worktree" as const, status: "active" } }
+      : {}),
+  });
+  if (o.worktree === true) s.db.prepare("UPDATE workspaces SET branch = 'pp/t1' WHERE thread_id = 't1'").run();
   if (o.restartsUsed !== undefined) {
     s.db.prepare("UPDATE threads SET restarts_used = ? WHERE id = ?").run(o.restartsUsed, tid);
   }
@@ -74,6 +87,17 @@ async function setup(pending: string, o: { restartsUsed?: number; report?: "done
     s.db.prepare("UPDATE dispatches SET report_id = ? WHERE id = ?").run(rid, d.dispatchId);
   }
   const ops = new Operations({ txns: s.txns, clock: s.clock, ids: s.ids });
+  // The production wiring (main.ts) hands the same service to recovery, so a startup finalize reaches the D67 step.
+  const workspace = new WorkspaceService({
+    db: s.db,
+    txns: s.txns,
+    ops,
+    clock: s.clock,
+    ids: s.ids,
+    provider: new FakeWorkspaceProvider({ root: s.project.repo, worktreesDir: tempDir("pp-wt-"), vcs: "git" }),
+    hooks: threadWorkspaceHooks({ clock: s.clock, ids: s.ids, config: s.config }),
+    limits: () => ({ snapshotMaxFiles: 1000, snapshotMaxBytes: 1 << 26 }),
+  });
   const deps: RecoverThreadsDeps = {
     db: s.db,
     txns: s.txns,
@@ -86,7 +110,7 @@ async function setup(pending: string, o: { restartsUsed?: number; report?: "done
     agentsDir: s.project.repo,
     successor: {
       env: { db: s.db, txns: s.txns, clock: s.clock, ids: s.ids, config: s.config, ops },
-      runEnd: reportRunEnd({ config: s.config }),
+      runEnd: reportRunEnd({ config: s.config, ...(o.worktree === true ? { workspace } : {}) }),
       digest: { windowMs: 60_000, maxHints: 10 },
     },
   };
@@ -136,6 +160,17 @@ describe("startup recovery of an unfinished stop_run (02 §4 step 9, D148)", () 
     const cp = await setup("stop_run:finalize", { report: "checkpoint" });
     await recoverThreadRuns(cp.deps);
     expect(cp.thread()).toMatchObject({ state: "ready", state_cause: "finalize" });
+  });
+
+  it("a finalize at startup records the D67 snapshot operation for a worktree thread", async () => {
+    for (const report of ["done", "failed"] as const) {
+      const t = await setup("stop_run:finalize", { report, worktree: true });
+      await recoverThreadRuns(t.deps);
+      expect(t.thread().state).toBe(report);
+      expect(t.s.db.prepare("SELECT tool, status FROM operations WHERE tool = 'worktree_snapshot'").all()).toEqual([
+        { tool: "worktree_snapshot", status: "pending" },
+      ]);
+    }
   });
 
   it("a cancel's thread stays cancelled", async () => {

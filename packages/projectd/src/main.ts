@@ -393,6 +393,36 @@ export async function main(argv: readonly string[], env: Env): Promise<number> {
   opsockRef.current = opsock;
   logger.info("opsock.listening", { path: safe(socketPath) });
 
+  // Workspaces (02 §5, D68, D100): thread transitions reach the state machine through its hooks (D101). Built before
+  // recovery so a `done`/`failed` report finalized there records its D67 snapshot operation (reconcile runs it, step 6).
+  const workspace =
+    registered && projectRow !== undefined
+      ? new WorkspaceService({
+          db,
+          txns,
+          ops,
+          clock,
+          ids,
+          provider: new LocalWorkspaceProvider({
+            root: projectRow.root,
+            vcs: projectRow.vcs,
+            worktreesDir: worktreesDir(dataRoot(env), args.project),
+          }),
+          hooks: threadWorkspaceHooks({
+            clock,
+            ids,
+            config,
+            onOutbound: () => opsock.notifyOutbound(),
+            onReady: () => threads?.kick(),
+          }),
+          limits: () => ({
+            snapshotMaxFiles: config.number("workspace.snapshot_max_files"),
+            snapshotMaxBytes: config.sizeBytes("workspace.snapshot_max_bytes"),
+          }),
+          push: () => config.boolean("channels.ntfy.enabled"),
+        })
+      : undefined;
+
   // 02 §4 steps 4, 5 and 9 (D152): every child the previous projectd left is reaped and its run closed, in safe mode
   // too. The socket is already open, so an operator message sent from here on is stored and answered (FS-15).
   const recovery = await recoverRuns({
@@ -410,8 +440,12 @@ export async function main(argv: readonly string[], env: Env): Promise<number> {
     onOutbound: () => opsock.notifyOutbound(),
     successor: {
       env: { db, txns, clock, ids, config, ops, onOutbound: () => opsock.notifyOutbound() },
-      // No workspace service yet (it is built after recovery): a finalized terminal report skips its D67 snapshot step.
-      runEnd: reportRunEnd({ config, onOutbound: () => opsock.notifyOutbound() }),
+      // With the workspace service, a finalized terminal report records its D67 snapshot op; `reconcile` runs it.
+      runEnd: reportRunEnd({
+        config,
+        onOutbound: () => opsock.notifyOutbound(),
+        ...(workspace === undefined ? {} : { workspace }),
+      }),
       digest: { windowMs: config.durationMs("digest.window"), maxHints: config.number("digest.max_hints") },
     },
   });
@@ -431,7 +465,7 @@ export async function main(argv: readonly string[], env: Env): Promise<number> {
 
   // The coordinator (01 §2): recovered `down`, then started by the first deliverable event. `safe` mode makes no
   // deliveries (02 §4 step 11), so it gets no coordinator.
-  if (registered && projectRow !== undefined && !boot.enterSafe) {
+  if (registered && projectRow !== undefined && workspace !== undefined && !boot.enterSafe) {
     const auth: EnvInput = {
       authSource: config.string("auth.source") === "env" ? "env" : "auth.json",
       authEnvKeys: config.get("auth.env_keys") as string[],
@@ -455,32 +489,7 @@ export async function main(argv: readonly string[], env: Env): Promise<number> {
         },
       });
     const expect = { pkgVersion: PKG_VERSION, piVersion: PI_PIN, build: BUILD } as const;
-    // Workspaces (02 §5, D68, D100): thread transitions reach the state machine through its hooks (D101); a worktree
-    // add a crash left pending is finished before any thread can be admitted (02 §4 step 6).
-    const workspace = new WorkspaceService({
-      db,
-      txns,
-      ops,
-      clock,
-      ids,
-      provider: new LocalWorkspaceProvider({
-        root: projectRow.root,
-        vcs: projectRow.vcs,
-        worktreesDir: worktreesDir(dataRoot(env), args.project),
-      }),
-      hooks: threadWorkspaceHooks({
-        clock,
-        ids,
-        config,
-        onOutbound: () => opsock.notifyOutbound(),
-        onReady: () => threads?.kick(),
-      }),
-      limits: () => ({
-        snapshotMaxFiles: config.number("workspace.snapshot_max_files"),
-        snapshotMaxBytes: config.sizeBytes("workspace.snapshot_max_bytes"),
-      }),
-      push: () => config.boolean("channels.ntfy.enabled"),
-    });
+    // A worktree add a crash left pending is finished before any thread can be admitted (02 §4 step 6).
     const reconciled = await workspace.reconcile();
     logger.info("workspace.reconciled", { ...reconciled });
     coordinator = new CoordinatorActor({
