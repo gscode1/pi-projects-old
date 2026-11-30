@@ -85,13 +85,20 @@ async function operator(operatorScript: { steps: unknown[] }): Promise<Operator>
     },
     rows: () => {
       if (!existsSync(join(s.env["XDG_DATA_HOME"] ?? "", "pi-projects", "repo", "project.db"))) return [];
-      const d = db();
+      let d: ReturnType<typeof db>;
+      try {
+        d = db();
+      } catch {
+        return [];
+      }
       try {
         return d.prepare("SELECT channel, author, text FROM messages WHERE dir = 'in' ORDER BY id").all() as {
           channel: string;
           author: string;
           text: string;
         }[];
+      } catch {
+        return []; // projectd is still creating the store (the file exists before its tables do)
       } finally {
         d.close();
       }
