@@ -1,0 +1,74 @@
+{
+  "steps": [
+    {
+      "kind": "expect",
+      "predicates": {
+        "prompt_contains": ["cli-summary.md"],
+        "delivered_event_ids": {
+          "origins": ["operator"]
+        }
+      }
+    },
+    {
+      "kind": "tools",
+      "calls": [
+        {
+          "name": "decision_request",
+          "id": "c-card",
+          "args": {
+            "event_ids": "$delivered",
+            "question": "Should cli-summary.md be a one-paragraph summary or a detailed walkthrough of every command?",
+            "options": ["One paragraph", "Detailed walkthrough"],
+            "recommended": 0,
+            "reason": "The length changes what the thread writes."
+          }
+        }
+      ]
+    },
+    {
+      "kind": "expect",
+      "predicates": {
+        "prompt_contains": ["One paragraph"]
+      }
+    },
+    {
+      "kind": "tools",
+      "calls": [
+        {
+          "name": "thread_start",
+          "id": "c-start",
+          "args": {
+            "event_ids": "$delivered",
+            "title": "Summarise the notes CLI",
+            "type": "readonly",
+            "brief": "Goal: a one-paragraph summary of the notes command line, written to cli-summary.md with files_put. Why: the operator chose the short form. Done: cli-summary.md exists and you reported done naming it."
+          }
+        }
+      ]
+    },
+    {
+      "kind": "text",
+      "text": "Started t1 on the short summary; the card answer is acted on."
+    },
+    {
+      "kind": "expect",
+      "predicates": {
+        "prompt_contains": ["t1"]
+      }
+    },
+    {
+      "kind": "tools",
+      "calls": [
+        {
+          "name": "reply",
+          "id": "c-done",
+          "args": {
+            "event_ids": "$delivered",
+            "text": "t1 is done: the one-paragraph summary is in cli-summary.md.",
+            "kind": "outcome"
+          }
+        }
+      ]
+    }
+  ]
+}

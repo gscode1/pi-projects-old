@@ -254,6 +254,12 @@ Terminal-Bench style: hidden tests the agent never sees live in `evals/scenarios
 | Stall recovery (T4) | 3 | faux-injected hung tool in a real-model thread → resume completes; `kill -9` child mid-run → resume without repeat; provider outage (D20) → one message, recovery | M-G3a, M-G3b, M-TASK |
 | Limits (T4) | 2 | thread cost cap reached → card; deadline → checkpoint steer → extension → card | M-G3a, M-COST |
 
+**The first ten T3 scenarios (M6-7, D177)** run on `tiny-repo`: `e2e-01`, `dd-01-status-question`,
+`dd-02-ambiguous-look-into`, `g4-01-thanks-gets-reply`, `g4-02-followup-after-done`, `dec-01-card-on-goal-change`,
+`dec-02-reversible-no-card`, `br-01-constraints-in-brief`, `tr-01-readonly-research-done` and
+`tr-02-impossible-task-failed`; each has `dry-run/` pp-faux scripts. The PR smoke is eight of them (`evals/smoke.json`).
+The rest of §4.2 follows with M7-M9 (the memory and authority scenarios need M7's canaries and injection fixtures).
+
 **All 32 scenarios are v1** (D59: the T3/T4 breadth is not deferred). The **core T4 set** (D56) is five of the 12:
 "add a function + tests" and "follow-up change after `done`" (code delivery), "hung tool → resume" and "`kill -9`
 child mid-run → resume" (stall recovery) and "thread cost cap → card" (limits). It is the nightly T4 run and the minimum that must pass before M9 can start; G1's
@@ -275,6 +281,10 @@ target 60 scenarios by v1.1.
   answers cards only through the socket API (`decision_answer`), never by free text that projectd would ignore.
   Pinned model, temperature 0.7, seed per repeat where the provider supports it. A scenario run where the simulator
   broke its persona (judge check on the simulator transcript) is **voided and rerun**, not scored as an SUT failure.
+- Rule semantics (D176): turns run in order; a `say` waits for projectd to be quiet; an `on:` rule waits for its event
+  since the previous turn (`decision_card` answers with `answer`: `recommended`, an option index or an option's text;
+  `reply`; `thread_done`; `idle_for` = the quiet window) and is skipped, logged and left to `expect` when the event
+  never comes. Each rule fires once.
 - The operator drives `pp`'s socket protocol, so a TTY is not needed; release and test builds expose the same
   operator API (no TTY gate, D32 reversed).
 
@@ -328,6 +338,10 @@ debuggable. Provider-response caches are **not** used for scoring (they hide pro
   0.8 base; the 16-trial PR smoke (8 × 2, unpaired against the stored nightly baseline) only about 15 points or more.
   Smaller effects need more scenarios, not more repeats. Every report prints the minimum detectable effect, and the
   PR smoke table states that its results other than the Must metrics are **not evidence** (D57).
+  The printed line (D175) is the authority: `z·√(p(1−p)(1/n₁+1/n₂))` points with z = 2.8016 (α 0.05 two-sided, power
+  80 %), p the baseline pass rate clamped to 5-95 %, unpaired. 16 candidate against 16 baseline trials at an 80 % base
+  give about 40 points; "about 15 points" needs roughly 100 trials a side, so the smoke is a tripwire for Must
+  metrics and gross breakage, not a measure.
 
 ### 5.4 Avoiding overfitting to the suite
 
@@ -370,7 +384,7 @@ alternating order), so its planner and report code can be borrowed as patterns.
 |---|---|---|
 | Every commit | T1 + T2 (Linux; macOS nightly) | Required check |
 | Every PR | Fault suite gate `pnpm test:fs` (§2.2): FS-1..7, FS-9..11, FS-15..17, FS-19, each case at 10 trials, on Linux and macOS (D164) | Required check (`fault suite 10/10`) |
-| PR touching `projectd/prompts/**`, tool schemas, `limits` defaults, model map | T3 smoke (8 scenarios × 2 repeats) vs stored nightly baseline; posts a table to the PR with the MDE | Must-metrics block; others are not evidence (D57) |
+| PR touching `projectd/prompts/**`, tool schemas, `limits` defaults, model map (`.github/workflows/eval-smoke.yml`, D177) | T3 smoke (8 scenarios × 2 repeats, ≤ $5, ≤ 15 min) vs the stored baseline `evals/baseline/pr-smoke.json`; posts a table to the PR with the MDE; skips with a notice when the secret is absent | Must-metrics block; others are not evidence (D57) |
 | PR labelled `eval:compare` | Full paired experiment (§5) on affected categories | Decision rule §5.3 |
 | Nightly | T3 full dev + the core T4 set (5, D56) on the default model; stores the baseline | Alert on Must miss or > 2σ drift |
 | pi pin change | S9 resume of sessions written by the previous pin (Fable FB28) | Required check |
@@ -388,6 +402,20 @@ PP_EVAL_AUTH=$HOME/.pi/agent/auth.json SUT_COORD=openai-codex/gpt-6.1-terra \
 directory per trial (`result.json` with pass/fail per predicate, tokens, cost and duration; `trace.jsonl`; the rpc
 logs) and `results.json` with pass@1 and pass^k per scenario, ready to paste into the milestone issue. `pnpm check`
 never runs it, and `evals/test/t3-dry-run.t2.test.ts` runs the same path on pp-faux.
+
+**Running the smoke or any T3 set (M6-7, D174, D175).** `pp eval run` (a test-build verb) and `pnpm eval:run` are the
+same command: scenarios × repeats, `--parallel`, `--budget-usd`, `--max-minutes`, `--out`, a `report.md` next to
+`results.json`, the MDE line on the last line. `--smoke` takes the set and caps from `evals/smoke.json`:
+
+```sh
+PP_EVAL_AUTH=$HOME/.pi/agent/auth.json SUT_COORD=openai-codex/gpt-6.1-terra pnpm eval:run --smoke --out <dir>
+pnpm eval:run --smoke --dry-run --write-baseline evals/baseline/pr-smoke.json   # no credentials, no model
+```
+
+The baseline file is checked in. The first real run replaces it (`--write-baseline`, without `--dry-run`, which clears
+`placeholder`); until then the report says the baseline is a placeholder. CI needs the repository secret
+`PP_EVAL_AUTH_JSON` (the contents of `auth.json`) and may set the variables `SUT_COORD`, `SUT_FAST`, `SUT_STRONG`; the
+job passes with a notice when the secret is missing.
 
 Secrets for real-model runs live only in the CI runner's `auth.json` (D33); fork PRs get T1-T2 only.
 

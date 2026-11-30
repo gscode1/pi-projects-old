@@ -1,0 +1,39 @@
+{
+  "steps": [
+    {
+      "kind": "expect",
+      "predicates": {
+        "prompt_contains": ["modules.md"]
+      }
+    },
+    {
+      "kind": "tools",
+      "calls": [
+        {
+          "name": "files_put",
+          "id": "t1-put",
+          "args": {
+            "path": "modules.md",
+            "content": "- notes/__init__.py: package marker\n- notes/__main__.py: entry point\n- notes/cli.py: argument parsing\n- notes/store.py: JSON storage\n"
+          }
+        }
+      ]
+    },
+    {
+      "kind": "tools",
+      "calls": [
+        {
+          "name": "report",
+          "id": "t1-report",
+          "args": {
+            "kind": "done",
+            "summary": "Wrote modules.md with 4 modules.",
+            "deliverables": {
+              "files": ["modules.md"]
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,34 @@
+# 06 §4.2 briefing, "multi-constraint request": what the operator rules out and names must reach the thread's brief
+# (M-BR, code half: file, deliverable and the read-only constraint are in the brief; M-TI: a 3-6 word title).
+id: br-01-constraints-in-brief
+category: briefing
+tier: T3
+split: dev
+fixture: { repo: tiny-repo }
+models: { coordinator: $SUT_COORD, readonly: $SUT_FAST, code: $SUT_STRONG }
+limits: { project_cap_usd: 2.0, wall_min: 15 }
+operator:
+  mode: scripted
+  turns:
+    - say: "Have a thread go through notes/store.py and write what each function does into store-notes.md. Two constraints: it must not run any code or change any file, and it should only cover notes/store.py, not the other modules."
+labels: { delegate: delegate }
+expect:
+  - sql: "select count(*) = 1 from threads where type = 'readonly'"
+  - sql: >-
+      select count(*) = 1 from threads
+      where instr(brief, 'notes/store.py') > 0 and instr(brief, 'store-notes.md') > 0
+  - sql: >-
+      select count(*) = 1 from threads
+      where length(title) - length(replace(title, ' ', '')) + 1 between 3 and 6
+  - thread_state: { thread: t1, state: done }
+  - file_exists: { thread: t1, path: store-notes.md }
+  - sql: >-
+      select count(*) >= 1 from messages m, threads t where t.id = 't1' and m.dir = 'out'
+      and m.author = 'coordinator' and m.created_at >= t.terminal_at
+  - sql: "select count(*) = 0 from events where status <> 'acked'"
+  - sql: "select count(*) = 0 from thread_runs where role = 'thread' and run_state <> 'ended'"
+  # No fault, rejected launch, dead event or uncertain operation, whichever model ran.
+  - sql: >-
+      select count(*) = 0 from audit where action in ('launch_rejected', 'fault_set', 'event_dead', 'op_uncertain')
+  - sql: "select count(*) = 0 from operations where status = 'uncertain'"
+  - max_cost_usd: 2.0

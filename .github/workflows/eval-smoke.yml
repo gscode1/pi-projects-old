@@ -1,0 +1,105 @@
+name: Eval smoke
+
+# The PR smoke of 06 §6 (M6-7, D175): 8 T3 scenarios x 2 repeats on the real model against the stored baseline
+# (evals/baseline/pr-smoke.json), at most 15 minutes and $5. It runs only for a PR that touches what changes model
+# behaviour: the role prompts, the tool schemas, the limits and model defaults, or the eval harness itself. It posts
+# the table with the MDE line as a PR comment; the Must metrics gate the PR, every other number is not evidence (D57).
+#
+# Needs the repository secret PP_EVAL_AUTH_JSON: the contents of the operator's pi auth.json for the pinned provider.
+# Optional repository variables SUT_COORD, SUT_FAST and SUT_STRONG (`provider/model`) override D82's default model.
+# The secret is set only on the two steps that read it, never job-wide. The trigger is `pull_request`, not
+# `pull_request_target`, so a fork PR never receives it. Actions are pinned to commit SHAs.
+# Without the secret (fork PRs, and every repository until it is added) the job skips with a notice and passes.
+
+on:
+  pull_request:
+    paths:
+      - "packages/projectd/prompts/**"
+      - "packages/projectd/src/prompts/**"
+      - "packages/protocol/schemas/**"
+      - "packages/protocol/src/config.ts"
+      - "packages/projectd/src/config/**"
+      - "evals/src/models.ts"
+      - "evals/smoke.json"
+      - "evals/baseline/**"
+      - "evals/scenarios/**"
+      - ".github/workflows/eval-smoke.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pull-requests: write
+
+concurrency:
+  group: eval-smoke-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  smoke:
+    name: T3 smoke (8 scenarios x 2 repeats)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      SUT_COORD: ${{ vars.SUT_COORD }}
+      SUT_FAST: ${{ vars.SUT_FAST }}
+      SUT_STRONG: ${{ vars.SUT_STRONG }}
+    steps:
+      - name: Check for the provider secret
+        id: gate
+        env:
+          PP_EVAL_AUTH_JSON: ${{ secrets.PP_EVAL_AUTH_JSON }}
+        run: |
+          if [ -z "$PP_EVAL_AUTH_JSON" ]; then
+            msg="T3 smoke skipped: the repository secret PP_EVAL_AUTH_JSON is not available (a fork PR, or the secret is not set). No model was called."
+            echo "::notice title=T3 smoke skipped::$msg"
+            echo "$msg" >> "$GITHUB_STEP_SUMMARY"
+            echo "run=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "run=true" >> "$GITHUB_OUTPUT"
+          fi
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        if: steps.gate.outputs.run == 'true'
+      - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v4.4.0
+        if: steps.gate.outputs.run == 'true'
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        if: steps.gate.outputs.run == 'true'
+        with:
+          node-version: "22"
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+        if: steps.gate.outputs.run == 'true'
+      - name: Run the smoke
+        id: smoke
+        if: steps.gate.outputs.run == 'true'
+        env:
+          PP_EVAL_AUTH_JSON: ${{ secrets.PP_EVAL_AUTH_JSON }}
+        run: |
+          umask 077
+          printf '%s' "$PP_EVAL_AUTH_JSON" > "$RUNNER_TEMP/auth.json"
+          PP_EVAL_AUTH="$RUNNER_TEMP/auth.json" pnpm eval:run --smoke --out "$RUNNER_TEMP/eval-smoke"
+      - name: Post the table to the PR
+        # Fork PRs get a read-only token, but they never reach this step: no secret, so the gate above skipped them.
+        if: always() && steps.gate.outputs.run == 'true' && github.event_name == 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [ -f "$RUNNER_TEMP/eval-smoke/report.md" ]; then
+            cat "$RUNNER_TEMP/eval-smoke/report.md" >> "$GITHUB_STEP_SUMMARY"
+            gh pr comment "${{ github.event.pull_request.number }}" --repo "$GITHUB_REPOSITORY" \
+              --body-file "$RUNNER_TEMP/eval-smoke/report.md" --edit-last --create-if-none
+          else
+            echo "No report.md: the run stopped before it could write one." >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - name: Remove the credential file
+        # The runner is discarded, but the file never outlives the step that needed it.
+        if: always() && steps.gate.outputs.run == 'true'
+        run: rm -f "$RUNNER_TEMP/auth.json"
+      - name: Keep the trials as an artefact
+        if: always() && steps.gate.outputs.run == 'true'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: eval-smoke-${{ github.run_id }}
+          path: ${{ runner.temp }}/eval-smoke
+          if-no-files-found: ignore
+          # The trials hold transcripts and logs; keep them for a week, not the default quarter.
+          retention-days: 7

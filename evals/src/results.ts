@@ -21,6 +21,8 @@ export interface TrialRecord {
   models: Record<string, string>;
   thinking: Record<string, string>;
   usage: TrialResult["usage"];
+  must: Record<string, boolean>;
+  operator: string[];
   duration_ms: number;
   replies: string[];
   trace_records: number;
@@ -49,6 +51,8 @@ export function trialRecord(r: TrialResult, evidenceDir: string): TrialRecord {
     models: { ...r.bound?.models },
     thinking: { ...r.bound?.thinking },
     usage: r.usage,
+    must: r.must,
+    operator: r.operator,
     duration_ms: r.wallMs,
     replies: r.replies,
     trace_records: r.trace.length,

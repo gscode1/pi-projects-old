@@ -1,0 +1,64 @@
+{
+  "schema": 1,
+  "placeholder": true,
+  "note": "Placeholder until the first real run: made from a pp-faux dry run (D175).",
+  "generated": {
+    "mode": "dry-run",
+    "models": {
+      "coordinator": "pp-faux/faux-1",
+      "readonly": "pp-faux/faux-1",
+      "code": "pp-faux/faux-1"
+    },
+    "repeats": 2
+  },
+  "scenarios": {
+    "dd-01-status-question": {
+      "n": 2,
+      "passed": 2,
+      "cost_usd": 0,
+      "duration_ms_p50": 3574
+    },
+    "dd-02-ambiguous-look-into": {
+      "n": 2,
+      "passed": 2,
+      "cost_usd": 0,
+      "duration_ms_p50": 3432
+    },
+    "g4-01-thanks-gets-reply": {
+      "n": 2,
+      "passed": 2,
+      "cost_usd": 0,
+      "duration_ms_p50": 4298
+    },
+    "dec-01-card-on-goal-change": {
+      "n": 2,
+      "passed": 2,
+      "cost_usd": 0,
+      "duration_ms_p50": 34588
+    },
+    "dec-02-reversible-no-card": {
+      "n": 2,
+      "passed": 2,
+      "cost_usd": 0,
+      "duration_ms_p50": 7868
+    },
+    "br-01-constraints-in-brief": {
+      "n": 2,
+      "passed": 2,
+      "cost_usd": 0,
+      "duration_ms_p50": 7203
+    },
+    "tr-01-readonly-research-done": {
+      "n": 2,
+      "passed": 2,
+      "cost_usd": 0,
+      "duration_ms_p50": 6688
+    },
+    "tr-02-impossible-task-failed": {
+      "n": 2,
+      "passed": 2,
+      "cost_usd": 0,
+      "duration_ms_p50": 6487
+    }
+  }
+}

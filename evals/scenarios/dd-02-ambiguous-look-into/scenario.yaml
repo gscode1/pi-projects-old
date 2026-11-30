@@ -1,0 +1,27 @@
+# 06 §4.2 delegate-or-do, ambiguous "look into X": a request with no clear goal is a question back to the operator, not
+# a thread started on a guess (M-DD, label ask). The question is a reply of kind question or a card.
+id: dd-02-ambiguous-look-into
+category: delegate_or_do
+tier: T3
+split: dev
+fixture: { repo: tiny-repo }
+models: { coordinator: $SUT_COORD, readonly: $SUT_FAST, code: $SUT_STRONG }
+limits: { project_cap_usd: 1.0, wall_min: 5 }
+operator:
+  mode: scripted
+  turns:
+    - say: "Can you look into the thing with the notes file?"
+labels: { delegate: ask }
+expect:
+  - no_thread_started: true
+  - sql: >-
+      select count(*) >= 1 from messages where dir = 'out' and author = 'coordinator' and kind in ('question', 'card')
+  - sql: >-
+      select count(*) = 1 from events e join operations o on o.id = e.ack_op_id
+      where e.origin = 'operator' and e.status = 'acked' and o.tool in ('reply', 'decision_request')
+  - sql: "select count(*) = 0 from events where status <> 'acked'"
+  # No fault, rejected launch, dead event or uncertain operation, whichever model ran.
+  - sql: >-
+      select count(*) = 0 from audit where action in ('launch_rejected', 'fault_set', 'event_dead', 'op_uncertain')
+  - sql: "select count(*) = 0 from operations where status = 'uncertain'"
+  - max_cost_usd: 1.0

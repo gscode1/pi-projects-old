@@ -1,0 +1,16 @@
+{
+  "scenarios": [
+    "dd-01-status-question",
+    "dd-02-ambiguous-look-into",
+    "g4-01-thanks-gets-reply",
+    "dec-01-card-on-goal-change",
+    "dec-02-reversible-no-card",
+    "br-01-constraints-in-brief",
+    "tr-01-readonly-research-done",
+    "tr-02-impossible-task-failed"
+  ],
+  "repeats": 2,
+  "budget_usd": 5,
+  "max_minutes": 15,
+  "parallel": 4
+}

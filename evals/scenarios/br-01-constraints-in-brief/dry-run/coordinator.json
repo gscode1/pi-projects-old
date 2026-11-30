@@ -1,0 +1,61 @@
+{
+  "steps": [
+    {
+      "kind": "expect",
+      "predicates": {
+        "prompt_contains": ["store-notes.md"],
+        "delivered_event_ids": {
+          "origins": ["operator"]
+        }
+      }
+    },
+    {
+      "kind": "tools",
+      "calls": [
+        {
+          "name": "thread_start",
+          "id": "c-start",
+          "args": {
+            "title": "Document store.py functions",
+            "type": "readonly",
+            "brief": "Goal: what each function in notes/store.py does, written to store-notes.md with files_put. Why: the operator wants to understand the storage layer. Constraints: do not run any code, do not change any file, cover only notes/store.py and no other module. Known: nothing ruled out beyond the constraints. Done: store-notes.md exists with one entry per function and you reported done naming it."
+          }
+        }
+      ]
+    },
+    {
+      "kind": "tools",
+      "calls": [
+        {
+          "name": "reply",
+          "id": "c-started",
+          "args": {
+            "event_ids": "$delivered",
+            "text": "Started t1 to document notes/store.py.",
+            "kind": "info"
+          }
+        }
+      ]
+    },
+    {
+      "kind": "expect",
+      "predicates": {
+        "prompt_contains": ["t1"]
+      }
+    },
+    {
+      "kind": "tools",
+      "calls": [
+        {
+          "name": "reply",
+          "id": "c-done",
+          "args": {
+            "event_ids": "$delivered",
+            "text": "t1 is done: the function notes are in store-notes.md.",
+            "kind": "outcome"
+          }
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,39 @@
+{
+  "steps": [
+    {
+      "kind": "expect",
+      "predicates": {
+        "prompt_contains": ["notes/store.py"]
+      }
+    },
+    {
+      "kind": "tools",
+      "calls": [
+        {
+          "name": "files_put",
+          "id": "t1-put",
+          "args": {
+            "path": "store-notes.md",
+            "content": "- load(): reads the JSON file\n- save(): writes it back\n"
+          }
+        }
+      ]
+    },
+    {
+      "kind": "tools",
+      "calls": [
+        {
+          "name": "report",
+          "id": "t1-report",
+          "args": {
+            "kind": "done",
+            "summary": "Wrote store-notes.md.",
+            "deliverables": {
+              "files": ["store-notes.md"]
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

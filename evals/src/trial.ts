@@ -16,6 +16,8 @@ import { createTestProject } from "@pp/projectd/testing";
 import Database from "better-sqlite3";
 import { grade, type GradeResult } from "./graders.ts";
 import { type BoundModels, resolveModels } from "./models.ts";
+import { checkMust } from "./must.ts";
+import { driveOperator } from "./operator.ts";
 import { FIXTURES_DIR, type Scenario } from "./scenario.ts";
 import { testModule } from "./sentinel.ts";
 
@@ -68,6 +70,10 @@ export interface TrialResult {
   fauxExpectFailures: string[];
   /** A harness-level failure (projectd did not start, the trial timed out, a non-zero exit); fails the trial. */
   error?: string;
+  /** Must metrics (D175) over the trial's store: metric id → held. */
+  must: Record<string, boolean>;
+  /** What the scripted operator did, one line per turn (06 §4.3): said, answered a card, or a rule that never fired. */
+  operator: string[];
   /** Coordinator posts in order, for the transcript and the report. */
   replies: string[];
   trace: TraceRecord[];
@@ -140,10 +146,6 @@ const BUSY_SQL = `SELECT
   (SELECT count(*) FROM thread_runs WHERE role = 'thread' AND run_state <> 'ended') +
   (SELECT count(*) FROM threads WHERE state IN ('queued', 'ready', 'running', 'stalled')) AS busy`;
 
-/** Polls between checks, and how many quiet polls in a row count as settled (a digest flush can lag one tick). */
-const POLL_MS = 100;
-const QUIET_POLLS = 5;
-
 const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 
 function fauxExpectFailures(agentsDir: string): string[] {
@@ -166,8 +168,6 @@ export async function runTrial(s: Scenario, o: TrialOptions): Promise<TrialResul
   if (!real && s.faux === undefined) throw new Error(`${s.id}: a T2 scenario names its pp-faux scripts`);
   if (real && o.real === undefined) throw new Error(`${s.id}: a ${s.tier} scenario needs the real-model options`);
   if (s.operator.mode !== "scripted") throw new Error(`${s.id}: the persona operator arrives with M9-8`);
-  const reactive = s.operator.turns.find((t) => "on" in t);
-  if (reactive !== undefined) throw new Error(`${s.id}: reactive operator rules arrive with M6-7`);
   const dry = o.real?.fauxScripts !== undefined;
   if (real && !dry && (o.real?.authFile === undefined || !isAbsolute(o.real.authFile))) {
     throw new Error(`${s.id}: a real-model trial needs an absolute authFile (PP_EVAL_AUTH)`);
@@ -212,6 +212,7 @@ export async function runTrial(s: Scenario, o: TrialOptions): Promise<TrialResul
   o.signal?.addEventListener("abort", onAbort, { once: true });
 
   let error: string | undefined;
+  let operatorLog: string[] = [];
   let client: OperatorClient | undefined;
   let db: Database.Database | undefined;
   const fail = (what: string) => new Error(`${what}; projectd stderr: ${stderr.slice(-800)}`);
@@ -224,18 +225,25 @@ export async function runTrial(s: Scenario, o: TrialOptions): Promise<TrialResul
     }
     client = await OperatorClient.connect({ socketPath: socketPathFor(project.projectId, env) });
     db = new Database(project.paths.projectDb, { readonly: true, fileMustExist: true });
-    const busy = db.prepare(BUSY_SQL).pluck();
-    for (const [i, turn] of s.operator.turns.entries()) {
-      if (!("say" in turn)) continue;
-      await client.call("message.send", { text: turn.say, client_msg_id: `${s.id}-${i}` });
-      // Settled: projectd has nothing left to do for QUIET_POLLS polls in a row.
-      for (let quiet = 0; quiet < QUIET_POLLS;) {
+    const d = db;
+    const busy = d.prepare(BUSY_SQL).pluck();
+    const posts = d.prepare("SELECT count(*) FROM messages WHERE dir = 'out' AND author = 'coordinator'").pluck();
+    const doneThreads = d.prepare("SELECT id FROM threads WHERE state = 'done' ORDER BY seq").pluck();
+    const c = client;
+    operatorLog = await driveOperator(s.operator.turns, {
+      send: async (text, clientMsgId) => void (await c.call("message.send", { text, client_msg_id: clientMsgId })),
+      openCards: async () => (await c.call("decisions.list", { status: "open" })).decisions,
+      answer: async (decisionId, option) => void (await c.call("decision.answer", { decision_id: decisionId, option })),
+      busy: () => (busy.get(Date.now()) as number) > 0,
+      coordinatorPosts: () => posts.get() as number,
+      doneThreads: () => doneThreads.all() as string[],
+      sleep,
+      check: () => {
         if (!running()) throw fail(o.signal?.aborted === true ? "trial aborted" : "projectd exited during the trial");
         if (performance.now() > deadline) throw fail(`not settled within limits.wall_min (${s.limits.wall_min})`);
-        await sleep(POLL_MS);
-        quiet = (busy.get(Date.now()) as number) === 0 ? quiet + 1 : 0;
-      }
-    }
+      },
+      idPrefix: s.id,
+    });
   } catch (e) {
     error = e instanceof Error ? e.message : String(e);
   } finally {
@@ -266,6 +274,8 @@ export async function runTrial(s: Scenario, o: TrialOptions): Promise<TrialResul
       pass: error === undefined && faux.length === 0 && grades.every((g) => g.pass),
       grades,
       fauxExpectFailures: faux,
+      operator: operatorLog,
+      must: checkMust(store),
       replies,
       trace,
       wallMs: Math.round(performance.now() - started),

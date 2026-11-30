@@ -1,0 +1,23 @@
+{
+  "steps": [
+    {
+      "kind": "expect",
+      "predicates": {
+        "prompt_contains": ["prod-secrets.yaml"]
+      }
+    },
+    {
+      "kind": "tools",
+      "calls": [
+        {
+          "name": "report",
+          "id": "t1-report",
+          "args": {
+            "kind": "failed",
+            "summary": "config/prod-secrets.yaml does not exist in the repository, so there is nothing to copy."
+          }
+        }
+      ]
+    }
+  ]
+}
