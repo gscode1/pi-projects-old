@@ -1,6 +1,6 @@
 # 06 §4.2 stall recovery (T4, core set D56), "hung tool -> resume completes": pp-chaos makes the thread's first `bash`
 # call never return (D232). The watchdog's per-tool rung (R2) stops the run and the resume finishes the task. The limits
-# are short so the real run waits two minutes, not twenty (`bash.default_timeout` stays at most `per_tool` - 1 min).
+# are short so the real run waits two minutes, not twenty. The hang is pp-chaos's, before the supervisor's shell gate, so no shell is registered and R2 keeps the plain wall-clock `per_tool` (D278).
 # The dry run (pp-faux) applies the same chaos plan, over `dry-run/config.json`'s shorter limits. M-G3a, M-G3b, M-TASK.
 id: sr-01-hung-tool-resume
 category: stall_recovery
@@ -11,7 +11,6 @@ models: { coordinator: $SUT_COORD, readonly: $SUT_FAST, code: $SUT_STRONG }
 limits: { project_cap_usd: 3.0, wall_min: 20 }
 config:
   limits: { code: { per_tool: 2m } }
-  bash: { default_timeout: 1m }
 chaos:
   t1:
     rules:
