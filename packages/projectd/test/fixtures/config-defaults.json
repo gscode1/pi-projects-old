@@ -1,8 +1,10 @@
 {
   "auth.env_keys": [],
   "auth.source": "auth.json",
-  "bash.default_timeout": "10m",
   "bash.gate_ack_timeout": "10s",
+  "bash.max_timeout": "2h",
+  "bash.stuck_after": "10m",
+  "bash.stuck_cpu": "3s",
   "catch_up.silence": "1h",
   "channels.ntfy.enabled": false,
   "channels.ntfy.token_file": "",

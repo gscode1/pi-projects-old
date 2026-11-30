@@ -70,6 +70,20 @@ describe("projectd CLI (04 §5)", () => {
     expect(r.stderr).toContain("cost.thread_cap: must not exceed cost.project_cap");
   });
 
+  it("a removed key starts projectd with one warning that names the decision, never exit 78 (D281)", async () => {
+    const t = testEnvironment({ config: `${VALID_CONFIG}\n[bash]\ndefault_timeout = "10m"\n` });
+    const d = await startDaemon(t);
+    d.child.kill("SIGTERM");
+    expect(await d.exited).toBe(0);
+    const warns = d
+      .stderr()
+      .split("\n")
+      .filter((l) => l.includes('"config.removed_key"'));
+    expect(warns).toHaveLength(1);
+    expect(warns[0]).toContain("bash.default_timeout");
+    expect(warns[0]).toContain("D278");
+  });
+
   it("a store from a newer projectd exits 78 (downgrade refused)", async () => {
     const t = testEnvironment();
     const d = await startDaemon(t);

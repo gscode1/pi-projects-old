@@ -1,6 +1,6 @@
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { CONFIG_KEYS } from "@pp/protocol";
+import { CONFIG_KEYS, REMOVED_KEYS } from "@pp/protocol";
 import { describe, expect, it } from "vitest";
 import { ConfigError, defaultsSnapshot, loadConfig } from "../src/config/load.ts";
 import { NO_PRICES, stubPriceTable } from "../src/config/prices.ts";
@@ -181,7 +181,6 @@ describe("config (04 §6)", () => {
           "cost.project_cap": 10,
           "cost.thread_cap": 30,
           "coordinator.degraded_window": "40m",
-          "bash.default_timeout": "20m",
         }),
         prices: PRICED,
       }),
@@ -190,7 +189,6 @@ describe("config (04 §6)", () => {
       "limits.readonly.checkpoint_lead",
       "cost.thread_cap",
       "coordinator.degraded_window",
-      "bash.default_timeout",
     ]);
     // D279: the degraded window must exceed two run deadlines (default 20m), so 41m passes and 40m does not.
     expect(() =>
@@ -200,9 +198,15 @@ describe("config (04 §6)", () => {
     expect(() =>
       loadConfig({ settings: settingsOf({ ...MODELS, "cost.thread_cap": 30 }), prices: PRICED }),
     ).not.toThrow();
-    expect(() =>
-      loadConfig({ settings: settingsOf({ ...MODELS, "bash.default_timeout": "19m" }), prices: PRICED }),
-    ).not.toThrow();
+  });
+
+  it("has the D278 bash keys: stuck_after 10m, stuck_cpu 3s, max_timeout 2h", () => {
+    const cfg = loadConfig({ settings: settingsOf(MODELS), prices: PRICED });
+    expect([cfg.string("bash.stuck_after"), cfg.string("bash.stuck_cpu"), cfg.string("bash.max_timeout")]).toEqual([
+      "10m",
+      "3s",
+      "2h",
+    ]);
   });
 });
 
@@ -220,6 +224,21 @@ describe("removed keys (D281)", () => {
     expect(cfg.warnings.every((w) => w.includes("D280") && w.includes("deliver.push"))).toBe(true);
     expect(() => cfg.get("deliver.push")).toThrow(RangeError);
     expect(loadConfig({ settings: settingsOf(MODELS), prices: PRICED }).warnings).toEqual([]);
+  });
+
+  it("bash.default_timeout is ignored with a warning that names D278, in a file and in settings", () => {
+    const dir = tempDir();
+    const projectFile = join(dir, "config.toml");
+    writeFileSync(projectFile, '[bash]\ndefault_timeout = "30m"\n[threads]\nmax_running = 3\n');
+    const cfg = loadConfig({
+      projectFile,
+      settings: [...settingsOf(MODELS), ...settingsOf({ "bash.default_timeout": "20m" })],
+      prices: PRICED,
+    });
+    expect(cfg.number("threads.max_running")).toBe(3);
+    expect(cfg.warnings).toHaveLength(2);
+    expect(cfg.warnings.every((w) => w.includes("D278") && w.includes("bash.default_timeout"))).toBe(true);
+    expect(() => cfg.get("bash.default_timeout")).toThrow(RangeError);
   });
 
   it("an unknown key is still an error", () => {

@@ -695,7 +695,7 @@ args, message text, event payloads, briefs or memory values. An operation error 
 | `outbox.pending` | an `outbox` row at `created_at` | — | `channel`, `outbox_id`, `message_id` |
 | `outbox.<status>` | the row's status once it left `pending` (`sending`, `sent`, `uncertain`, `dead`, `cancelled`), at `sent_at` (or `created_at`) | — | as `outbox.pending` + `attempts` |
 | `state.thread`, `state.run`, `state.coordinator` | audit `state.<machine>` (subject: thread id, run id, or `coordinator`), written in the transition's transaction (01 §1.3, §1.2, §2.1) | `thread_id` / `run_id`, `run_gen` | `from`, `to`, `cause` (`state_cause`, or `null`), `actor`, `subject` |
-| `wd.<rung>` | audit `wd.<rung>` (`R0`, `R1`, `R2`, `R4`, `R6`, `R7`, `R8`, `R8c`; 01 §3.3) when the rung fires | `thread_id` (or subject `coordinator`), `run_gen` | `successor` (the action chosen: `resume`, `wait:…`, `K6`, `K9`, …), rung inputs (e.g. `idle_ms`), `actor`, `subject` |
+| `wd.<rung>` | audit `wd.<rung>` (`R0`, `R1`, `R2`, `R4`, `R6`, `R7`, `R8`, `R8c`; 01 §3.3) when the rung fires, and `wd.shell_stuck` (D278: `{pgid, quiet_s, successor: "shell_stop"}`, not a stall: the run continues and `pp stats` does not count it as one) | `thread_id` (or subject `coordinator`), `run_gen` | `successor` (the action chosen: `resume`, `wait:…`, `K6`, `K9`, …), rung inputs (e.g. `idle_ms`), `actor`, `subject` |
 | `audit.<action>` | every other audit row at `audit.at` | `run_id`/`thread_id` when the subject is one, `run_gen`, `event_id`, `op_id` | the row's `detail` object, plus `actor`, `origin`, `subject` |
 
 **Audit actions** (`audit.action`; exported as `audit.<action>` unless named above). Writers add their row here in

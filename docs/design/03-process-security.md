@@ -197,7 +197,7 @@ tool call id (bash.ts:79-95), so the override's `execute(toolCallId, …)` build
      time while the shell is blocked on the gate and commits a `child_pgids(kind='shell')` row `(pgid, leader_pid,
      leader_start, os_boot_id, thread_run_id)` **before** acking (§4.1, 02 §3). On ack the package writes `go\n` to the gate. No ack: SIGKILL `-pgid`, tool error
      "supervisor unavailable" [code].
-  3. Timeout/abort: SIGTERM `-pgid`, 2 s, SIGKILL `-pgid`, implemented by the package itself. pi's
+  3. Timeout/abort/`shell_stop` (D278): SIGTERM `-pgid`, 2 s, SIGKILL `-pgid`, implemented by the package itself. pi's
      `killProcessTree` (shell.ts:269-290) is **not** used: it sends SIGKILL directly (SIGSTOP first on macOS), so no
      path here ever SIGSTOPs before TERM. `&` children stay in the group after the shell exits, so `shell_exit{pgid, code}` does not
      drop the row; projectd keeps it until the group is empty (§4.4).
@@ -215,10 +215,14 @@ tool call id (bash.ts:79-95), so the override's `execute(toolCallId, …)` build
   `settings.json` (§1.3) contains no `!command` config values (shell path, hooks or `!`-prefixed values); `pi.exec`
   and direct spawns are used only by our package; no MCP servers run (`--no-mcp`, §1.5). Anything a command
   then does (subshells, `setsid`, double fork) is contained only by the pgid registry and, on Linux, the cgroup scope.
-- **Timeout clamp** in the `tool_call` hook (extensions.md:981): `input.timeout = min(input.timeout ?? T_default,
-  T_max)`; defaults `T_default = 600 s`, `T_max = per-tool limit − 60 s` (`code`: 1140 s), so the clamp fires before
-  the per-tool rung R2 (01 §3.2 owns the numbers; config table in 04). Bash has no default
-  timeout (bash.ts:41, F7), so the hook **sets** it [code; spike S7]. There is no `job_start` in v1 (D2).
+- **Timeout clamp, D278** in the `tool_call` hook (extensions.md:981): an explicit `input.timeout` becomes
+  `min(timeout, T_max)` with `T_max = bash.max_timeout` (2 h); an absent or invalid one is removed. **There is no
+  default timeout** (D44 is replaced): a command is stopped because it is stuck, not because it is long. An explicit
+  timeout is a declared wait, so projectd's stuck detector is off for that call (`shell_start.timeout_s`) and the
+  package kills at the timeout as before [code; spike S7]. Without one, projectd's detector (01 §3.3) sends
+  `shell_stop` and the package TERMs, 2 s, KILLs the group and fails the tool with the stuck message (partial output
+  first). The package counts stdout+stderr bytes and reports them as `shell_output` at most every 15 s. There is no
+  `job_start` in v1 (D2).
 - `setsid`/double-fork escapees leave the pgid; only the Linux scope (§4.3) contains them (macOS gap, D4).
 
 ### 2.2 Other hooks
