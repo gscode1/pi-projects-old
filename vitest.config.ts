@@ -33,6 +33,8 @@ export default defineConfig({
           name: "t2",
           include: ["packages/**/test/**/*.t2.test.ts", "evals/test/**/*.t2.test.ts"],
           exclude: ["**/node_modules/**"],
+          // M-INV after every test (06 §3, M5-6).
+          setupFiles: ["packages/projectd/test/m-inv-setup.ts"],
           testTimeout: 60_000,
           hookTimeout: 60_000,
           globalSetup: ["test/setup/test-build.ts"],

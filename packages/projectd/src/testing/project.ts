@@ -86,6 +86,9 @@ function configToml(c: TestProjectConfig): string {
   return `${toToml(c.config === undefined ? base : merge(base, c.config))}\n${c.toml ?? ""}`;
 }
 
+/** Every project made in this worker: the T2 after-each M-INV check (`test/m-inv.ts`) walks the new ones. */
+export const createdProjects: TestProject[] = [];
+
 export function createTestProject(dir: string, config: TestProjectConfig = {}): TestProject {
   const projectId = config.projectId ?? "t2";
   const clock = config.clock ?? realClock;
@@ -149,5 +152,6 @@ export function createTestProject(dir: string, config: TestProjectConfig = {}): 
     },
   };
   if (clockFile !== undefined) project.clockFile = clockFile;
+  createdProjects.push(project);
   return project;
 }

@@ -93,6 +93,34 @@ invariants):
 9. suspend: an injected wall/monotonic gap → one grace window, wall timers coalesced (01 §6);
 10. hung provider on every request → restart budget reached → `failed` + operator post (01 §3.6, T12).
 
+**Gate and mapping (M5-6, D164-D167).** `pnpm test:fs` runs the FS cases below with each case at 10 trials and fails on
+any miss; CI runs it as the required job `fault suite 10/10` on Linux and macOS, beside `pnpm check`. It reads vitest's
+JSON report and demands ≥ 10 passing trials per id and no failed or skipped one, so a deleted or renamed case turns it
+red. T1 and in-process T2 cases carry their 10 trials in every run; the cases that start a real daemon repeat
+`PP_FS_TRIALS` times (default 1 in `pnpm check`, 10 in the gate). Test titles carry `FS-<n>`; that is the only coupling.
+
+| FS | Test (`packages/projectd/test/`) | Tier | Trials |
+|---|---|---|---|
+| 1, 2 | `actor-stop-run.test.ts` | T1 | 10 |
+| 3 | `fs3-kill.t2.test.ts` (4 `PP_FAULT` points, real daemon) | T2 | `PP_FS_TRIALS` per point |
+| 4 | `fs4-redelivery.test.ts` | T1 | 10 |
+| 5, 6 | `thread-report.test.ts`; FS-6 also `thread-report.t2.test.ts` (real pi) | T1, T2 | 10 each |
+| 7, 15 | `recover-faults.t2.test.ts` (real daemon, `PP_BOOT_ID`) | T2 | `PP_FS_TRIALS` |
+| 9 | `fs9-suspend.t2.test.ts` (lockstep clock file) | T2 | 10 |
+| 10, 19 | `stop-run.test.ts` | T1 | 10 |
+| 11 | `fs11-orphans.t2.test.ts` (real daemon, real pi, live and leaderless shell groups) | T2 | `PP_FS_TRIALS` |
+| 16 | `fs16-enospc.test.ts` (T1, 10); `recover-faults.t2.test.ts` (`files_put:after_effect:enospc`) | T1, T2 | 10; `PP_FS_TRIALS` |
+
+**M-INV after every T2 test (D165).** The T2 project's setup file (`packages/projectd/test/m-inv-setup.ts`) stops any daemon the test left
+running (SIGTERM, then SIGKILL after 15 s) and then reads the stopped store, the trace and the host's pgid registry for
+every project the test created; a violation fails the test. Definitions: (1) *running+settled*: a thread `running`
+while its run is `settled` for longer than `clock.tick` + 5 s, from the `state.thread` and `state.run` trace records;
+(2) *duplicate send*: two `sent` outbox rows for one message, one operation that wrote two outgoing messages, or a
+non-idempotent send that was attempted twice; (3) *foreign kill*: a signal in the kill ledger (D166) whose target is in no
+`thread_runs` or shell `child_pgids` row of the boot that sent it; (4) *leaked pgid*: a registered pi or shell group
+still non-empty 10 s after the daemon is gone (a pi that is still the test process's own live child is checked again after
+the file's cleanup). `m-inv.test.ts` seeds a violation of each and a control.
+
 Gates (D77): FS-1..7, FS-9..11, FS-15, FS-16 and FS-19 gate M5; FS-8, FS-12 and FS-18 gate M8; FS-13 and FS-14 are M3
 acceptance; FS-17 is M6 acceptance.
 
@@ -341,6 +369,7 @@ alternating order), so its planner and report code can be borrowed as patterns.
 | Trigger | Runs | Gate |
 |---|---|---|
 | Every commit | T1 + T2 (Linux; macOS nightly) | Required check |
+| Every PR | Fault suite gate `pnpm test:fs` (§2.2): FS-1..7, FS-9..11, FS-15, FS-16, FS-19, each case at 10 trials, on Linux and macOS (D164) | Required check (`fault suite 10/10`) |
 | PR touching `projectd/prompts/**`, tool schemas, `limits` defaults, model map | T3 smoke (8 scenarios × 2 repeats) vs stored nightly baseline; posts a table to the PR with the MDE | Must-metrics block; others are not evidence (D57) |
 | PR labelled `eval:compare` | Full paired experiment (§5) on affected categories | Decision rule §5.3 |
 | Nightly | T3 full dev + the core T4 set (5, D56) on the default model; stores the baseline | Alert on Must miss or > 2σ drift |
