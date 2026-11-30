@@ -1103,6 +1103,17 @@ export class ThreadActor {
         return this.onActionSettled(child, action);
       case "exit":
         return this.escalate("exit");
+      case "turn_end": {
+        // A turn that finishes before the abort lands is still spend (D236): recorded, no guard re-read (the stop is under way).
+        const run = this.run;
+        if (run !== undefined) {
+          this.d.txns.tx(
+            "turn_end",
+            (db) => void recordTurnUsage(db, this.d.clock, { dispatchId: run.dispatchId, usage: e.usage }),
+          );
+        }
+        return;
+      }
       default:
         return;
     }

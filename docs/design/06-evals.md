@@ -132,7 +132,7 @@ the coordinator's in-place re-prompt after a first run-end miss, and rotation af
 operator message sent while startup recovery runs is stored and answered; **FS-16** disk full outside SQLite (session
 dir, worktree, `files_put`) → `safe` mode or a tool error, never a silent loss; **FS-17** two `pp` invocations start
 projectd at once → one daemon, both clients connect; **FS-18** cost overshoot with two concurrent children at the cap
-stays within one turn per child (01 §7), with a token-capped variant on unpriced models (`$0` cost, D72); **FS-19** one thread with a scripted permanent 400 while a second thread and the coordinator stay healthy: one fault set/clear, then a card; the second thread loses ≤ one probe interval (D64).
+stays within one turn per child at provider latency (01 §7, D236): the T1 case emits turns on the injectable clock, the coordinator T2 case paces its faux turns to provider-like time (an unpaced turn may finish before the abort lands, D236); with a token-capped variant on unpriced models (`$0` cost, D72); **FS-19** one thread with a scripted permanent 400 while a second thread and the coordinator stay healthy: one fault set/clear, then a card; the second thread loses ≤ one probe interval (D64).
 
 ## 3. Metrics
 

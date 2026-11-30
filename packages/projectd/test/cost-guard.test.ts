@@ -222,3 +222,25 @@ describe("cost guard: thread caps", () => {
     expect(threadRow(r, "t2")).toEqual({ state: "ready", state_cause: "capped" });
   });
 });
+
+describe("cost guard: stop ordering (D236)", () => {
+  it("requests the stop before processing any later frame of the child, and still records late turns", async () => {
+    const r = rig({ config: { cost: { project_cap: 1.0, thread_cap: 1.0 } } });
+    const a = await live(r, 1);
+    const rows = () => (r.s.db.prepare("SELECT count(*) AS n FROM usage").get() as { n: number }).n;
+    let rowsAtStop = -1;
+    const settle = a.b.onCommand;
+    a.b.onCommand = (m, text) => {
+      if (m === "clear_queue" && rowsAtStop < 0) rowsAtStop = rows();
+      settle?.(m, text);
+    };
+    // The tripping turn and two later turns arrive back to back, as unpaced faux turns do.
+    turn(a.b, 1_100_000);
+    turn(a.b, 50_000);
+    turn(a.b, 50_000);
+    await r.settle();
+    expect(rowsAtStop).toBe(1); // the stop was requested with only the tripping turn recorded
+    expect(rows()).toBe(3); // late usage is still recorded and counted
+    expect(threadRow(r, "t1").state).not.toBe("running");
+  });
+});
