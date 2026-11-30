@@ -38,7 +38,7 @@ jobs:
           XDG_RUNTIME_DIR="$rt" systemctl --user is-system-running || true
       - run: pnpm check
 
-  # The fault-suite gate (06 §2.2, D164): FS-1..7, FS-9..11, FS-15, FS-16 and FS-19, every case at 10 trials, on both
+  # The fault-suite gate (06 §2.2, D164): FS-1..12, FS-15..19 (FS-13 and FS-14 are M3 acceptance), every case at 10 trials, on both
   # OSes, required for merge. Its own job, so it runs beside `check` and not behind it; `pnpm check` still runs each
   # case once in T2.
   fault-suite:

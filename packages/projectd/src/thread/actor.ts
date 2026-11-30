@@ -11,7 +11,7 @@
 // recovery are M5 (D97).
 
 import { type InstructionsEnv, pinnedInstructions } from "../instructions/pin.ts";
-import { parseDuration, type Payload, TOOLS } from "@pp/protocol";
+import { type Payload, TOOLS } from "@pp/protocol";
 import type { AttachHub } from "../attach/hub.ts";
 import { createProjectdCard } from "../cards/create.ts";
 import { fault } from "../fault/index.ts";
@@ -44,7 +44,8 @@ import type { ToolRun } from "../coord/tools.ts";
 import { type EnvInput, packageToolsFor } from "../host/launch.ts";
 import { prepareSpawn, type TestSpawnHooks } from "../host/spawn-spec.ts";
 import type { ChildHost, ChildIdentity, ExitInfo, SpawnResult } from "../host/types.ts";
-import { clearFaultOnProgress, classifyProviderStop, faultClass } from "../restart/provider.ts";
+import { setProjectFault } from "../mode/fault.ts";
+import { clearFaultOnProgress, classifyProviderStop, faultClass, probeAt } from "../restart/provider.ts";
 import { callsSinceCheckpoint, renderResumeCalls, threadRunIds } from "../restart/calls.ts";
 import { applyResume, applyStopDecision, applyWait, type SuccessorEnv } from "../restart/successor.ts";
 import { reapable, settleShellRows } from "../restart/shell-rows.ts";
@@ -1385,28 +1386,19 @@ export class ThreadActor {
 
   // ---- project faults (01 §2.3) ----
 
-  /** `int.fault_set`: one operator post on set; the coordinator's probes clear it (D64). */
+  /** `int.fault_set`: one operator post on set; probes clear it (D64, D228). */
   private faultSet(db: Db, cls: string, detail: string): void {
-    const cur = (db.prepare("SELECT fault_class FROM project WHERE id = 1").get() as { fault_class: string | null })
-      .fault_class;
-    if (cur !== null) return;
-    db.prepare("UPDATE project SET fault_class = ? WHERE id = 1").run(cls);
-    writeAudit(db, this.d.clock, {
-      actor: "projectd",
-      action: "fault_set",
-      subject: "project",
-      detail: { class: cls, detail, thread: this.threadId },
-    });
-    postOperator(this.postCtx(db), {
-      kind: "notice",
+    setProjectFault(this.postCtx(db), this.d.config, {
+      class: cls,
+      by: this.threadId,
+      detail: { detail },
       text: `Pi cannot start: ${cls}: ${detail.slice(0, 300)}; fix it (see \`pp status\`); projectd retries on its own.`,
     });
   }
 
-  /** D64: a thread stopped by a fault is `ready` again at the next probe time (the first backoff step). */
+  /** D64: a thread stopped by a fault is `ready` again at the next probe (the ladder's next step). */
   private probeAt(): number {
-    const steps = (this.d.config.get("faults.probe_backoff") as string[]).map(parseDuration);
-    return this.d.clock.wallMs() + (steps[0] ?? 60_000);
+    return probeAt(this.d.db, this.d.clock);
   }
 
   // ---- helpers ----

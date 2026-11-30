@@ -6,6 +6,8 @@ import type { ToolName } from "@pp/protocol";
 import type { Logger } from "../log/logger.ts";
 import { safe } from "../log/logger.ts";
 import { join } from "node:path";
+import { coordinatorDeliverable } from "../inbox/dispatch.ts";
+import { faultClass, probeDue, takeProbe } from "../mode/fault.ts";
 import { admissionLimits, admitNext } from "./admission.ts";
 import type { Operations } from "../ops/operations.ts";
 import type { WebFetchDeps } from "../webfetch/fetch.ts";
@@ -121,9 +123,14 @@ export class ThreadScheduler {
       const runId = ids();
       let r: ReturnType<typeof admitNext>;
       try {
-        r = txns.tx("admit", (db) =>
-          admitNext(db, clock, { limits, runId, agentDir: (id) => join(paths.agents, id), bootId }),
-        );
+        r = txns.tx("admit", (db) => {
+          const now = clock.wallMs();
+          // D230: with a fault set and the probe due, a thread is the probe when the coordinator has no event for it.
+          const probe = faultClass(db) !== null && probeDue(db, now) && !coordinatorDeliverable(db, now);
+          const res = admitNext(db, clock, { limits, runId, agentDir: (id) => join(paths.agents, id), bootId, probe });
+          if (probe && "admitted" in res) takeProbe(db, clock, config);
+          return res;
+        });
       } catch (err) {
         // The admission may have committed before the failure (a full disk, FS-16): such a run has no actor, so it
         // would hold its slot until the next restart. A store failure is `safe` mode's, not ours.

@@ -11,6 +11,8 @@ export interface CostLimits extends AdmissionLimits {
   reserveTokens: number | undefined;
   warnPct: number;
   exitPct: number;
+  /** `waits.coordinator_expiry`: stamped on `waiting_coordinator` entries when `capped` starts (D72, D231). */
+  waitExpiryMs: number;
 }
 
 export function costLimits(config: EffectiveConfig): CostLimits {
@@ -22,5 +24,6 @@ export function costLimits(config: EffectiveConfig): CostLimits {
     reserveTokens: base.projectTokenCap !== undefined && typeof reserveTokens === "number" ? reserveTokens : undefined,
     warnPct: config.number("cost.warn_pct"),
     exitPct: config.number("cost.exit_pct"),
+    waitExpiryMs: config.durationMs("waits.coordinator_expiry"),
   };
 }

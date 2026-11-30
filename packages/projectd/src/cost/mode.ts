@@ -6,6 +6,7 @@
 import { writeAudit } from "../audit/audit.ts";
 import type { PostContext } from "../inbox/posts.ts";
 import { postOperator } from "../inbox/posts.ts";
+import { stampWaitExpiries } from "../mode/fault.ts";
 import { markAdmissible } from "../store/txn.ts";
 import { projectGuard } from "../thread/admission.ts";
 import { cappedUntil, fullness, projectUse } from "./guard.ts";
@@ -75,6 +76,7 @@ export function evaluateCostMode(ctx: PostContext, l: CostLimits): CostMode {
   switch (d.next) {
     case "cap": {
       db.prepare("UPDATE project SET capped = 1 WHERE id = 1").run();
+      stampWaitExpiries(db, now, l.waitExpiryMs);
       const until = cappedUntil(db, now, l);
       writeAudit(db, clock, {
         actor: "projectd",
