@@ -297,7 +297,7 @@ the channel's bound `(role, thread_type)` [code], so a mis-registered tool still
 | `memory_set memory_delete` (non-reserved keys only, §6.3) | yes | — | — |
 | `files_list files_read` | yes | yes | yes |
 | `report ask_coordinator propose_fact files_put` | — | yes | yes |
-| `wake_me checklist_set` | yes | yes | yes |
+| `wake_me` | yes | yes | yes |
 | `web_fetch` (D58) | — | yes | — |
 | `job_start job_status files_search` | cut in v1 (D2) | — | — |
 | pi built-ins (`--tools`, §1.2) | `read grep find` | `read grep find ls` | `+ edit write bash` |

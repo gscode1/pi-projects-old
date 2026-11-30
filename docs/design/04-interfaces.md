@@ -60,7 +60,7 @@ reminder, with `decision_id`, D65). `author` tells the coordinator's `ack` from 
 - Limits a schema cannot express (byte lengths: `report.summary` ≤ 1024 bytes) are checked by the handler before the
   transaction (`E_TOO_LARGE`); a store constraint error is `E_INTERNAL` (02 §1.4, D81).
 
-### 1.2 Tool table (21 tools)
+### 1.2 Tool table (20 tools)
 
 C = coordinator, R = thread `readonly`, K = thread `code`. Identity fields are 02 §2's; "txn" names a row of 02 §7.1.
 
@@ -82,7 +82,6 @@ C = coordinator, R = thread `readonly`, K = thread `code`. Identity fields are 0
 | `files_read` | C R K | no | — (read) | — | `E_PATH`, `E_NOT_FOUND`, `E_TOO_LARGE` (`offset` past the end, D103) |
 | `files_put` | R K | no | `path` + content sha256 | `files_put` | `E_PATH`, `E_TOO_LARGE` (> 512 KiB decoded, D104), `E_CAP` (`files.quota_bytes` per thread dir) |
 | `wake_me` | C R K | no | `target` or `"none"` (an open timer with that target is re-armed, D76) | DB tool call | `E_SCHEMA` (> 24 h) |
-| `checklist_set` | C R K | no | all args | DB tool call | `E_CAP` |
 | `report` | R K | yes | none (one per scope) | T-report (outcome at T-run-end) | `E_NO_OBLIGATION`, `E_TOO_LARGE` |
 | `ask_coordinator` | R K | no | `question` | DB tool call (ticket; digest flush) | — |
 | `propose_fact` | R K | no | all args | DB tool call (`proposals`) | `E_RESERVED`, `E_SECRET`, `E_CAP` |
@@ -139,7 +138,6 @@ files_put        { path: RelPath, content: Str(524288), encoding?: Union("utf8",
 wake_me          { in_minutes: Int(1..1440), target?: Str(120), reason: Str(200) }
                    → { timer_id, fire_at, floored: boolean /* raised to the per-thread backoff floor, 01 P46 */,
                        replaced: boolean /* an open timer with this target was re-armed, D76 */ }
-checklist_set    { items: { text: Str(200), done: boolean }[≤30] }                     → { revision }
 // ---- thread ----
 report           { kind: Union("waiting","done","failed","checkpoint"), summary: Str(1024) /* ≤ 1024 bytes: handler, E_TOO_LARGE */, next?: Str(500),
                    deliverables?: { files?: RelPath[], commands?: Str(200)[≤20] } }
@@ -511,7 +509,7 @@ Shape everywhere: `{code, message, retryable, details?}`. "Retry" = may the same
 | `E_NO_OBLIGATION` / `E_NO_TICKET` | no | `report(waiting)` without obligation / bad `ticket_id` (01 §1.4-1.5) |
 | `E_STATE` | no | transition not allowed in the current state (D11, T28, terminal) |
 | `E_OVER_LIMIT` | no | deadline/thread-cost wait (T29), `threads.starts_per_24h` reached |
-| `E_CAP` | no | row, size or quota cap (memory, checklist, files) |
+| `E_CAP` | no | row, size or quota cap (memory, files) |
 | `E_CAPPED` | yes | project in `capped` mode (D7); admission refused |
 | `E_FAULT` | yes | project fault set (01 §2.3) |
 | `E_CONFLICT` / `E_UNCERTAIN` | no | same identity, other args / effect unknown (02 §2, §1.5) |
@@ -756,7 +754,7 @@ model needs (D7), and an `env` with `PP_TEST_FAUX_DIR`, `PP_TEST_EXTENSIONS=pp-f
 | P-ID | Resolution | Where |
 |---|---|---|
 | P52 | Resolved: agent-channel and operator-socket framing, frame types, handshake, versioning (major in `v`, additive minors, `caps`), error shape; envelope fields are 02's `events` (origin enum, trust, dedupe) | §2, §3 |
-| P53 | Resolved: 23 role tools (22 after the D47 cuts, plus `web_fetch`, D58; 21 after D287) with schemas, results, errors, roles, terminal flag, identity fields, transaction | §1 |
+| P53 | Resolved: 23 role tools (22 after the D47 cuts, plus `web_fetch`, D58; 21 after D287; 20 after D289) with schemas, results, errors, roles, terminal flag, identity fields, transaction | §1 |
 | P55 | Resolved: 22 commands with flags, exit codes, human/`--json` output; chat view (pinned input line, long-poll); attach to a terminal thread refused; behaviour when projectd is down (start on demand, `--no-start`, read-only fallback) | §5 |
 | P56 | Resolved: TOML, file locations, precedence, validation, defaults table, `pp config show --defaults` | §6 |
 | P57 | Resolved: error catalogue with retryability; JSON logs with correlation ids; `pp logs`; crash ring | §7.1, §7.2 |

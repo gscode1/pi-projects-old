@@ -43,7 +43,6 @@ export const OP_TOOL_IDENTITY = {
   memory_delete: fields("key", "expected_revision"),
   files_put: filesPutIdentity,
   wake_me: (args: Args): unknown => ({ target: args["target"] ?? "none" }),
-  checklist_set: allArgs,
   report: none,
   ask_coordinator: fields("question"),
   propose_fact: allArgs,

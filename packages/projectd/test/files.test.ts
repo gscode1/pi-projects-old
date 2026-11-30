@@ -1,15 +1,14 @@
-// M4-5 (T1): files_list/read/put and checklist_set over a real store and a temp files dir (02 §5, §7.1; 04 §1;
+// M4-5 (T1): files_list/read/put over a real store and a temp files dir (02 §5, §7.1; 04 §1;
 // D103-D105): paths and `E_PATH` (symlink escapes included), the provenance fence, `E_CAP` at `files.quota_bytes`,
 // `E_TOO_LARGE`, replays, the crash-before-rename reconciler and the temp-file sweep, and the coordinator registration.
 
 import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { PpError, type ToolArgs } from "@pp/protocol";
+import { PpError } from "@pp/protocol";
 import type { ChildRequest, RequestOutcome } from "../src/agent/channel.ts";
 import { sha256Hex } from "../src/canonical.ts";
 import { CoordinatorTools, type ToolRun } from "../src/coord/tools.ts";
-import { checklistSet, readChecklist } from "../src/files/checklist.ts";
 import { FILES_PUT_MAX_BYTES, type FilesRun, ProjectFiles } from "../src/files/files.ts";
 import { filesCoordinatorHandlers, filesThreadHandlers } from "../src/files/handlers.ts";
 import { reconcileFilesPuts, sweepFilesTmp } from "../src/files/recover.ts";
@@ -264,27 +263,8 @@ describe("files_put crash recovery (02 §4 steps 6-7, D104)", () => {
   });
 });
 
-describe("checklist_set (04 §1.3, D105)", () => {
-  it("replaces the owner's checklist; revisions count up; an identical repeat replays", () => {
-    const t = setup();
-    const t1 = t.thread(1);
-    const items: ToolArgs<"checklist_set">["items"] = [
-      { text: "read the brief", done: true },
-      { text: "write the report", done: false },
-    ];
-    expect(checklistSet(t.deps, "t1", { items }, t1.run)).toEqual({ revision: 1, replayed: false });
-    expect(checklistSet(t.deps, "t1", { items }, t1.run)).toEqual({ revision: 1, replayed: true });
-    const next = [{ text: "write the report", done: true }];
-    expect(checklistSet(t.deps, "t1", { items: next }, t1.run)).toEqual({ revision: 2, replayed: false });
-    expect(readChecklist(t.s.db, "t1")).toMatchObject({ items: next, revision: 2 });
-    expect(checklistSet(t.deps, "t1", { items: [] }, t1.run)).toEqual({ revision: 3, replayed: false });
-    const tooMany = Array.from({ length: 31 }, (_, i) => ({ text: `item ${i}`, done: false }));
-    expect(code(() => checklistSet(t.deps, "t1", { items: tooMany }, t1.run))).toBe("E_CAP");
-  });
-});
-
 describe("registration per role (03 §2.3)", () => {
-  it("the coordinator's files_list/files_read/checklist_set run through CoordinatorTools; files_put is not its tool", async () => {
+  it("the coordinator's files_list/files_read run through CoordinatorTools; files_put is not its tool", async () => {
     const t = setup();
     const t1 = t.thread(1);
     await t.put(t1, "a.txt", "hello");
@@ -316,22 +296,15 @@ describe("registration per role (03 §2.3)", () => {
       ok: false,
       e: { code: "E_NOT_ALLOWED" },
     });
-    expect(call("checklist_set", { items: [{ text: "triage", done: false }] })).toMatchObject({
-      ok: true,
-      r: { revision: 1, replayed: false },
-    });
-    expect(readChecklist(t.s.db, "project")).toMatchObject({ items: [{ text: "triage", done: false }] });
   });
 
-  it("threads get files_list, files_read, files_put and checklist_set", async () => {
+  it("threads get files_list, files_read and files_put", async () => {
     const t = setup();
     const t1 = t.thread(1);
     const h = new Map(filesThreadHandlers(t.deps));
-    expect([...h.keys()].sort()).toEqual(["checklist_set", "files_list", "files_put", "files_read"]);
+    expect([...h.keys()].sort()).toEqual(["files_list", "files_put", "files_read"]);
     const c = { threadId: t1.threadId, run: t1.run };
     expect(await h.get("files_put")?.({ path: "x.md", content: "x" }, c)).toMatchObject({ path: "x.md" });
     expect(h.get("files_list")?.({}, c)).toMatchObject({ files: [{ path: "x.md" }] });
-    expect(h.get("checklist_set")?.({ items: [] }, c)).toEqual({ revision: 1, replayed: false });
-    expect(readChecklist(t.s.db, "t1")?.revision).toBe(1);
   });
 });

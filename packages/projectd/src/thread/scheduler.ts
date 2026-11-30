@@ -55,7 +55,6 @@ export class ThreadScheduler {
             quotaBytes: () => d.config.sizeBytes("files.quota_bytes"),
             clock: d.clock,
             ops: d.ops,
-            txns: d.txns,
           },
           { txns: d.txns, clock: d.clock, ids: d.ids, ops: d.ops, config: d.config, onOutbound: d.onOutbound },
         ),

@@ -1,4 +1,4 @@
-// M3-2: the 21 role-tool schemas, the views and the error-text mapping (04 §1.1-§1.3, 03 §2.3).
+// M3-2: the 20 role-tool schemas, the views and the error-text mapping (04 §1.1-§1.3, 03 §2.3).
 
 import type { TSchema } from "typebox";
 import Value from "typebox/value";
@@ -154,11 +154,6 @@ const EXAMPLES: Record<ToolName, { min: unknown; full: unknown; result: unknown 
     full: { in_minutes: 1440, target: "ci", reason: "poll" },
     result: { timer_id: "tm1", fire_at: 60_000, floored: false, replaced: true, replayed: false },
   },
-  checklist_set: {
-    min: { items: [] },
-    full: { items: [{ text: "write tests", done: true }] },
-    result: { revision: 4, replayed: false },
-  },
   report: {
     min: { kind: "done", summary: "ok" },
     full: {
@@ -242,9 +237,6 @@ const INVALID: [ToolName, string, unknown][] = [
   ["wake_me", "0 minutes", { in_minutes: 0, reason: "r" }],
   ["wake_me", "over 24 h", { in_minutes: 1441, reason: "r" }],
   ["wake_me", "target over 120", { in_minutes: 5, reason: "r", target: "x".repeat(121) }],
-  ["checklist_set", "31 items", { items: Array(31).fill({ text: "t", done: false }) }],
-  ["checklist_set", "item text over 200", { items: [{ text: "x".repeat(201), done: false }] }],
-  ["checklist_set", "unknown item field", { items: [{ text: "t", done: false, owner: "me" }] }],
   ["report", "unknown kind", { kind: "blocked", summary: "s" }],
   ["report", "summary over 1024 chars", { kind: "done", summary: "x".repeat(1025) }],
   ["report", "21 commands", { kind: "done", summary: "s", deliverables: { commands: Array(21).fill("c") } }],
@@ -275,8 +267,8 @@ function openObjects(s: TSchema, path = "$"): string[] {
 }
 
 describe("role tools (04 §1.2, 03 §2.3)", () => {
-  it("are the 21 tools of 04 §1.2 (decision_request and decision_close removed, D287)", () => {
-    expect(TOOL_NAMES).toHaveLength(21);
+  it("are the 20 tools of 04 §1.2 (decision_request and decision_close removed, D287)", () => {
+    expect(TOOL_NAMES).toHaveLength(20);
     expect(isToolName("decision_request")).toBe(false);
     expect(isToolName("decision_close")).toBe(false);
   });
@@ -300,7 +292,6 @@ describe("role tools (04 §1.2, 03 §2.3)", () => {
         "files_list",
         "files_read",
         "wake_me",
-        "checklist_set",
       ]),
     );
     const thread = [
@@ -312,11 +303,10 @@ describe("role tools (04 §1.2, 03 §2.3)", () => {
       "ask_coordinator",
       "propose_fact",
       "wake_me",
-      "checklist_set",
     ];
     expect(set(ROLE_TOOLS.code)).toEqual(set(thread));
     expect(set(ROLE_TOOLS.readonly)).toEqual(set([...thread, "web_fetch"]));
-    expect(new Set([...ROLE_TOOLS.coordinator, ...ROLE_TOOLS.readonly, ...ROLE_TOOLS.code]).size).toBe(21);
+    expect(new Set([...ROLE_TOOLS.coordinator, ...ROLE_TOOLS.readonly, ...ROLE_TOOLS.code]).size).toBe(20);
   });
 
   it("terminal tools are reply, no_reply_needed and report", () => {

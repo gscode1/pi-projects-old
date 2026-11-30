@@ -1,4 +1,4 @@
-// The 21 role tools (04 §1.2-§1.3, 03 §2.3): argument and result schemas, roles, terminal and ack flags. Draft until
+// The 20 role tools (04 §1.2-§1.3, 03 §2.3): argument and result schemas, roles, terminal and ack flags. Draft until
 // the M4 real-model gate freezes them (D55). The package registers exactly these; projectd re-validates `args` with
 // the same objects. A result here is the tool's own object plus `replayed` (02 §2 identical repeat, 04 §1.1).
 
@@ -189,11 +189,6 @@ export const WakeMeResult = Result({
   /** An open timer with this target was re-armed (D76). */
   replaced: Type.Boolean(),
 });
-
-export const ChecklistSetArgs = Args({
-  items: Type.Array(Args({ text: Str(200), done: Type.Boolean() }), { maxItems: 30 }),
-});
-export const ChecklistSetResult = Result({ revision: Int(1) });
 
 // ---- thread ----
 
@@ -400,14 +395,6 @@ export const TOOLS = {
     acks: false,
     description:
       "Set a timer that wakes you after in_minutes (1-1440). An open timer with the same target is re-armed.",
-  },
-  checklist_set: {
-    args: ChecklistSetArgs,
-    result: ChecklistSetResult,
-    roles: CRK,
-    terminal: false,
-    acks: false,
-    description: "Replace your checklist (at most 30 items).",
   },
   report: {
     args: ReportArgs,

@@ -1,4 +1,4 @@
-// M4-9 (T1), D77: all 21 role-tool handlers exist by the M4 gate. The tool lists of 03 §2.3/04 §1.2 (`ROLE_TOOLS`) are
+// M4-9 (T1), D77: all 20 role-tool handlers exist by the M4 gate. The tool lists of 03 §2.3/04 §1.2 (`ROLE_TOOLS`) are
 // compared with what the production wiring registers (the coordinator's `handlers` map and the thread scheduler's
 // handler table), so a tool whose lane never landed answers `E_UNAVAILABLE` here as a failing test, not in a real run.
 
@@ -24,8 +24,8 @@ import { threadStore } from "./thread-fixture.ts";
 const sorted = (names: readonly ToolName[]) => [...names].sort();
 
 describe("D77: every role tool has a handler", () => {
-  it("there are 21 tools, each reachable by at least one role", () => {
-    expect(TOOL_NAMES).toHaveLength(21);
+  it("there are 20 tools, each reachable by at least one role", () => {
+    expect(TOOL_NAMES).toHaveLength(20);
     const reachable = new Set([...ROLE_TOOLS.coordinator, ...ROLE_TOOLS.readonly, ...ROLE_TOOLS.code]);
     expect(sorted([...reachable])).toEqual(sorted(TOOL_NAMES));
   });

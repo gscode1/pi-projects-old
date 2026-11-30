@@ -40,7 +40,7 @@ One vocabulary for the whole doc set. The full tables are [01 §0](design/01-run
 | **operator** | The one person the project works for; the only source of authority |
 | **`projectd`** | The per-project supervisor. Deterministic Node code, no LLM, the only writer of the store |
 | **coordinator** | The pi child the operator chats with. Plans, delegates, tracks, reports; does no long work |
-| **thread** | One goal: title, type, brief, state, checklist, its own pi session and workspace |
+| **thread** | One goal: title, type, brief, state, its own pi session and workspace |
 | **child** | One pi 1.7.0 RPC process (coordinator or thread). One child = one `thread_runs` row |
 | **run** | One pi prompt, from dispatch to `agent_settled` (pi's meaning; one `dispatches` row). A child can host several runs |
 | **turn** | One model request inside a run (pi's `turn_end`) |
@@ -275,7 +275,7 @@ Rules in [03 §6.1](design/03-process-security.md) and [01 §1.5](design/01-runt
 | Feature | v1 | Later |
 |---|---|---|
 | Project chat with a coordinator | ✓ one rotated chat | Several chats per project |
-| Threads per goal: titles, states, checklists | ✓ | — |
+| Threads per goal: titles, states | ✓ | — |
 | Talk to a thread directly | ✓ `pp attach` (advisory input) | Rex view (v1.1) |
 | Shared memory with provenance | ✓ | Memory compaction (v1.1) |
 | Project instructions | ✓ | — |
@@ -527,13 +527,13 @@ Owned by [03 §1](design/03-process-security.md):
 
 ### 7.3 Tool sets
 
-Schemas, errors and identity fields for all 23 tools: [04 §1](design/04-interfaces.md). `react` and
+Schemas, errors and identity fields for all 20 tools: [04 §1](design/04-interfaces.md). `react` and
 `thread_retitle` are cut (D47); the tool schemas freeze at the M4 real-model gate (D55).
 
 | Role | Tools |
 |---|---|
-| Coordinator | `reply`, `no_reply_needed`, `thread_start`, `thread_send`, `thread_read`, `thread_list`, `thread_restart`, `thread_cancel`, `thread_close` (D47), `memory_get/set/delete`, `files_list/read`, `wake_me`, `checklist_set`; built-ins `read, grep, find` on the project tree |
-| Thread `readonly` | `report`, `ask_coordinator`, `propose_fact`, `files_put`, `files_list/read`, `memory_get`, `wake_me`, `checklist_set`, `web_fetch` (D58); built-ins `read, grep, find, ls` |
+| Coordinator | `reply`, `no_reply_needed`, `thread_start`, `thread_send`, `thread_read`, `thread_list`, `thread_restart`, `thread_cancel`, `thread_close` (D47), `memory_get/set/delete`, `files_list/read`, `wake_me`; built-ins `read, grep, find` on the project tree |
+| Thread `readonly` | `report`, `ask_coordinator`, `propose_fact`, `files_put`, `files_list/read`, `memory_get`, `wake_me`, `web_fetch` (D58); built-ins `read, grep, find, ls` |
 | Thread `code` | The same role tools without `web_fetch`; built-ins `read, grep, find, ls, edit, write, bash` |
 
 Cut from v1 (D2): `job_start`, `job_status`, `files_search`.

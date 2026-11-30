@@ -1626,52 +1626,6 @@
       }
     },
     {
-      "name": "checklist_set",
-      "description": "Replace your checklist (at most 30 items).",
-      "roles": ["coordinator", "readonly", "code"],
-      "terminal": false,
-      "acks": false,
-      "parameters": {
-        "type": "object",
-        "required": ["items"],
-        "properties": {
-          "items": {
-            "type": "array",
-            "items": {
-              "type": "object",
-              "required": ["text", "done"],
-              "properties": {
-                "text": {
-                  "type": "string",
-                  "minLength": 1,
-                  "maxLength": 200
-                },
-                "done": {
-                  "type": "boolean"
-                }
-              },
-              "additionalProperties": false
-            },
-            "maxItems": 30
-          }
-        },
-        "additionalProperties": false
-      },
-      "result": {
-        "type": "object",
-        "required": ["revision", "replayed"],
-        "properties": {
-          "revision": {
-            "type": "integer",
-            "minimum": 1
-          },
-          "replayed": {
-            "type": "boolean"
-          }
-        }
-      }
-    },
-    {
       "name": "report",
       "description": "Report to the coordinator and end the run: waiting (needs an open ticket or timer), done, failed or checkpoint. summary is at most 1024 bytes.",
       "roles": ["readonly", "code"],
