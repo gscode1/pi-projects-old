@@ -217,7 +217,7 @@ describe("operator extension in a real pi (T2)", () => {
       await sleep(500);
       await type("idle line");
       await until("both lines at the coordinator", () => op.rows().length === 2);
-      await until("a coordinator reply on screen", () => /coordinator: hello operator/.test(plain()));
+      await until("a coordinator reply on screen", () => plain().includes("hello operator"));
       expect(op.rows().map((r) => [r.channel, r.text])).toEqual([
         ["cli", "typed while streaming"],
         ["cli", "idle line"],

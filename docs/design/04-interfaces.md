@@ -376,7 +376,7 @@ registers two slash commands, one flag and one `input` handler, and nothing else
 unseen posts once) and `/pp-decide <card> <option> [text]` sends `decision.answer`. It registers no tool and never
 calls `sendMessage` or `sendUserMessage`, so the model cannot message the coordinator. Posts (replies, notices, cards)
 arrive by a `replies.pull` long-poll that starts on the session's first `/pp` and ends on `session_shutdown`; each is
-written with `pi.appendEntry` and drawn by `registerEntryRenderer`, so it stays out of the model context. The project
+written with `pi.appendEntry` and drawn by `registerEntryRenderer`, so it stays out of the model context. The drawing is native-looking (D270): no timestamp, no speaker label, no arrow; the operator's line is styled as a pi user message, a coordinator reply as an assistant message, a projectd notice dim, a card as a distinct notice block; the footer status is the only chat-mode marker. The project
 is resolved from pi's cwd by the D115 rule; `/pp @<project>` rebinds the session. It shares `pp`'s cursor file and
 on-demand start (`pp/client`), says `pp-pi/<ver>` and pi's pid in `hello`, and is never loaded into children (03 §3.3).
 `pp send --wait` and `pp inbox` are the headless path. `/pp-decide` takes a card by id or unique prefix and an option by number or label; the session keeps one connection and one poller, and the cursor is `pp inbox`'s (D183).

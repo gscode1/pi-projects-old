@@ -12,7 +12,7 @@ import type { DecisionAnswerResult, DecisionView } from "@pp/protocol";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { CliError, EXIT } from "../src/args.ts";
 import { createOperator, type OperatorDeps } from "../src/operator/extension.ts";
-import { ENTRY, postLine } from "../src/operator/render.ts";
+import { ENTRY, postComponent, sentComponent } from "../src/operator/render.ts";
 
 type Handler = (...a: never[]) => unknown;
 interface Entry {
@@ -458,10 +458,50 @@ describe("operator extension: children never load it (D129, 03 §3.3)", () => {
   });
 });
 
-describe("operator extension: rendering", () => {
-  it("draws a post with its time, author and kind", () => {
-    const theme = { fg: (_c: string, t: string) => t } as never;
-    const line = postLine({ id: "x", author: "coordinator", kind: "card", text: "Decision X", at: 0 }, theme);
-    expect(line).toMatch(/^\d\d:\d\d:\d\d coordinator \[card\]: Decision X$/);
+describe("operator extension: rendering (D270)", () => {
+  // Tags each token so the styling the renderer asks of pi's theme is visible in the output.
+  const theme = {
+    fg: (c: string, t: string) => `<${c}>${t}</${c}>`,
+    bg: (c: string, t: string) => `<bg:${c}>${t}</bg:${c}>`,
+    bold: (t: string) => t,
+    italic: (t: string) => t,
+    underline: (t: string) => t,
+    strikethrough: (t: string) => t,
+  } as never;
+  const draw = (c: { render(w: number): readonly string[] }): string => c.render(80).join("\n");
+  const post = (author: string, kind: string, text: string) => ({ id: "x", author, kind, text, at: 1_700_000_000_000 });
+  const noLabels = (out: string): void => {
+    expect(out).not.toMatch(/\d\d:\d\d|you|coordinator:|projectd:|\[card\]|card|→/i);
+  };
+
+  it("draws the operator's line as a user message: user tokens, no label, no arrow", () => {
+    const out = draw(sentComponent({ text: "hello there" }, theme));
+    expect(out).toContain("userMessageText");
+    expect(out).toContain("userMessageBg");
+    expect(out).toContain("hello");
+    noLabels(out.replace(/hello there/g, ""));
+  });
+
+  it("draws a coordinator reply as an assistant message: plain text, no label, no time", () => {
+    const out = draw(postComponent(post("coordinator", "chat", "Done with it"), theme));
+    expect(out).toContain("Done with it");
+    expect(out).not.toContain("userMessage");
+    noLabels(out.replace(/Done with it/g, ""));
+  });
+
+  it("draws projectd notices dim and unlabelled", () => {
+    const out = draw(postComponent(post("projectd", "info", "While you were away: 2 threads ended"), theme));
+    expect(out).toContain("<dim>");
+    expect(out).toContain("While you were away");
+    noLabels(out.replace(/While you were away: 2 threads ended/g, ""));
+  });
+
+  it("draws a card as a notice block that keeps the question, options and how to answer", () => {
+    const text = "Pick a database\n1. sqlite\n2. postgres\nAnswer with /pp-decide 01ABC 1";
+    const out = draw(postComponent(post("coordinator", "card", text), theme));
+    expect(out).toContain("customMessageBg");
+    for (const part of ["Pick a database", "1. sqlite", "2. postgres", "/pp-decide 01ABC 1"])
+      expect(out).toContain(part);
+    noLabels(out.replace(/Pick a database|\/pp-decide 01ABC/g, ""));
   });
 });
