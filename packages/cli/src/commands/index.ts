@@ -10,6 +10,7 @@ import { evalVerb } from "./eval.ts";
 import { decide } from "./decide.ts";
 import { inbox } from "./inbox.ts";
 import { init } from "./init.ts";
+import { instructions } from "./instructions.ts";
 import { logs } from "./logs.ts";
 import { memory } from "./memory.ts";
 import { op } from "./op.ts";
@@ -31,6 +32,7 @@ export const COMMANDS: readonly Command[] = [
   deliver,
   runCmd,
   op,
+  instructions,
   logs,
   config,
   daemon,
