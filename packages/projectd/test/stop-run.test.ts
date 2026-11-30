@@ -558,6 +558,98 @@ describe("provider/transport error stops (01 §3.6, §2.3; D64, D150)", () => {
   }
 });
 
+describe("project faults from provider errors (01 §2.3; D20, D64, D228, D230)", () => {
+  const err = (b: FakeBackend) => b.emit({ type: "message_end", stopReason: "error", errorMessage: "503 unavailable" });
+  /** The thread's current child ends a run on a provider error with no progress. */
+  async function fail(r: Rig, tid: string): Promise<void> {
+    const b = r.backend(tid);
+    b.emit({ type: "agent_start" });
+    err(b);
+    b.emit({ type: "agent_settled", aborted: false });
+    await r.settle();
+  }
+  const faultPosts = (r: Rig) => posts(r).filter((t) => /provider keeps failing|works again/.test(t));
+
+  for (let i = 0; i < TRIALS; i++) {
+    it(`FS-12: one child's two consecutive provider-error stops set one fault, no restart is spent, trial ${i + 1}/${TRIALS}`, async () => {
+      const r = rig();
+      await live(r, 1);
+      await fail(r, "t1");
+      expect(r.s.db.prepare("SELECT fault_class FROM project").get()).toEqual({ fault_class: null });
+      r.s.clock.advance(31_000);
+      r.sched.tick();
+      await r.settle();
+      await fail(r, "t1");
+      expect(r.s.db.prepare("SELECT fault_class FROM project").get()).toEqual({ fault_class: "provider_down" });
+      expect(row(r)).toMatchObject({ state: "ready", provider_error_streak: 2, restarts_used: 0, free_resumes: 0 });
+      expect(r.s.audit("fault_set")).toHaveLength(1);
+      expect(faultPosts(r)).toHaveLength(1);
+      // The fault holds the thread back: no dispatch before the first probe step (1 min).
+      r.s.clock.advance(59_000);
+      r.sched.tick();
+      await r.settle();
+      expect(r.runs("t1")).toHaveLength(2);
+      // The probe is the thread itself (the coordinator has no event); its success clears the fault, one post.
+      r.s.clock.advance(2_000);
+      r.sched.tick();
+      await r.settle();
+      expect(r.runs("t1")).toHaveLength(3);
+      const b = r.backend("t1");
+      b.emit({ type: "agent_start" });
+      b.emit({ type: "message_end", stopReason: "stop", errorMessage: null });
+      await r.settle();
+      expect(r.s.db.prepare("SELECT fault_class FROM project").get()).toEqual({ fault_class: null });
+      expect(faultPosts(r)).toHaveLength(2);
+      expect(row(r)).toMatchObject({ restarts_used: 0, free_resumes: 0 });
+    });
+  }
+
+  it("two children failing without progress inside 10 min: one fault post, no restart burn", async () => {
+    const r = rig();
+    await live(r, 1);
+    await live(r, 2);
+    await fail(r, "t1");
+    expect(r.s.db.prepare("SELECT fault_class FROM project").get()).toEqual({ fault_class: null });
+    await fail(r, "t2");
+    expect(r.s.db.prepare("SELECT fault_class FROM project").get()).toEqual({ fault_class: "provider_down" });
+    expect(faultPosts(r)).toHaveLength(1);
+    expect(r.s.audit("fault_set")).toHaveLength(1);
+    for (const t of ["t1", "t2"])
+      expect(row(r, t)).toMatchObject({ state: "ready", restarts_used: 0, free_resumes: 0 });
+    // Neither child is the lone author, so no repeat rule is armed for either.
+    expect(r.s.audit("fault_set")[0]?.detail).toMatchObject({ alone: null });
+  });
+
+  it("the probe ladder continues: 1, 2, 5, 10, 10 min, one thread probe per step", async () => {
+    const r = rig();
+    await live(r, 1);
+    await fail(r, "t1");
+    r.s.clock.advance(31_000);
+    r.sched.tick();
+    await r.settle();
+    await fail(r, "t1");
+    const gaps: number[] = [];
+    for (let step = 0; step < 5; step++) {
+      const at = row(r).ready_at ?? 0;
+      gaps.push(at - r.s.clock.wallMs());
+      r.s.clock.advance(at - r.s.clock.wallMs() - 1_000);
+      r.sched.tick();
+      await r.settle();
+      const runs = r.runs("t1").length;
+      r.s.clock.advance(1_000);
+      r.sched.tick();
+      await r.settle();
+      expect(r.runs("t1")).toHaveLength(runs + 1);
+      await fail(r, "t1");
+      expect(r.s.db.prepare("SELECT fault_class FROM project").get()).toEqual({ fault_class: "provider_down" });
+    }
+    expect(gaps).toEqual([60_000, 120_000, 300_000, 600_000, 600_000]);
+    // The probe failures raised nothing: one set post, no clear, the streak frozen at 2 (§2.3).
+    expect(faultPosts(r)).toHaveLength(1);
+    expect(row(r)).toMatchObject({ provider_error_streak: 2, restarts_used: 0 });
+  });
+});
+
 describe("shell groups at a stop (D70, 03 §4.1)", () => {
   it("a `cmd &` group (leader gone, members alive) is killed at cancel and its row ends reaped", async () => {
     const r = rig();
