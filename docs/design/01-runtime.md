@@ -98,7 +98,7 @@ the slot is released only by `int.reaped`.
 | T13 | `stalled` | `int.action_done(wait:<state,cause>)` | — | kill; create cause card if `waiting_operator` | that state | wd |
 | T14 | `stalled` | `int.action_done(finalize)` | aborted run had an accepted report | apply §1.4 for that report | per §1.4 | wd |
 | T15 | `waiting_timer` | `tm.wake_due` | — | timer → `satisfied` | `ready` | pd |
-| T17 | `waiting_coordinator` | `cmd.thread_send` or `cmd.thread_restart` | — | `thread_send`: open tickets → `satisfied` (it answers the question, D305); message → inbox | `ready` | co |
+| T17 | `waiting_coordinator` | `cmd.thread_send` or `cmd.thread_restart` | — | `thread_send`: open tickets → `satisfied` (it answers the question, D305); message → inbox. `thread_restart`: open tickets → `cancelled` | `ready` | co |
 | T18 | `waiting_coordinator` | `tm.wait_expiry` (`threads.wait_expires_at`, D76) | still waiting for this cause; no open card linked to the ticket (D65) | projectd card (blocking): thread's `ask` options + "cancel thread", or for other causes "resume / re-brief by text / cancel" (options §1.6) | `waiting_operator` | pd |
 | T19 | `waiting_operator` | `op.decision_answer` (from `pp decide`, §1.5) | CAS card `open → resolved` | linked tickets → `satisfied` (D65); answer → inbox (`decision_answer`, one event); digest hint "card D answered: option X"; operator ack posted; a projectd card applies its option's action (§1.6, D66) | `ready`, or the option's state (cancel → T24) | op |
 | T20 | `waiting_operator` | late `cmd.thread_send` to a thread whose open question a projectd card escalated | card still open | resolve card "answered by coordinator"; operator post "no longer needed" | `ready` | co |
@@ -481,7 +481,7 @@ Documented gaps (P43): total channel failure, and projectd itself down (dead-man
 Hints are `events` rows (`kind='hint'`) that are never delivered alone: they reach the coordinator only as digest
 members (§5.4). A digest has one member while K3 is in one-event mode (§4, D87). The digest flushes at once on: any `waiting_coordinator` entry (an `ask_coordinator` question included), `done`, `failed`,
 card creation by projectd, a card answer (D65), deadline extension. There is no window and no count (D306): any
-other hint waits, never waking the coordinator, and rides along with the coordinator's next dispatch (K3 puts every
+other hint waits, never waking the coordinator (a thread's newer one supersedes its older queued ones), and rides along with the coordinator's next dispatch (K3 puts every
 queued hint into the digest and adds it to the selected events, outside one-event mode). "Due" is derived from the
 queued hints alone (a hint carries its trigger), and hints flushed while the digest is still queued join it (D106).
 A hint reads in the prompt as its text plus one `name: value` line per data field, not as JSON. In one-event mode each flush
@@ -606,11 +606,11 @@ nudges are redeliveries of existing events (02 §1.1), not kinds. `trigger` (v1.
 | P14 | "Idle" defined precisely, numbers in §3.2; gap 30 s §6; grace = one idle window; job timeout moot (`job_start` cut, D2) |
 | P39 | §5.2: operator events need `reply` (D287); suppression cut (D1) |
 | P40 | §2.2 one counter, entry/exit, backoff, templates, backlog |
-| P41 | §5.3 hints in digest; `thread_*` take `event_ids`; priority K3; operator-only miss notice K6 |
+| P41 | §5.3 hints in digest; priority K3; operator-only miss notice K6 (`thread_*` no longer take `event_ids`, D303) |
 | P42 | §5.3 immediate flush triggers; expiry from delivery; `waiting_operator` trigger dropped; "catch-up summary" |
 | P43 | §5 persisted operator posts (DB-only CLI, push outbox with retry); §5.1 table; documented gaps (G3 rewording goes into prd rev 3) |
 | P44 | Deferred with presence (D2); no present/away band in v1. The 5 min digest window is gone too (D306) |
-| P45 | Coordinator `wake_me` = `origin=timer` event, run ends with `no_reply_needed`; `thread_send(…, ticket_id?)` §1.5 |
+| P45 | Coordinator `wake_me` = `origin=timer` event, run ends with `no_reply_needed`; `thread_send` answers the thread's question (D305) §1.5 |
 | P46 | No backoff floor and no wake escalation (D292, replaces D216); no target-state detection (D1); gap: D217 |
 | P47 | §7 |
 | P48 | §6 gap detection by wall vs monotonic delta |

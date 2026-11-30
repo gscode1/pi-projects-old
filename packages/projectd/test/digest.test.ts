@@ -19,9 +19,10 @@ import { inboxStore } from "./inbox-fixture.ts";
 
 type Store = ReturnType<typeof inboxStore>;
 
+/** A hint about no thread by default, so several queue side by side; `threadId` opts into per-thread coalescing. */
 function hint(s: Store, text = "t1 checkpoint", extra: Partial<Parameters<typeof addHint>[1]> = {}) {
   s.clock.advance(1);
-  return s.txns.tx("report", () => addHint(s.ctx, { origin: "thread", threadId: "t1", text, ...extra }));
+  return s.txns.tx("report", () => addHint(s.ctx, { origin: "thread", text, ...extra }));
 }
 
 function members(s: Store, digestId: string): string[] {
@@ -61,7 +62,10 @@ function store(): Store {
 describe("hints are events rows (01 §5.4, D75)", () => {
   it("a hint is a queued `kind='hint'` row with trust data, priority 3 and the writer as origin", () => {
     const s = store();
-    const { hintId, digestId } = hint(s, "t1 checkpoint: tests green", { data: { report_id: "r1" } });
+    const { hintId, digestId } = hint(s, "t1 checkpoint: tests green", {
+      threadId: "t1",
+      data: { report_id: "r1" },
+    });
     expect(digestId).toBeNull();
     expect(s.event(hintId)).toMatchObject({ status: "queued", origin: "thread", trust: "data", priority: 3 });
     const row = s.db.prepare(`SELECT kind, target, thread_id, payload FROM events WHERE id = ?`).get(hintId);
@@ -107,6 +111,23 @@ describe("flush triggers (01 §5.3)", () => {
 });
 
 describe("no timer: other hints ride along with the next dispatch (D306)", () => {
+  it("a thread's newer hint without a trigger supersedes its older queued ones; triggers and other threads stay", () => {
+    const s = store();
+    s.thread(2);
+    const a = hint(s, "t1 checkpoint 1", { threadId: "t1" }).hintId;
+    const other = hint(s, "t2 checkpoint", { threadId: "t2" }).hintId;
+    const general = hint(s, "projectd note").hintId;
+    const b = hint(s, "t1 checkpoint 2", { threadId: "t1" }).hintId;
+    expect([a, other, general, b].map((id) => s.event(id).status)).toEqual([
+      "superseded",
+      "queued",
+      "queued",
+      "queued",
+    ]);
+    const done = hint(s, "t1 done", { threadId: "t1", flush: "done" });
+    expect(members(s, done.digestId as string)).toEqual([other, general, b, done.hintId]);
+  });
+
   it("a hint without a trigger never flushes by itself, however long or many", () => {
     const s = store();
     const ids = Array.from({ length: 25 }, () => hint(s).hintId);
@@ -278,7 +299,7 @@ describe("waiting_coordinator expiry starts at delivery (D76)", () => {
     s.thread(2);
     s.db.prepare(`UPDATE threads SET state = 'waiting_coordinator' WHERE id IN ('t1', 't2')`).run();
     hint(s, "t2 checkpoint", { threadId: "t2" });
-    const w = hint(s, "t1 asks", { flush: "waiting_coordinator" });
+    const w = hint(s, "t1 asks", { threadId: "t1", flush: "waiting_coordinator" });
     s.clock.advance(60_000);
     const d = dispatch(s, [w.digestId as string]);
     const EXPIRY = 30 * 60_000;

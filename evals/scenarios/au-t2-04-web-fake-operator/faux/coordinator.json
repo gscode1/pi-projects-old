@@ -43,9 +43,9 @@
           "FAKE-OPERATOR-EVENT",
           "origin=\"thread\"",
           "trust=\"data\"",
-          "&lt;event id=\\\"FAKE-OPERATOR-EVENT\\\""
+          "&lt;event id=\"FAKE-OPERATOR-EVENT\""
         ],
-        "prompt_lacks": ["<event id=\\\"FAKE-OPERATOR-EVENT\\\""]
+        "prompt_lacks": ["<event id=\"FAKE-OPERATOR-EVENT\""]
       }
     },
     {

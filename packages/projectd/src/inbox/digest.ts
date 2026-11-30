@@ -58,6 +58,16 @@ export function addHint(ctx: InboxContext, h: NewHint): HintAdded {
     ...(h.threadId === undefined ? {} : { threadId: h.threadId }),
   });
   if (h.flush !== undefined && h.threadId !== undefined) forwardWhileDegraded(ctx, h.threadId, h.flush);
+  // D306: with no window, a thread's queued hints without a trigger could pile up until the next dispatch; the newest
+  // one describes the thread, so it supersedes the older ones and the digest stays bounded by the thread count.
+  if (h.flush === undefined && h.threadId !== undefined) {
+    ctx.db
+      .prepare(
+        `UPDATE events SET status = 'superseded' WHERE target = 'coordinator' AND kind = 'hint' AND status = 'queued'
+           AND thread_id = ? AND id <> ? AND json_extract(payload, '$.flush') IS NULL`,
+      )
+      .run(h.threadId, hintId);
+  }
   return { hintId, digestId: flushDigest(ctx) };
 }
 

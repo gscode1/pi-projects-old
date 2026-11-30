@@ -588,11 +588,25 @@ describe("thread_restart", () => {
     r.s.thread(1, { state: "waiting_coordinator" });
     r.s.thread(2, { state: "failed" });
     r.s.thread(3, { state: "queued" });
+    const opId = r.s.txns.tx("tool_call", (db) =>
+      new Operations({ txns: r.s.txns, clock: r.s.clock, ids: r.s.ids }).runDb(
+        db,
+        { scope: "x", tool: "ask_coordinator", args: { question: "which?" }, actor: "t1" },
+        (id) => id,
+      ),
+    ).opId;
+    r.s.db
+      .prepare(
+        "INSERT INTO tickets (id, thread_id, question, status, op_id, created_at) VALUES ('K1', 't1', 'which?', 'open', ?, 0)",
+      )
+      .run(opId);
     expect(await ok(r.call("thread_restart", { thread_id: "t1", reason: "try again" }))).toEqual({
       thread_id: "t1",
       state: "ready",
       replayed: false,
     });
+    // Resumed without an answer: the question is dropped (D305).
+    expect(r.s.db.prepare("SELECT status FROM tickets WHERE id = 'K1'").get()).toEqual({ status: "cancelled" });
     // T17, then admission takes it at once.
     expect(r.s.audit("state.thread").map((a) => a.detail["cause"])).toContain("T17:restart");
     expect(await r.call("thread_restart", { thread_id: "t2", reason: "again" })).toMatchObject({

@@ -44,6 +44,8 @@ export function threadRestartHandler(env: ThreadToolsEnv) {
           );
         }
         transitionThread(db, env.clock, { threadId: t.id, row: "T17", to: "ready", cause: "restart" });
+        // Resumed without an answer: its question is dropped, so the thread has at most one pending (D305).
+        db.prepare("UPDATE tickets SET status = 'cancelled' WHERE thread_id = ? AND status = 'open'").run(t.id);
         writeAudit(db, env.clock, {
           actor: "coordinator",
           action: "thread_restart",
