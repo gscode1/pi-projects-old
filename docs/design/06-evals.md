@@ -29,7 +29,7 @@ issue-hunt choices D60-D81 (`reviews/09-hunt-*.md`), mainly D78 (test harness).
 
 | Tier | What it tests | Provider | Grading | When | Wall / cost |
 |---|---|---|---|---|---|
-| **T1 unit + trace** | projectd logic: transition table, watchdog rungs, acks, idempotency, caps, clocks | `FakeBackend` (no pi) + fake clock | Exact trace assertions | Every commit | < 2 min, $0 |
+| **T1 unit + trace** | projectd logic: transition table, watchdog rungs, acks, idempotency, caps, clocks | `FakeBackend` (no pi) + fake clock | Exact trace assertions | Every commit | < 2 min, $0 (kept under ~85 s: no real daemons, children or git, D283) |
 | **T2 faux e2e** | Real pi 1.7.0 children, launch contract, RPC, fault suite (§2.2), §14 loop | Faux provider extension (§2.1) + fake clock where possible | Event-type sequence + store invariants | Every commit (Linux), nightly (macOS) | < 10 min, $0 |
 | **T3 behavioural** | Coordinator and thread *prompts* against real models: delegate-or-do, G4 acks, decisions once, briefs, reports | Pinned real model(s) | Store metrics + calibrated judge (§3.2) | Smoke per PR touching prompts/tools/model; full nightly | Smoke ≤ 15 min, ≤ $5 |
 | **T4 scenario e2e** | Whole tasks: code thread delivers a branch, decision flow, stall recovery with real models | Pinned real model(s) | Checkable outcomes (tests pass on branch, rows exist) | Nightly subset, full pre-release and per experiment | ≤ 2 h, ≤ $60 per full run |
