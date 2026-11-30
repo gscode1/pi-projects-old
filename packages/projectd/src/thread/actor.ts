@@ -70,7 +70,7 @@ import type { Db } from "../store/db.ts";
 import type { StatePaths } from "../store/layout.ts";
 import type { Txns } from "../store/txn.ts";
 import { auditRung, auditStateChange } from "../trace/schema.ts";
-import { costLimits, evaluateCostMode } from "../cost/index.ts";
+import { evaluateCostMode } from "../cost/index.ts";
 import { capFailure } from "../watchdog/caps.ts";
 import { extensionMs, stuckLimits, watchdogLimits } from "../watchdog/limits.ts";
 import { GapGrace } from "../watchdog/gap.ts";
@@ -78,7 +78,7 @@ import { type CapFailure, type Rung, selectRung } from "../watchdog/rungs.ts";
 import { writeRunStamp } from "../trace/stamp.ts";
 import { ChildSignals } from "../rpc/signals.ts";
 import { recordTurnUsage } from "../trace/usage.ts";
-import type { Admitted } from "./admission.ts";
+import { type Admitted, admissionLimits } from "./admission.ts";
 import { threadBriefSections } from "./brief.ts";
 import { renderThreadPrompt } from "./prompt.ts";
 import type { RunEndDecision, RunEndPolicy } from "./run-end.ts";
@@ -748,7 +748,7 @@ export class ThreadActor {
         this.d.txns.tx("turn_end", (db) => {
           if (!fenced(db, this.d.clock, this.threadId, run.runGen, "turn_end")) {
             recordTurnUsage(db, this.d.clock, { dispatchId: run.dispatchId, usage: e.usage });
-            evaluateCostMode(this.postCtx(db), costLimits(this.d.config));
+            evaluateCostMode(this.postCtx(db), admissionLimits(this.d.config));
             // R7 (01 §7): the guards of admission, re-read after every `usage` insert. Threads have no turn cap (D1).
             run.cap = capFailure(db, this.d.clock, this.d.config, this.threadId);
           }

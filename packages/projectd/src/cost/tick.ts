@@ -1,12 +1,12 @@
 // The tick's half of the cost guard (01 §7): the rolling window empties and the operator may raise the cap, so
-// `capped` ends and the warning re-arms without any `turn_end`. A read first, so an idle tick opens no write transaction.
+// `capped` ends without any `turn_end`. A read first, so an idle tick opens no write transaction.
 
 import type { Clock } from "../clock/index.ts";
 import type { EffectiveConfig } from "../config/load.ts";
 import type { IdGen } from "../ids.ts";
 import type { Db } from "../store/db.ts";
 import type { Txns } from "../store/txn.ts";
-import { costLimits } from "./limits.ts";
+import { admissionLimits } from "../thread/admission.ts";
 import { costModeWouldChange, evaluateCostMode } from "./mode.ts";
 
 export interface CostTickEnv {
@@ -19,7 +19,7 @@ export interface CostTickEnv {
 }
 
 export function costTick(env: CostTickEnv): void {
-  const l = costLimits(env.config);
+  const l = admissionLimits(env.config);
   if (!costModeWouldChange(env.db, env.clock.wallMs(), l)) return;
   const push = env.config.boolean("channels.ntfy.enabled");
   env.txns.tx("turn_end", (db) =>

@@ -142,7 +142,7 @@ Every metric has an id, a source and a direction. "Code" = SQL/TS over the store
 
 | Id | Metric | Goal / rule | Grader | Gate |
 |---|---|---|---|---|
-| M-G4a | Operator messages with a persisted visible response: a `reply` acking them, or a projectd template (degraded, capped, dead; D61, D63) | G4, D17 | Code: `messages(dir='in', author='operator')` ⋈ acks or template rows | **Must = 100 %** (pass^k) |
+| M-G4a | Operator messages with a persisted visible response: a `reply` acking them, or a projectd template (degraded, dead; D61, D63); a message that arrives while `capped` waits unanswered until the cap is raised (D294) | G4, D17 | Code: `messages(dir='in', author='operator')` ⋈ acks or template rows | **Must = 100 %** (pass^k) |
 | M-G4a1 | Operator messages answered on the **first attempt**: no nudge, no K4b re-prompt, no rotation before the acking `reply` (D287) | G4, D57 | Code: `deliveries.mode` + `run_label` + `coord_failures` | **Primary for prompt changes** |
 | M-G4b | Latency operator message → first visible response (p50, p95) | G2, G4 | Code: `messages.created_at` deltas | Non-inferior +20 % |
 | M-G4c | Decisions asked once: duplicate open cards for the same question / thread (cards are projectd's, D287); question re-asked in a `reply` after the operator answered it | G4 §3.7 | Code (dup cards, same `thread_id`+open) + Judge (semantic duplicate in replies) | Must = 0 dup cards |

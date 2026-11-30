@@ -108,15 +108,20 @@ describe("waiting_coordinator entry (D108, D72)", () => {
     expect(expiry(s, t)).toBeNull();
   });
 
-  it.each([
-    ["capped", "UPDATE project SET capped = 1"],
-    ["fault", "UPDATE project SET fault_class = 'auth'"],
-  ])("%s: the expiry starts at entry", (_m, sql) => {
+  it("fault: the expiry starts at entry", () => {
     const s = threadStore();
     const t = s.thread(1, { state: "running" });
-    s.db.prepare(sql).run();
+    s.db.prepare("UPDATE project SET fault_class = 'auth'").run();
     enter(s, t);
     expect(expiry(s, t)).toBe(s.clock.wallMs() + 60_000);
+  });
+
+  it("capped: no expiry, the wait lasts until the cap no longer applies (D294)", () => {
+    const s = threadStore();
+    const t = s.thread(1, { state: "running" });
+    s.db.prepare("UPDATE project SET capped = 1").run();
+    enter(s, t);
+    expect(expiry(s, t)).toBeNull();
   });
 });
 

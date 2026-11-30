@@ -323,7 +323,7 @@ tiers (T1-T4). Rev 2's security ids S1-S6 are renamed SEC-n so they no longer co
 | SEC-5 | Agent channel on an inherited fd 3 (D5); operator socket in a 0700 dir; ancestry check [best effort]; no TTY gate (D32 reversed) | 03 §3 | S15, S15d |
 | SEC-6 | `pp attach` output sanitized in projectd (C0/C1 controls, ESC sequences, bidi overrides) [code] | 03 §5 | T1 |
 | SEC-7 | (v1.1) Irreversible gate: named tools, nonce cards, gate rows (D3) | §8.4 | — |
-| C1 | Cost: optional (default `none`, D275): rolling 24 h project cap counting coordinator, threads and retries; per-thread cap (lifetime); optional token caps; checked at admission and every `turn_end`, no reservations; `capped` mode with an operator reserve bounded in dollars and, where a token cap is set, in tokens (`cost.operator_reserve_tokens`) (D7, D18, D72) [code] | 01 §7 | T1, S14, FS-18, M-COST |
+| C1 | Cost: optional (default `none`, D275): rolling 24 h project cap counting coordinator, threads and retries; per-thread cap (lifetime); optional token caps; checked at admission and every `turn_end`, no reservations; `capped` mode stops all work until the operator raises the cap (D7, D18, D294) [code] | 01 §7 | T1, S14, FS-18, M-COST |
 | C2 | `max_running` (default 10, D276); slot taken and cost checked in one transaction [code] | 01 §7 | T1 |
 | O1 | `pp status`, `pp doctor`, `pp logs`, `pp trace export`; JSON logs with correlation ids [code] | 04 §5, §7.2 | T2 |
 | O2 | Append-only `audit` log of state changes, decisions, memory writes, ladder steps and version stamps, with origin [code] | 02 §7, 04 §7.3 | T1 |
@@ -468,7 +468,7 @@ Owned by [01 §7](design/01-runtime.md) (D7, D18):
 - One `usage` row per `turn_end`, coordinator included; retries count. The data source is confirmed by spike S14.
 - **No cap by default (D275).** `cost.project_cap`, `cost.thread_cap` and the two token caps take a number or the
   literal `"none"` (TOML has no null, and a project file must be able to undo a global cap). While no project cap
-  exists, `capped` mode is unreachable and there is no warning, exit post or reserve pool. `pp init` prints, `pp doctor`
+  exists, `capped` mode is unreachable. `pp init` prints, `pp doctor`
   warns and `pp status` shows `cap: none`; projectd still records usage (`pp status`, `pp stats`).
 - Where a cap is set, admission takes the slot in one transaction with a check that the project cap (per rolling 24 h)
   and the thread cap (over the thread's life) are not reached; every `turn_end` checks again. There are no
@@ -476,8 +476,9 @@ Owned by [01 §7](design/01-runtime.md) (D7, D18):
 - **Token caps** (`cost.project_token_cap`, `cost.thread_token_cap`) apply the same check in tokens. They are
   optional: for a model with no price (it would report $0) they are the only bound, and `pp doctor` warns that dollars
   are notional under a subscription login.
-- At 100 %: **`capped` mode**, posted and pushed once. No thread admission; the coordinator runs only for operator
-  messages, from a $1 reserve outside the cap (and a token reserve, `cost.operator_reserve_tokens`, where a token cap is set). Warning at 80 %; exit below 95 % or when the operator raises the cap.
+- At 100 %: **`capped` mode**, posted and pushed once. Running work stops after its current turn and nothing new
+  starts, the coordinator included: operator messages wait until the cap is raised (`pp config set`) or the rolling
+  window empties (D294). No reserve, no early warning, no exit margin.
 
 ## 7. Architecture
 

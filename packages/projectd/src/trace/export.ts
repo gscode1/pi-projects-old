@@ -204,7 +204,6 @@ function usageDrafts(db: Db, ctx: Lookups): Draft[] {
     cache_tokens: number;
     cost_micros: number;
     at: number;
-    pool: string;
   }[];
   return rows.map((u) => {
     const ids = ctx.dispatch(u.dispatch_id);
@@ -223,7 +222,6 @@ function usageDrafts(db: Db, ctx: Lookups): Draft[] {
         cost_micros: u.cost_micros,
         model: model ?? null,
         turn: u.turn,
-        pool: u.pool,
       },
     };
   });

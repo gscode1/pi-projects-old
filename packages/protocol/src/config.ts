@@ -78,6 +78,13 @@ export const REMOVED_KEYS: Readonly<Record<string, { decision: string; why: stri
     decision: "D290",
     why: "propose_fact and its proposals are gone; a thread names a fact in its report and the coordinator saves it",
   },
+  "cost.operator_reserve": {
+    decision: "D294",
+    why: "there is no operator reserve: at a cap nothing runs, the coordinator included, until the cap is raised",
+  },
+  "cost.operator_reserve_tokens": { decision: "D294", why: "there is no operator reserve" },
+  "cost.warn_pct": { decision: "D294", why: "there is no early warning; the one post is at the cap" },
+  "cost.exit_pct": { decision: "D294", why: "capped ends as soon as use is under the cap" },
 };
 
 export const CONFIG_KEYS: Readonly<Record<string, ConfigKey>> = {
@@ -133,12 +140,6 @@ export const CONFIG_KEYS: Readonly<Record<string, ConfigKey>> = {
   "cost.thread_cap": key(CapUsd, NONE, "live"),
   "cost.project_token_cap": key(CapCount(), NONE, "live"),
   "cost.thread_token_cap": key(CapCount(), NONE, "live"),
-  "cost.operator_reserve": key(Usd, 1.0, "live"),
-  "cost.warn_pct": key(Pct(), 80, "live"),
-  "cost.exit_pct": key(Pct(), 95, "live"),
-  "cost.operator_reserve_tokens": key(Count(1), undefined, "live", {
-    derived: "5 % of cost.project_token_cap, when that cap is set",
-  }),
   "coordinator.rotate_context_pct": key(Pct(1), 80, "live"),
   "coordinator.handoff_messages": key(Count(), 20, "live"),
   "coordinator.idle_stop": key(Duration, "30m", "live"),

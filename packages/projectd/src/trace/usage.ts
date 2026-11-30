@@ -6,26 +6,19 @@ import type { TurnUsage } from "../backend/types.ts";
 import type { Clock } from "../clock/index.ts";
 import type { Db } from "../store/db.ts";
 
-export type UsagePool = "normal" | "operator_reserve";
-
 export interface UsageRow extends TurnUsage {
   id: number;
   dispatch_id: string;
   thread_id: string | null;
   turn: number;
   at: number;
-  pool: UsagePool;
 }
 
 /**
  * Inserts the row for the dispatch's next turn and bumps `dispatches.turns`. Call it inside the `turn_end`
  * transaction, before the cost-guard read (02 §7.1), so the guard sees this turn.
  */
-export function recordTurnUsage(
-  db: Db,
-  clock: Clock,
-  t: { dispatchId: string; usage: TurnUsage; pool?: UsagePool },
-): UsageRow {
+export function recordTurnUsage(db: Db, clock: Clock, t: { dispatchId: string; usage: TurnUsage }): UsageRow {
   return db.transaction((): UsageRow => {
     const d = db
       .prepare("UPDATE dispatches SET turns = turns + 1 WHERE id = ? RETURNING turns, owner")
@@ -40,14 +33,11 @@ export function recordTurnUsage(
       cache_tokens: t.usage.cache_tokens,
       cost_micros: t.usage.cost_micros,
       at: clock.wallMs(),
-      pool: t.pool ?? "normal",
     };
     const info = db
       .prepare(
-        `INSERT INTO usage (dispatch_id, thread_id, turn, input_tokens, output_tokens, cache_tokens, cost_micros, at,
-           pool)
-         VALUES (@dispatch_id, @thread_id, @turn, @input_tokens, @output_tokens, @cache_tokens, @cost_micros, @at,
-           @pool)`,
+        `INSERT INTO usage (dispatch_id, thread_id, turn, input_tokens, output_tokens, cache_tokens, cost_micros, at)
+         VALUES (@dispatch_id, @thread_id, @turn, @input_tokens, @output_tokens, @cache_tokens, @cost_micros, @at)`,
       )
       .run(row);
     return { id: Number(info.lastInsertRowid), ...row };
@@ -63,8 +53,7 @@ export interface UsageTotals extends TurnUsage {
  * operator messages into one dispatch (D62), each of them is charged that dispatch in full, so per-message totals
  * may add up to more than the project total.
  */
-export type UsageScope =
-  { runId: string } | { threadId: string } | { messageId: string } | { sinceMs: number; pool?: UsagePool };
+export type UsageScope = { runId: string } | { threadId: string } | { messageId: string } | { sinceMs: number };
 
 export function usageTotals(db: Db, scope: UsageScope): UsageTotals {
   let where: string;
@@ -80,8 +69,8 @@ export function usageTotals(db: Db, scope: UsageScope): UsageTotals {
                                WHERE e.message_id = ?)`;
     args = [scope.messageId];
   } else {
-    where = scope.pool === undefined ? "u.at > ?" : "u.at > ? AND u.pool = ?";
-    args = scope.pool === undefined ? [scope.sinceMs] : [scope.sinceMs, scope.pool];
+    where = "u.at > ?";
+    args = [scope.sinceMs];
   }
   return db
     .prepare(

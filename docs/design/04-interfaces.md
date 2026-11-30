@@ -160,7 +160,7 @@ MessageView    { message_id, dir: "in"|"out", author: "operator"|"coordinator"|"
 DecisionView   { decision_id, thread_id?, origin, question, options /* ≤ 5: a T18 card adds cancel, D119 */, recommended, reason, status, answer?,
                  resolved_by?, ticket_ids: string[], created_at }
 StatusView     { project_id, mode: { coord_mode, capped, safe, fault_class? }, coordinator: CoordState, coordinator_model? /* D272 */, threads: { [state]: number },
-                 open_cards, unseen, cost_24h_usd, reserve_24h_usd, push_failing, uncertain_ops, unkillable_runs,
+                 open_cards, unseen, cost_24h_usd, push_failing, uncertain_ops, unkillable_runs,
                  instructions_unconfirmed?, open_requests?: { event_id, said, since, blocked_card?, items: { n, text, state, note? }[] }[] /* D273 */ }
 ```
 
@@ -415,10 +415,9 @@ Test-only env (`PP_CLOCK`, `PP_FAULT`) is §8.
 reason), on `reload` (invalid → keep the old config, `E_CONFIG`), and by `pp config validate`. Unknown keys are errors
 (with a did-you-mean). The four cost caps and `threads.starts_per_24h` take a number or the literal `"none"`
 (default, D275, D276): TOML has no null, and a project file must be able to undo a global cap. Cross-field rules:
-`cost.operator_reserve_tokens` is required whenever `cost.project_token_cap` is a number (D72), and
-defaults to 5 % of it (rounded down, at least 1); `limits.<t>.checkpoint_lead < deadline`; `cost.thread_cap ≤
+`limits.<t>.checkpoint_lead < deadline`; `cost.thread_cap ≤
 cost.project_cap` only when both are numbers (D275; the old rule that an unpriced model requires token caps is gone);
-`coordinator.degraded_window > 2 × limits.coordinator.run_deadline` (D279). (The old rule `bash.default_timeout ≤ limits.code.per_tool − 1m` is gone with the key, D278; the 1 min margin of R2 is fixed in code.) **Removed keys (D281):** `bash.default_timeout` (D278), `deliver.push` (D280), `memory.proposal_ttl` (D290), `waits.wake_backoff` and `waits.wake_escalate_after` (D292) are in `REMOVED_KEYS`; a file or `settings` row that still holds one loads with a warning naming the decision. A
+`coordinator.degraded_window > 2 × limits.coordinator.run_deadline` (D279). (The old rule `bash.default_timeout ≤ limits.code.per_tool − 1m` is gone with the key, D278; the 1 min margin of R2 is fixed in code.) **Removed keys (D281):** `bash.default_timeout` (D278), `deliver.push` (D280), `memory.proposal_ttl` (D290), `waits.wake_backoff` and `waits.wake_escalate_after` (D292), `cost.operator_reserve`, `cost.operator_reserve_tokens`, `cost.warn_pct` and `cost.exit_pct` (D294) are in `REMOVED_KEYS`; a file or `settings` row that still holds one loads with a warning naming the decision. A
 `[limits.idle_factor]` table merges over the default field by field. Reload column: `live` = next use, `spawn` = next child,
 `restart` = projectd restart. `pp config show --defaults` prints this table.
 
@@ -453,8 +452,6 @@ cost.project_cap` only when both are numbers (D275; the old rule that an unprice
 | `cost.project_cap` / `cost.window` | `"none"` / `24h` (a number is USD per window) | live | D7, D275 |
 | `cost.thread_cap` | `"none"` (a number is USD over the whole thread life) | live | D18, D275 |
 | `cost.project_token_cap` / `cost.thread_token_cap` | `"none"` (optional, also for a model with no price; `pp init --token-cap` sets both) | live | D7, D275, 01 §7 |
-| `cost.operator_reserve` / `cost.warn_pct` / `cost.exit_pct` | `1.0` / `80` / `95` | live | 01 §7 |
-| `cost.operator_reserve_tokens` | 5 % of `cost.project_token_cap` (derived whenever that cap is a number) | live | D72, 01 §7 |
 | `coordinator.rotate_context_pct` / `.handoff_messages` | `80` / `20` | live | 01 K5, K1 |
 | `coordinator.idle_stop` | `30m` | live | 01 K7, D8 |
 | `coordinator.degraded_failures` / `.degraded_window` / `.backoff` | `2` / `45m` / `["1m","2m","5m","10m"]` | live | 01 §2.2 |

@@ -413,7 +413,6 @@ describe("views (04 §1.3)", () => {
         open_cards: 0,
         unseen: 3,
         cost_24h_usd: 1.5,
-        reserve_24h_usd: 0,
         push_failing: false,
         uncertain_ops: 0,
         unkillable_runs: 0,

@@ -561,13 +561,9 @@ transaction (a cap set to `"none"` skips its term, D275):** thread slots in use 
 `used_24h < project_cap`, where `used_24h` = `SUM(usage.cost_micros WHERE at > now − 24 h)`; for a thread also
 `SUM(usage WHERE thread_id = ?) < thread_cap` (over the thread's life). Where `cost.project_token_cap` /
 `cost.thread_token_cap` are set, the same sums over `input_tokens + output_tokens` are checked too. A failing guard at
-`turn_end` fires R7. The thread caps are multiplied by (1 + `threads.cap_raises`) (D66). `capped` admits only
-coordinator runs for `origin=operator` events, charged to the operator reserve (`pool='operator_reserve'`); their guard
-at admission and every `turn_end` is `reserve_used_24h < cost.operator_reserve` **and**, where `cost.project_token_cap` is
-set, `reserve_tokens_24h < cost.operator_reserve_tokens`, where `reserve_used_24h` =
-`SUM(usage.cost_micros WHERE pool='operator_reserve' AND at > now − 24 h)` and `reserve_tokens_24h` = the same filter over
-`input_tokens + output_tokens` (D72). `usage` inserts commit with the
-guard read (01 §8.8).
+`turn_end` fires R7. The thread caps are multiplied by (1 + `threads.cap_raises`) (D66). `capped` admits nothing,
+the coordinator included, until the guard passes again (D294). `usage.pool` is unused since D294 (every row is
+`normal`; dropped at the migration squash). `usage` inserts commit with the guard read (01 §8.8).
 
 **Fencing (01 §8.7).** Every write made for an event or action carries `WHERE run_gen = ?` (or `thread_runs.id = ?
 AND run_state = ?`). A 0-row update is a fenced no-op and writes an audit row `fenced`.
@@ -685,7 +681,7 @@ args, message text, event payloads, briefs or memory values. An operation error 
 | Name | Source and time | Ids | Attributes |
 |---|---|---|---|
 | `rpc.<type>` | one line of `logs/rpc-<run>.jsonl` (04 §7.2) at its `ts_wall`; `<type>` is pi's record type (`agent_start`, `turn_start`, `message_start`, `message_update`, `message_end`, `turn_end`, `tool_execution_start`, `tool_execution_update`, `tool_execution_end`, `agent_end`, `agent_settled`, `auto_retry_start`, `auto_retry_end`, `compaction_start`, `compaction_end`, `response`, `unparsable`), a command projectd wrote (`prompt`, `steer`, `abort`, `clear_queue`, `get_state`, `get_session_stats`, `stdin_close`) or `exit` | `run_id`, `thread_id` | `rpc_seq`, `ts_mono`, `dir` (`in` \| `out` \| `exit`) and, where the line has them: `bytes`, `id`, `command`, `success`, `toolCallId`, `toolName`, `isError`, `role`, `stopReason`, `aborted`, `usage` (`{input_tokens, output_tokens, cache_tokens, cost_micros}`), `code`, `signal` |
-| `usage` | a `usage` row (one per `rpc.turn_end`, 01 §7) at `usage.at` | `dispatch_id`, `run_id`, `run_gen`, `thread_id` (absent for the coordinator) | `input_tokens`, `output_tokens`, `cache_tokens`, `cost_micros`, `model` (from the run's `run_stamp`; `null` without one), `turn` (1-based per dispatch), `pool` (`normal` \| `operator_reserve`) |
+| `usage` | a `usage` row (one per `rpc.turn_end`, 01 §7) at `usage.at` | `dispatch_id`, `run_id`, `run_gen`, `thread_id` (absent for the coordinator) | `input_tokens`, `output_tokens`, `cache_tokens`, `cost_micros`, `model` (from the run's `run_stamp`; `null` without one), `turn` (1-based per dispatch) |
 | `op.<tool>` | an `operations` row: `status: "pending"` at `created_at`, then, once it left `pending`, its status at `completed_at` (or `created_at`); also an `op_replay` audit row at its time | `op_id`, `dispatch_id`, `run_id`, `run_gen`, `thread_id` (thread actor), `event_id` (scope, unless `sys:`) | `status` (`pending` \| `done` \| `failed` \| `uncertain`), `class` (`db` \| `external`), `replayed` (true only for an identical repeat served from the stored result, 02 §2), `actor`, `attempt`, `error_code` (failed ops) |
 | `event.queued` | an `events` row at `created_at` | `event_id`, `thread_id` (the target thread, or for a coordinator event the thread it is about) | `kind`, `origin`, `target`, `trust`, `priority` (01 §5.4), `message_id` (operator messages) |
 | `event.delivered` | a `deliveries` row at `delivered_at` | as `event.queued` + `dispatch_id`, `run_id`, `run_gen` | `kind`, `origin`, `mode` (`initial` \| `resume` \| `nudge` \| `member`), `outcome` (`acked` \| `unacked` \| `rejected` \| `interrupted`; `null` while the dispatch is open) |
@@ -731,11 +727,9 @@ the same PR. † = no writer yet: the `detail` shown is the target shape, and th
 | `fenced` | the write's subject | `{at, …}`: `dispatch` `{thread_run_id}`, `settle` `{dispatch_id, cause}`; other writers `{table, expected_run_gen}` | a 0-row fenced update (§7) |
 | `action_done` | thread id | `{kind, successor, in_place}` | `int.action_done`: a `stop_run` committed its successor (01 §3.5 step 5, D137) |
 | `launch_rejected` | run id | `{reason, detail}`; `reason` is a handshake reason (03 §1.6), a launch-check reason (D92) or `spawn` | launch contract check (03 §1.6); a failed spawn (§3 step 4) |
-| `capped_set`, `capped_clear` | `project` | `{micros, tokens, until}` / `{pct}` | `evaluateCostMode`: the project guard fails / use is under `cost.exit_pct` (01 §7, D220), each with its operator post |
-| `cost_warn` | `project` | `{pct}` | `evaluateCostMode`: `cost.warn_pct` reached, one post per fill (01 §7, D220) |
+| `capped_set`, `capped_clear` | `project` | — | `evaluateCostMode`: the project guard fails (with the one operator post) / passes again (01 §7, D220, D294) |
 | `degraded_enter`, `degraded_exit` | `project` | `{since, running}` / — | the second coordinator failure inside `coordinator.degraded_window` since the last passing run (01 §2.2, D229); a passing coordinator run, each with its operator post |
 | `degraded_template` | `coordinator` | — (`event_id` = the operator event) | `degraded`: one template post per queued operator event, at entry and for each new message (01 §2.2, D63, D229) |
-| `capped_template` | `coordinator` | — (`event_id` = the operator event) | `capped` with the reserve exhausted: one template post per queued operator event (01 §7, D222) |
 | `fault_set`, `fault_clear` | `project` | `{class, detail?}` (`class`: `config`, `auth`, `provider_down`, …); a thread's `provider_down` adds `{thread, alone}` (`alone`: the lone child whose stops set it, else null), a clear `{by}` | `int.fault_set` / `int.fault_clear` (01 §2.3), each with its operator post |
 | `provider_error_stop` | thread id, or `coordinator` | `{progress, streak, faulted}` | a run ended (or was stopped) on a provider/transport error stop with no accepted report (01 §3.6, D64, D150); the distinct children with `progress: false` inside `faults.window` set `provider_down` |
 | `coordinator_rotate` | coordinator run id | `{why, percent, limit}` | a passing run ended with the context at or past `coordinator.rotate_context_pct`: K5 (01 §2.1, D224) |

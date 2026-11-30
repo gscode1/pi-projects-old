@@ -621,7 +621,6 @@ async function threadsFixture(init: { active: number; cards: number; model?: str
         open_cards: st.cards,
         unseen: 0,
         cost_24h_usd: 0,
-        reserve_24h_usd: 0,
         push_failing: false,
         uncertain_ops: 0,
         unkillable_runs: 0,

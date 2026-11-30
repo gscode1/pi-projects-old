@@ -58,8 +58,8 @@ function resetProbe(db: Db): void {
 }
 
 /**
- * Entries already in `waiting_coordinator` when a mode that delivers no digests starts (`capped`, a project fault)
- * get `wait_expires_at` = start + `waits.coordinator_expiry` if unset, so T18 still creates their card (D72, D231).
+ * Entries already in `waiting_coordinator` when a project fault starts (no digests are delivered then) get
+ * `wait_expires_at` = start + `waits.coordinator_expiry` if unset, so T18 still creates their card (D72, D231).
  */
 export function stampWaitExpiries(db: Db, now: number, expiryMs: number): void {
   db.prepare(

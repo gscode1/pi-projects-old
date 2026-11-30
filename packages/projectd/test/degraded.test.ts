@@ -1,19 +1,20 @@
 // M8-4 (T1): degraded mode and the wait expiry of the other modes (01 §2.2, §2.3; D22, D63, D72, D229, D231) over a
 // store and a fake clock: entry counts failures since the last pass inside the window, one post per entry and exit,
 // one template per queued operator event, a thread's done/failed forwarded by template, and `waiting_coordinator`
-// entries due at once under `degraded`, at mode start + 30 min under a fault or `capped`.
+// entries due at once under `degraded`, at mode start + 30 min under a fault (not under `capped`, D294).
 
 import { describe, expect, it } from "vitest";
 import { expireWaits } from "../src/cards/expiry.ts";
 import type { CardEnv } from "../src/cards/env.ts";
 import { type EffectiveConfig, loadConfig } from "../src/config/load.ts";
 import { PI_CATALOG_PRICES } from "../src/config/pi-catalog.ts";
-import { costLimits, evaluateCostMode } from "../src/cost/index.ts";
+import { evaluateCostMode } from "../src/cost/index.ts";
 import { addHint } from "../src/inbox/digest.ts";
 import { acceptOperatorMessage } from "../src/inbox/events.ts";
 import { enterDegradedIfDue, exitDegraded, templateAnswerDegraded } from "../src/mode/degraded.ts";
 import { setProjectFault } from "../src/mode/fault.ts";
 import { Operations } from "../src/ops/operations.ts";
+import { admissionLimits } from "../src/thread/admission.ts";
 import { transitionThread } from "../src/thread/state.ts";
 import { inboxStore, type InboxStore } from "./inbox-fixture.ts";
 import { usageSeed } from "./cost-seed.ts";
@@ -140,7 +141,7 @@ describe("templates while degraded (D63)", () => {
 });
 
 describe("waiting_coordinator expiry by mode (D22, D72, D231)", () => {
-  it("normal: unset at entry; degraded: due now; capped or a fault: entry + 30 min", () => {
+  it("normal: unset at entry; degraded: due now; a fault: entry + 30 min", () => {
     const s = inboxStore();
     s.thread(1);
     expect(wait(s, "t1")).toBeNull();
@@ -196,15 +197,13 @@ describe("waiting_coordinator expiry by mode (D22, D72, D231)", () => {
     expect(texts(s, /Pi cannot start|^again/)).toHaveLength(1);
   });
 
-  it("entering capped stamps waiting entries at the cap, not at the next digest", () => {
+  it("entering capped stamps no wait expiry: nothing is dispatched until the cap is raised (D294)", () => {
     const s = inboxStore();
     s.thread(1);
     expect(wait(s, "t1")).toBeNull();
-    const limits = { ...costLimits(cfg()), projectCapMicros: 1_000_000 };
-    usageSeed({ db: s.db, clock: s.clock, ids: s.ids, bootId: 1 })(2_000_000, 0, s.clock.wallMs(), "normal");
+    const limits = { ...admissionLimits(cfg()), projectCapMicros: 1_000_000 };
+    usageSeed({ db: s.db, clock: s.clock, ids: s.ids, bootId: 1 })(2_000_000, 0, s.clock.wallMs());
     expect(evaluateCostMode(s.ctx, limits)).toBe("capped");
-    expect((s.db.prepare("SELECT wait_expires_at AS w FROM threads WHERE id = 't1'").get() as { w: number }).w).toBe(
-      s.clock.wallMs() + 30 * MIN,
-    );
+    expect(s.db.prepare("SELECT wait_expires_at AS w FROM threads WHERE id = 't1'").get()).toEqual({ w: null });
   });
 });

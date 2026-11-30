@@ -109,8 +109,8 @@ function dueReason(hints: readonly QueuedHint[], now: number, limits: DigestLimi
  * - normal mode: every queued hint joins the queued digest if one is waiting (there is one digest), else a new one;
  * - one-event mode (D62, D87): a digest carries one member, the oldest queued hint, and a new one is made only when
  *   no digest is queued; the next flush check takes the next hint, so a trigger still drains every older hint;
- * - `capped` or a project fault: nothing is flushed, digests are not dispatched (01 §2.3, D72). The hints and their
- *   triggers stay queued and flush when the mode ends.
+ * - a project fault: nothing is flushed, digests are not dispatched (01 §2.3, D72). The hints and their triggers stay
+ *   queued and flush when the fault clears. (While `capped` nothing is dispatched to the coordinator at all, D294.)
  */
 export function flushDigest(ctx: InboxContext, limits: DigestLimits): string | null {
   const { db, clock } = ctx;

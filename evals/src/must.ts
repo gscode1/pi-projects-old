@@ -134,7 +134,7 @@ export const MUST_METRICS = [
   {
     id: "M-G4a",
     what: "every operator message has a persisted visible response",
-    // Acked by a reply, or answered by a projectd template (degraded, capped, dead: D61, D63).
+    // Acked by a reply, or answered by a projectd template (degraded, dead: D61, D63).
     check: (db: Db) =>
       db
         .prepare(

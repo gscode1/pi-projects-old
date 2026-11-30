@@ -47,16 +47,9 @@ describe("usage rows (01 §7, R-E5)", () => {
 
     const a = recordTurnUsage(db, clock, { dispatchId: "D1", usage: u(100, 1000) });
     clock.advance(1000);
-    const b = recordTurnUsage(db, clock, { dispatchId: "D1", usage: u(200, 2000), pool: "operator_reserve" });
+    const b = recordTurnUsage(db, clock, { dispatchId: "D1", usage: u(200, 2000) });
     const c = recordTurnUsage(db, clock, { dispatchId: "D2", usage: u(400, 4000) });
-    expect([a.turn, a.thread_id, b.turn, b.pool, c.turn, c.thread_id]).toEqual([
-      1,
-      null,
-      2,
-      "operator_reserve",
-      1,
-      "t1",
-    ]);
+    expect([a.turn, a.thread_id, b.turn, c.turn, c.thread_id]).toEqual([1, null, 2, 1, "t1"]);
     expect(db.prepare("SELECT id, turns FROM dispatches ORDER BY id").all()).toEqual([
       { id: "D1", turns: 2 },
       { id: "D2", turns: 1 },
@@ -72,7 +65,6 @@ describe("usage rows (01 §7, R-E5)", () => {
     });
     expect(usageTotals(db, { threadId: "t1" }).cost_micros).toBe(4000);
     expect(usageTotals(db, { sinceMs: T0 }).cost_micros).toBe(6000); // strictly after T0, like the 24 h window
-    expect(usageTotals(db, { sinceMs: 0, pool: "operator_reserve" }).cost_micros).toBe(2000);
     expect(usageTotals(db, { runId: "none" })).toEqual({
       turns: 0,
       input_tokens: 0,
@@ -297,7 +289,6 @@ describe("trace export (04 §8.3, R-E3)", () => {
         cost_micros: 1000,
         model: "pp-faux/faux-1",
         turn: 1,
-        pool: "normal",
       },
     });
     expect(byName("usage")[1]).toMatchObject({

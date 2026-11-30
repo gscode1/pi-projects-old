@@ -12,6 +12,7 @@ import {
   HINT_TEXT_MAX_BYTES,
   startWaitExpiries,
 } from "../src/inbox/digest.ts";
+import { acceptOperatorMessage } from "../src/inbox/events.ts";
 import { settleDispatch } from "../src/inbox/settle.ts";
 import { Operations } from "../src/ops/operations.ts";
 import { inboxStore } from "./inbox-fixture.ts";
@@ -232,23 +233,34 @@ describe("one-event mode (D62, D87, D106)", () => {
   });
 });
 
-describe("capped and project fault: digests are not dispatched (01 §2.3, D72)", () => {
-  it.each([
-    ["fault", `UPDATE project SET fault_class = 'auth'`, `UPDATE project SET fault_class = NULL`],
-    ["capped", `UPDATE project SET capped = 1`, `UPDATE project SET capped = 0`],
-  ])("%s holds the flush and a queued digest; the trigger survives until the mode ends", (_, set, clear) => {
+describe("project fault: digests are not dispatched (01 §2.3, D72); capped: nothing is (D294)", () => {
+  it("a fault holds the flush and a queued digest; the trigger survives until the mode ends", () => {
     const s = store();
     const queued = hint(s, "x", { flush: "done" }).digestId as string;
-    s.db.prepare(set).run();
+    s.db.prepare(`UPDATE project SET fault_class = 'auth'`).run();
     expect(coordinatorDeliverable(s.db, s.clock.wallMs())).toBe(false);
     expect(selectCoordinatorEvents(s.ctx)).toEqual([]);
     const later = hint(s, "y", { flush: "failed" });
     expect(later.digestId).toBeNull();
     expect(flushDue(s.db, s.clock.wallMs(), LIMITS)).toBeNull();
-    s.db.prepare(clear).run();
+    s.db.prepare(`UPDATE project SET fault_class = NULL`).run();
     expect(coordinatorDeliverable(s.db, s.clock.wallMs())).toBe(true);
     expect(flushDigest(s.ctx, LIMITS)).toBe(queued);
     expect(members(s, queued)).toHaveLength(2);
+  });
+
+  it("capped dispatches nothing to the coordinator, operator messages included, until it ends", () => {
+    const s = store();
+    hint(s, "x", { flush: "done" });
+    const op = s.db
+      .transaction(() => acceptOperatorMessage(s.ctx, { channel: "cli", externalId: "m1", text: "hi" }))
+      .immediate().eventId;
+    s.db.prepare(`UPDATE project SET capped = 1`).run();
+    expect(coordinatorDeliverable(s.db, s.clock.wallMs())).toBe(false);
+    expect(selectCoordinatorEvents(s.ctx)).toEqual([]);
+    s.db.prepare(`UPDATE project SET capped = 0`).run();
+    expect(coordinatorDeliverable(s.db, s.clock.wallMs())).toBe(true);
+    expect(selectCoordinatorEvents(s.ctx)).toEqual([op]);
   });
 });
 

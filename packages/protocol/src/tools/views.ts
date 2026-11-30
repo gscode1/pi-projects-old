@@ -162,7 +162,6 @@ export const StatusView = Type.Object({
   open_cards: Count,
   unseen: Count,
   cost_24h_usd: Usd,
-  reserve_24h_usd: Usd,
   push_failing: Type.Boolean(),
   uncertain_ops: Count,
   unkillable_runs: Count,
