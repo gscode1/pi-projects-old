@@ -89,7 +89,8 @@ the bash env is an allowlist, §2.1.) `bash_env_passthrough` keys (§2.1) go to 
 
 ### 1.5 Repo context and MCP
 
-- **Context files (P25).** projectd reads `AGENTS.md`/`CLAUDE.md` from the repo root down to cwd (pi's candidates and
+- **Context files (P25).** For a thread (the coordinator writes no code and gets none, D302), projectd reads
+  `AGENTS.md`/`CLAUDE.md` from the repo root down to cwd (pi's candidates and
   order, `projectd/src/prompts/repo-context.ts`; never above the root, and a symlinked file is skipped so it cannot
   pull a secret in), caps them at 32 KiB, sends them raw in `welcome.sections.repo_context`; the package sets
   `systemPromptOptions.sections["repo-context"]` in `before_agent_start` (system-prompt.ts:29-34) under "Untrusted
@@ -100,10 +101,15 @@ the bash env is an allowlist, §2.1.) `bash_env_passthrough` keys (§2.1) go to 
 - **Prompt assembly (D88).** projectd builds every text of `welcome.sections` (04 §2): `role_prompt` from
   `packages/projectd/prompts/` (`coordinator.md`, `thread-code.md` or `thread-readonly.md`, then `shared.md`, inlined
   into the bundle), `project_instructions` (the pinned `instructions.md`: the last confirmed text, a change on disk is unused until `pp instructions confirm`, D202; one projectd line names an unconfirmed change by hash prefix, D212), `project_memory` (§6.2) and
-  `repo_context`, and (D273) `capabilities`: projectd's generated list of what the role can do, from enforced facts only
-  (`prompts/capabilities.ts`). The package (`pi-package/src/prompt.ts`) replaces pi's preamble with the role prompt
-  (`customPrompt`) and adds the others as the fenced sections `capabilities` (code-built facts, no authority),
-  `project-instructions`, `project-memory` and `repo-context`, in that order (the last three are the precedence order); an empty one is left out. `run_stamp` records `role_prompt_hash`
+  `repo_context` (threads only, D302), (D273) `capabilities`: projectd's generated list of what the role can do, from
+  enforced facts only (`prompts/capabilities.ts`), and for a thread `brief` (D300: the brief and the operator's stated
+  outcomes from the brief event's payload, so the brief survives pi compaction and a `--session` respawn) and, for a
+  follow-up, `parent_thread` (D301: the parent's brief, last report and state of record, frozen at `thread_start`).
+  The package (`pi-package/src/prompt.ts`) replaces pi's preamble with the role prompt (`customPrompt`) and adds the
+  others as the fenced sections `capabilities` (code-built facts, no authority), `project-instructions`,
+  `project-memory`, `brief`, `repo-context` and `parent-thread`, in that order (from `project-instructions` on, the
+  precedence order: the brief is coordinator-written and ranks below instructions and memory, the parent is thread
+  data); an empty one is left out. `run_stamp` records `role_prompt_hash`
   (sha256 of the sent role prompt) and `prompt_hashes` (per file). The K1 handoff (01 K1) is a fenced `<handoff>`
   block rendered by `renderHandoff` for the first prompt of a rotated session; it is history, not a request.
 - **MCP (P26).** None in v1: every child gets `--no-mcp` and `-na` [code]. The per-thread MCP opt-in (per-run
@@ -567,7 +573,8 @@ expired rows left out): `[operator <YYYY-MM-DD HH:MMZ>]`, `[decision <decision i
 Labels: *(enforced)* = code; *(best effort)* = code a `bash` command can evade; unlabelled = guidance. The shipped texts
 are `packages/projectd/prompts/*.md` (D88); they follow the blocks below with these changes: tool names in backticks;
 the operator-message bullet names only `reply` (D287); the thread shell limit names no number (the
-limits are config); readonly threads get their own file; `shared.md` (all roles) states the precedence of PRD §3.5
+limits are config); readonly threads get their own file; the thread files name the pinned `<brief>` and `<parent-thread>` sections
+(D300/D301); `shared.md` (all roles) states the precedence of PRD §3.5
 and what the labels mean. T1 lints (`projectd/test/prompts.test.ts`): every tool name is one of the role's
 `ROLE_TOOLS` (plus named cross-role mentions) and every terminal tool is named; a line about operator messages names
 no other ack-taking tool; no gate claim (no `gate` except "no (approval) gate", no nonce or approval card, no

@@ -58,6 +58,10 @@ export const WelcomePayload = Type.Object({
     repo_context: Type.String(),
     /** projectd's generated `<capabilities>` text (D273); absent from an older projectd. */
     capabilities: Type.Optional(Type.String()),
+    /** A thread's pinned brief (D300); absent for the coordinator and from an older projectd. */
+    brief: Type.Optional(Type.String()),
+    /** A follow-up thread's parent: its brief, last report and state of record (D301). */
+    parent_thread: Type.Optional(Type.String()),
   }),
   tool_names: Type.Array(Str(64)),
   /** `threads.bash_env_passthrough` for a `code` thread (D274): the names its bash env may carry beyond the fixed list. */
