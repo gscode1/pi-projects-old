@@ -1,14 +1,18 @@
 // D273 (T1): operator requests, their items and the settle rule over a real store: linking and inheritance, the
 // settle predicate, `reply` marking items, and `E_UNSETTLED` at every terminal tool that would leave one unsettled.
+// D287: a `reply(kind=question)` covers a request until the operator's next message, and restarts the wait expiry of
+// the threads it names once per open ticket.
 
 import { describe, expect, it } from "vitest";
 import type { ChildRequest, RequestOutcome } from "../src/agent/channel.ts";
+import type { CardEnv } from "../src/cards/env.ts";
+import { fireWaitExpiry } from "../src/cards/expiry.ts";
 import { CoordinatorTools, type ToolRun } from "../src/coord/tools.ts";
 import { commitDispatch } from "../src/inbox/dispatch.ts";
 import { acceptOperatorMessage, createDigest, enqueueEvent } from "../src/inbox/events.ts";
 import { Operations } from "../src/ops/operations.ts";
 import { threadRecord } from "../src/requests/record.ts";
-import { applyReply, attachCard, itemsOf, linkRequest, renderItems, unsettledRequests } from "../src/requests/store.ts";
+import { applyReply, itemsOf, linkRequest, renderItems, unsettledRequests } from "../src/requests/store.ts";
 import { inboxStore } from "./inbox-fixture.ts";
 
 function setup(text = "fix it and create PRs") {
@@ -118,7 +122,7 @@ describe("request linking (D273 rule 1)", () => {
 });
 
 describe("settle predicate and the terminal tools (D273 rules 2-3)", () => {
-  it("a live thread or an open card settles for now; neither is unsettled", () => {
+  it("a live thread settles for now; without one the request is unsettled", () => {
     const t = setup();
     t.link(1, "running");
     expect(unsettledRequests(t.s.db)).toEqual([]);
@@ -167,7 +171,7 @@ describe("settle predicate and the terminal tools (D273 rules 2-3)", () => {
     expect(t.s.outMessages()[0]?.text).toContain("State of record (projectd, from the store):");
   });
 
-  it("a not_done item keeps the request open and needs a follow-up thread or a card in the same run", () => {
+  it("a not_done item keeps the request open and needs a follow-up thread or a question in the same run", () => {
     const t = setup();
     t.link(1, "done", { outcomes: ["fixed", "PR open"] });
     const marks = [
@@ -176,7 +180,41 @@ describe("settle predicate and the terminal tools (D273 rules 2-3)", () => {
     ];
     expect(code(reply(t, { outcomes: marks }))).toBe("E_UNSETTLED");
     expect(status(t)).toBe("open");
-    // A decision card first (both are terminal tools and may share a batch), then the outcome.
+    // The question to the operator first (both are terminal and may share a batch), then the outcome (D287).
+    const q = t.call("reply", {
+      event_ids: [t.op],
+      text: "Run pp deliver t1, then open the PR. Done?",
+      kind: "question",
+    });
+    expect(code(q)).toBe("ok");
+    expect(code(reply(t, { outcomes: marks }))).toBe("ok");
+    expect(status(t)).toBe("open");
+    expect(itemsOf(t.s.db, t.op).map((i) => i.state)).toEqual(["done", "not_done"]);
+    expect(unsettledRequests(t.s.db)).toEqual([]);
+  });
+
+  it("a question covers the request until the operator's next message (D287)", () => {
+    const t = setup();
+    t.link(1, "done");
+    expect(code(t.call("reply", { event_ids: [t.op], text: "Which repo?", kind: "info" }))).toBe("E_UNSETTLED");
+    const q = t.call("reply", { event_ids: [t.op], text: "Which repo?", kind: "question" });
+    expect(code(q)).toBe("ok");
+    const asked = (
+      t.s.db.prepare("SELECT asked_msg_id AS a FROM requests WHERE event_id = ?").get(t.op) as { a: string | null }
+    ).a;
+    expect(asked).toBe(q.ok ? (q.r as { message_id: string }).message_id : "");
+    expect(unsettledRequests(t.s.db)).toEqual([]);
+    expect(status(t)).toBe("open");
+    // The operator writes: the question is answered, so the coordinator must settle the request again.
+    t.s.db
+      .transaction(() => acceptOperatorMessage(t.s.ctx, { channel: "cli", externalId: "m2", text: "the api repo" }))
+      .immediate();
+    expect(unsettledRequests(t.s.db)).toHaveLength(1);
+  });
+
+  it("a coordinator card from before D287 still covers its request while it is open", () => {
+    const t = setup();
+    t.link(1, "done");
     t.s.db
       .prepare(
         `INSERT INTO operations (id, scope, actor, tool, class, identity_digest, args_digest, args, status, created_at)
@@ -186,14 +224,13 @@ describe("settle predicate and the terminal tools (D273 rules 2-3)", () => {
     t.s.db
       .prepare(
         `INSERT INTO decisions (id, question, options, recommended, reason, origin, status, op_id, created_at)
-         VALUES ('card1', 'Run pp deliver t1, then open the PR. Done?', '["Done","Drop it"]', 0, 'r', 'coordinator', 'open', 'op1', 1)`,
+         VALUES ('card1', 'Open the PR. Done?', '["Done","Drop it"]', 0, 'r', 'coordinator', 'open', 'op1', 1)`,
       )
       .run();
-    t.s.txns.tx("decision", (db) => attachCard(db, "card1"));
-    expect(code(reply(t, { outcomes: marks }))).toBe("ok");
-    expect(status(t)).toBe("open");
-    expect(itemsOf(t.s.db, t.op).map((i) => i.state)).toEqual(["done", "not_done"]);
+    t.s.db.prepare("UPDATE requests SET card_id = 'card1' WHERE event_id = ?").run(t.op);
     expect(unsettledRequests(t.s.db)).toEqual([]);
+    t.s.db.prepare("UPDATE decisions SET status = 'resolved' WHERE id = 'card1'").run();
+    expect(unsettledRequests(t.s.db)).toHaveLength(1);
   });
 
   it("dropped needs the operator's word; a mark back to open reopens a settled request", () => {
@@ -259,7 +296,7 @@ describe("settle predicate and the terminal tools (D273 rules 2-3)", () => {
     expect(renderItems(itemsOf(t.s.db, t.op))).toContain("{cited: https://example.test/pr/12}");
   });
 
-  it("invariant: whenever a terminal tool is accepted, no open request lacks a live thread and an open card", () => {
+  it("invariant: whenever a terminal tool is accepted, no open request lacks a live thread or an open question", () => {
     const t = setup();
     t.link(1, "done");
     for (const r of [
@@ -269,6 +306,85 @@ describe("settle predicate and the terminal tools (D273 rules 2-3)", () => {
       expect(code(r)).toBe("E_UNSETTLED");
       expect(unsettledRequests(t.s.db)).toHaveLength(1);
     }
+  });
+});
+
+describe("a question restarts a waiting thread's escalation, once per ticket (D287, T18)", () => {
+  const MIN = 60_000;
+  function waiting(t: ReturnType<typeof setup>) {
+    t.link(1, "waiting_coordinator");
+    const now = t.s.clock.wallMs();
+    t.s.db.prepare("UPDATE threads SET state_cause = 'ask', wait_expires_at = ? WHERE id = 't1'").run(now + 5 * MIN);
+    const ticket = (id: string) => {
+      t.s.db
+        .prepare(
+          `INSERT INTO operations (id, scope, actor, tool, class, identity_digest, args_digest, args, status, created_at)
+           VALUES (?, ?, 't1', 'ask_coordinator', 'db', ?, 'x', '{}', 'done', 0)`,
+        )
+        .run(`op-${id}`, `sys:test:${id}`, id);
+      t.s.db
+        .prepare(
+          `INSERT INTO tickets (id, thread_id, question, status, op_id, created_at)
+           VALUES (?, 't1', 'which repo?', 'open', ?, ?)`,
+        )
+        .run(id, `op-${id}`, t.s.clock.wallMs());
+    };
+    const expiry = () =>
+      (t.s.db.prepare("SELECT wait_expires_at AS w FROM threads WHERE id = 't1'").get() as { w: number }).w;
+    let n = 0;
+    // Each question is new text: an identical repeat would be the same operation, replayed (02 §2).
+    const ask = () =>
+      code(
+        t.call("reply", {
+          event_ids: [t.op],
+          text: `Which repo? ${++n}`,
+          kind: "question",
+          refs: { thread_ids: ["t1"] },
+        }),
+      );
+    const env: CardEnv = {
+      db: t.s.db,
+      txns: t.s.txns,
+      clock: t.s.clock,
+      ids: t.s.ids,
+      ops: new Operations({ txns: t.s.txns, clock: t.s.clock, ids: t.s.ids }),
+    };
+    const fire = () => t.s.txns.tx("decision", (db) => fireWaitExpiry(env, db, "t1"));
+    return { now, ticket, expiry, ask, fire };
+  }
+
+  it("the first question about a ticket moves the expiry to now + the wait window; a repeat does not", () => {
+    const t = setup();
+    const w = waiting(t);
+    w.ticket("k1");
+    expect(w.ask()).toBe("ok");
+    expect(w.expiry()).toBe(w.now + 30 * MIN);
+    expect(t.s.db.prepare("SELECT asked_msg_id IS NOT NULL AS a FROM tickets WHERE id = 'k1'").get()).toEqual({ a: 1 });
+    t.s.clock.advance(10 * MIN);
+    expect(w.ask()).toBe("ok");
+    expect(w.expiry()).toBe(w.now + 30 * MIN);
+    // Unanswered: the T18 card still comes when the restarted wait runs out.
+    t.s.clock.advance(19 * MIN);
+    expect(w.fire()).toBe("not_due");
+    t.s.clock.advance(1 * MIN);
+    expect(w.fire()).toBe("card");
+  });
+
+  it("a new ticket restarts it again; a question naming no thread, or a thread not waiting, changes nothing", () => {
+    const t = setup();
+    const w = waiting(t);
+    w.ticket("k1");
+    expect(code(t.call("reply", { event_ids: [t.op], text: "Which repo?", kind: "question" }))).toBe("ok");
+    expect(w.expiry()).toBe(w.now + 5 * MIN);
+    expect(w.ask()).toBe("ok");
+    t.s.clock.advance(10 * MIN);
+    w.ticket("k2");
+    expect(w.ask()).toBe("ok");
+    expect(w.expiry()).toBe(w.now + 40 * MIN);
+    t.s.db.prepare("UPDATE threads SET state = 'running' WHERE id = 't1'").run();
+    w.ticket("k3");
+    expect(w.ask()).toBe("ok");
+    expect(t.s.db.prepare("SELECT asked_msg_id AS a FROM tickets WHERE id = 'k3'").get()).toEqual({ a: null });
   });
 });
 

@@ -1,6 +1,8 @@
-// Operator requests and the settle rule (D273, 01 §4). Transaction-body functions: the caller owns the transaction.
-// A request is an `operator_message` that led to a `thread_start` in the run that delivered it (or a follow-up of
-// such work). It stays `open` until a `reply(kind=outcome)` marks each of its items and names its threads.
+// Operator requests and the settle rule (D273, D287, 01 §4). Transaction-body functions: the caller owns the
+// transaction. A request is an `operator_message` that led to a `thread_start` in the run that delivered it (or a
+// follow-up of such work). It stays `open` until a `reply(kind=outcome)` marks each of its items and names its
+// threads. While it is open, a live thread covers it, or a `reply(kind=question)` until the operator's next message
+// (`asked_msg_id`), or a coordinator card from before D287 while that card is open (`card_id`).
 
 import { PpError } from "@pp/protocol";
 import type { Clock } from "../clock/index.ts";
@@ -22,6 +24,7 @@ export interface RequestRow {
   event_id: string;
   status: "open" | "done";
   card_id: string | null;
+  asked_msg_id: string | null;
   created_at: number;
 }
 
@@ -35,6 +38,11 @@ export interface ItemMark {
 
 const QUOTE_MAX = 240;
 const TERMINAL = "('done','failed','cancelled','closed')";
+const COLUMNS = "r.event_id, r.status, r.card_id, r.asked_msg_id, r.created_at";
+/** `requests r` has an open card of its own (pre-D287) or a question the operator has not answered since. */
+const WAITS_ON_OPERATOR = `(EXISTS (SELECT 1 FROM decisions d WHERE d.id = r.card_id AND d.status = 'open')
+  OR (r.asked_msg_id IS NOT NULL AND NOT EXISTS (
+    SELECT 1 FROM messages m WHERE m.dir = 'in' AND m.author = 'operator' AND m.id > r.asked_msg_id)))`;
 
 const oneLine = (s: string): string => s.replace(/\s+/g, " ").trim();
 const clip = (s: string, n: number): string => (s.length <= n ? s : `${s.slice(0, n - 1)}…`);
@@ -131,14 +139,17 @@ export function linkRequest(
   return eventId;
 }
 
-/** Open requests with no live thread and no open card: nothing is working on them and nobody was asked. */
+/**
+ * Open requests with no live thread that wait on nobody: nothing is working on them, and the operator was not asked
+ * or has written since the question (D287: their answer is the coordinator's to act on).
+ */
 export function unsettledRequests(db: Db): RequestRow[] {
   return db
     .prepare(
-      `SELECT r.event_id, r.status, r.card_id, r.created_at FROM requests r
+      `SELECT ${COLUMNS} FROM requests r
        WHERE r.status = 'open'
          AND NOT EXISTS (SELECT 1 FROM threads t WHERE t.request_event_id = r.event_id AND t.state NOT IN ${TERMINAL})
-         AND NOT EXISTS (SELECT 1 FROM decisions d WHERE d.id = r.card_id AND d.status = 'open')
+         AND NOT ${WAITS_ON_OPERATOR}
        ORDER BY r.created_at, r.event_id`,
     )
     .all() as RequestRow[];
@@ -146,10 +157,14 @@ export function unsettledRequests(db: Db): RequestRow[] {
 
 export function openRequests(db: Db): RequestRow[] {
   return db
-    .prepare(
-      `SELECT event_id, status, card_id, created_at FROM requests WHERE status = 'open' ORDER BY created_at, event_id`,
-    )
+    .prepare(`SELECT ${COLUMNS} FROM requests r WHERE r.status = 'open' ORDER BY r.created_at, r.event_id`)
     .all() as RequestRow[];
+}
+
+function waitsOnOperator(db: Db, eventId: string): boolean {
+  return (
+    db.prepare(`SELECT 1 FROM requests r WHERE r.event_id = ? AND ${WAITS_ON_OPERATOR}`).get(eventId) !== undefined
+  );
 }
 
 export function threadsOfRequest(db: Db, eventId: string): { id: string; state: string }[] {
@@ -163,11 +178,7 @@ function hasLiveWork(db: Db, r: RequestRow): boolean {
   const live = db
     .prepare(`SELECT 1 FROM threads WHERE request_event_id = ? AND state NOT IN ${TERMINAL} LIMIT 1`)
     .get(r.event_id);
-  if (live !== undefined) return true;
-  return (
-    r.card_id !== null &&
-    db.prepare("SELECT 1 FROM decisions WHERE id = ? AND status = 'open'").get(r.card_id) !== undefined
-  );
+  return live !== undefined || waitsOnOperator(db, r.event_id);
 }
 
 const ITEM_MARK = { open: "open", done: "done", not_done: "NOT DONE", dropped: "dropped" } as const;
@@ -210,9 +221,10 @@ function unsettledError(db: Db, why: string, rows: readonly RequestRow[]): PpErr
     "E_UNSETTLED",
     `${why}\n${parts.join("\n")}\n` +
       (checklist.length === 0 ? "" : `Your open checklist items: ${checklist.join("; ")}\n`) +
-      "Settle it in this run with one of: thread_start (follows=<thread>) to continue the work; decision_request " +
-      "naming what the operator must do (call it before the reply); or reply(kind=outcome, refs.thread_ids=<its " +
-      "threads>, outcomes=[{item, state: done|not_done|dropped, note}]) marking every item with evidence or the gap.",
+      "Settle it in this run with one of: thread_start (follows=<thread>) to continue the work; reply(kind=question) " +
+      "asking the operator what they must do or decide (it covers the request until their next message); or " +
+      "reply(kind=outcome, refs.thread_ids=<its threads>, outcomes=[{item, state: done|not_done|dropped, note}]) " +
+      "marking every item with evidence or the gap.",
     { requests: rows.map((r) => ({ event_id: r.event_id, items: itemsOf(db, r.event_id) })) },
   );
 }
@@ -225,17 +237,18 @@ export function assertSettled(db: Db): void {
   }
 }
 
-/** A `decision_request` stands for every request that nothing else covers: it names what the operator must do. */
-export function attachCard(db: Db, cardId: string): void {
+/** D287: a `reply(kind=question)` covers every request nothing else covers, until the operator's next message. */
+function markAsked(db: Db, messageId: string): void {
   for (const r of unsettledRequests(db)) {
-    db.prepare("UPDATE requests SET card_id = ? WHERE event_id = ?").run(cardId, r.event_id);
+    db.prepare("UPDATE requests SET asked_msg_id = ? WHERE event_id = ?").run(messageId, r.event_id);
   }
 }
 
 /**
- * `reply`: applies the item marks to the request of the named threads, and for `kind=outcome` settles it. Throws
- * `E_SCHEMA` for a bad mark and `E_UNSETTLED` for an item left unmarked, a `not_done` item with no follow-up thread
- * or card, or any other request still unsettled afterwards.
+ * `reply`: applies the item marks to the request of the named threads; `kind=question` marks the uncovered requests
+ * asked, `kind=outcome` settles the named one. Throws `E_SCHEMA` for a bad mark and `E_UNSETTLED` for an item left
+ * unmarked, a `not_done` item with no follow-up thread or open question, or any other request still unsettled
+ * afterwards.
  */
 export function applyReply(
   db: Db,
@@ -300,11 +313,10 @@ export function applyReply(
       }
     }
   }
+  if (a.kind === "question") markAsked(db, a.messageId);
   if (a.kind === "outcome") {
     for (const id of requestIds) {
-      const req = db
-        .prepare("SELECT event_id, status, card_id, created_at FROM requests WHERE event_id = ?")
-        .get(id) as RequestRow;
+      const req = db.prepare(`SELECT ${COLUMNS} FROM requests r WHERE r.event_id = ?`).get(id) as RequestRow;
       if (req.status !== "open") continue;
       const items = itemsOf(db, id);
       const unmarked = items.filter((i) => i.state === "open");
@@ -328,7 +340,8 @@ export function applyReply(
         if (!hasLiveWork(db, req)) {
           throw unsettledError(
             db,
-            "E_UNSETTLED: an item is not done, so the request stays open: it needs a follow-up thread or a decision card in this run.",
+            "E_UNSETTLED: an item is not done, so the request stays open: it needs a follow-up thread, or a " +
+              "reply(kind=question) to the operator before this outcome, in this run.",
             [req],
           );
         }
@@ -381,10 +394,12 @@ export function requestLines(db: Db, r: RequestRow, nowMs: number): string {
   const blocked =
     r.card_id !== null &&
     db.prepare("SELECT 1 FROM decisions WHERE id = ? AND status = 'open'").get(r.card_id) !== undefined;
-  return (
-    `- "${requestQuote(db, r.event_id)}" (open ${mins} min${blocked ? `, blocked on card ${r.card_id}` : ""})\n` +
-    renderItems(itemsOf(db, r.event_id))
-  );
+  const waiting = blocked
+    ? `, blocked on card ${r.card_id}`
+    : waitsOnOperator(db, r.event_id)
+      ? ", waiting for your answer"
+      : "";
+  return `- "${requestQuote(db, r.event_id)}" (open ${mins} min${waiting})\n` + renderItems(itemsOf(db, r.event_id));
 }
 
 /** The `StatusView.open_requests` entries (D273). */

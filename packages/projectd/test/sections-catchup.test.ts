@@ -81,10 +81,11 @@ describe("catch-up summary (01 §5.1, D214)", () => {
           }),
         )
         .immediate();
+    /** A coordinator card from before D287: the catch-up lists every open card. */
     const card = (threadId: string | null, question: string) => {
       const op = ops.runDb(
         s.db,
-        { scope: "t", tool: "decision_request", args: { question }, actor: "coordinator" },
+        { scope: "t", tool: "decision_request", args: { question }, actor: "coordinator", identity: { question } },
         () => ({}),
       ).opId;
       s.db

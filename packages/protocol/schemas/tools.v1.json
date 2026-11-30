@@ -4,7 +4,7 @@
   "tools": [
     {
       "name": "reply",
-      "description": "Post a message to the operator and acknowledge the listed delivered events. Ends the run. Operator events can only be acknowledged by reply or decision_request. An open operator request is settled only by kind=outcome with refs.thread_ids and outcomes marking each of its items (E_UNSETTLED otherwise).",
+      "description": "Post a message to the operator and acknowledge the listed delivered events. Ends the run. Operator events can only be acknowledged by reply. An open operator request is settled only by kind=outcome with refs.thread_ids and outcomes marking each of its items (E_UNSETTLED otherwise); kind=question holds it until the operator's next message. kind=question with refs.thread_ids restarts the escalation wait of those threads' open questions, once per question.",
       "roles": ["coordinator"],
       "terminal": true,
       "acks": true,
@@ -184,128 +184,6 @@
               "minLength": 1,
               "maxLength": 64
             }
-          },
-          "replayed": {
-            "type": "boolean"
-          }
-        }
-      }
-    },
-    {
-      "name": "decision_request",
-      "description": "Ask the operator to choose between 2-4 options (a card) and acknowledge the listed events. Ends the run. With thread_id the card blocks that thread until answered; ticket_id links that thread's ticket.",
-      "roles": ["coordinator"],
-      "terminal": true,
-      "acks": true,
-      "parameters": {
-        "type": "object",
-        "required": ["event_ids", "question", "options", "recommended", "reason"],
-        "properties": {
-          "event_ids": {
-            "type": "array",
-            "items": {
-              "type": "string",
-              "pattern": "^[0-9A-HJKMNP-TV-Z]{26}$"
-            },
-            "minItems": 1,
-            "maxItems": 50
-          },
-          "question": {
-            "type": "string",
-            "minLength": 1,
-            "maxLength": 500
-          },
-          "options": {
-            "type": "array",
-            "items": {
-              "type": "string",
-              "minLength": 1,
-              "maxLength": 120
-            },
-            "minItems": 2,
-            "maxItems": 4
-          },
-          "recommended": {
-            "type": "integer",
-            "minimum": 0,
-            "maximum": 3
-          },
-          "reason": {
-            "type": "string",
-            "minLength": 1,
-            "maxLength": 200
-          },
-          "thread_id": {
-            "type": "string",
-            "pattern": "^t[0-9]+$"
-          },
-          "ticket_id": {
-            "type": "string",
-            "minLength": 1,
-            "maxLength": 64
-          }
-        },
-        "additionalProperties": false
-      },
-      "result": {
-        "type": "object",
-        "required": ["decision_id", "unacked", "replayed"],
-        "properties": {
-          "decision_id": {
-            "type": "string",
-            "pattern": "^[0-9A-HJKMNP-TV-Z]{26}$"
-          },
-          "unacked": {
-            "type": "array",
-            "items": {
-              "type": "string",
-              "minLength": 1,
-              "maxLength": 64
-            }
-          },
-          "replayed": {
-            "type": "boolean"
-          }
-        }
-      }
-    },
-    {
-      "name": "decision_close",
-      "description": "Resolve an open card with the option the operator chose in operator_message_id.",
-      "roles": ["coordinator"],
-      "terminal": false,
-      "acks": false,
-      "parameters": {
-        "type": "object",
-        "required": ["decision_id", "option", "operator_message_id"],
-        "properties": {
-          "decision_id": {
-            "type": "string",
-            "pattern": "^[0-9A-HJKMNP-TV-Z]{26}$"
-          },
-          "option": {
-            "type": "integer",
-            "minimum": 0,
-            "maximum": 3
-          },
-          "operator_message_id": {
-            "type": "string",
-            "pattern": "^[0-9A-HJKMNP-TV-Z]{26}$"
-          }
-        },
-        "additionalProperties": false
-      },
-      "result": {
-        "type": "object",
-        "required": ["decision_id", "status", "replayed"],
-        "properties": {
-          "decision_id": {
-            "type": "string",
-            "pattern": "^[0-9A-HJKMNP-TV-Z]{26}$"
-          },
-          "status": {
-            "type": "string",
-            "const": "resolved"
           },
           "replayed": {
             "type": "boolean"

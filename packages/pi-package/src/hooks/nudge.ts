@@ -18,6 +18,6 @@ export function nudgeText(i: NudgeInput): string {
   const more = i.unacked.length > NUDGE_MAX_IDS ? ` and ${i.unacked.length - NUDGE_MAX_IDS} more` : "";
   return (
     `pp: delivered events not acked yet: ${named.join(", ")}${more}. Ack each before the run ends; ` +
-    "an operator event only with reply or decision_request."
+    "an operator event only with reply."
   );
 }

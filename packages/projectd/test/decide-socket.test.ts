@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { decide, resolveCard, resolveOption } from "@pp/cli/client";
 import { PpError } from "@pp/protocol";
 import { describe, expect, it, onTestFinished } from "vitest";
-import { createProjectdCard, insertCard } from "../src/cards/create.ts";
+import { createProjectdCard } from "../src/cards/create.ts";
 import type { CardEnv } from "../src/cards/env.ts";
 import { addCardMethods } from "../src/cards/methods.ts";
 import { coreMethods, OperatorSocket } from "../src/opsock/index.ts";
@@ -15,6 +15,7 @@ import { Operations } from "../src/ops/operations.ts";
 import { systemProcessTable } from "../src/os/proc.ts";
 import { NO_CHILDREN } from "./opsock-harness.ts";
 import { OperatorClient } from "@pp/cli/client";
+import { legacyCoordinatorCard } from "./card-fixture.ts";
 import { inboxStore } from "./inbox-fixture.ts";
 
 async function rig() {
@@ -36,27 +37,7 @@ async function rig() {
   onTestFinished(() => sock.close());
   const client = await OperatorClient.connect({ socketPath, client: "pp/test" });
   onTestFinished(() => client.close());
-  const card = (question = "ship it?"): string => {
-    const opId = s.ids();
-    s.db
-      .prepare(
-        `INSERT INTO operations (id, scope, actor, tool, class, identity_digest, args_digest, args, status, created_at)
-         VALUES (?, ?, 'coordinator', 'decision_request', 'db', ?, 'x', '{}', 'done', 0)`,
-      )
-      .run(opId, `sys:test:${opId}`, opId);
-    return s.txns.tx("decision", (db) =>
-      insertCard(env, db, {
-        opId,
-        threadId: null,
-        question,
-        options: ["sqlite", "postgres"],
-        recommended: 0,
-        reason: "r",
-        origin: "coordinator",
-        ticketIds: [],
-      }),
-    );
-  };
+  const card = (question = "ship it?"): string => legacyCoordinatorCard(s, env, { question });
   return { s, env, client, card };
 }
 
@@ -104,11 +85,11 @@ describe("decide over the operator socket", () => {
     expect(x.s.db.prepare("SELECT answer FROM decisions WHERE id = ?").get(id)).toEqual({ answer: 1 });
   });
 
-  it("a card without a thread: the answer is one card event for the coordinator and nothing else wakes", async () => {
+  it("a pre-D287 card without a thread: the answer is one event for the coordinator, nothing else wakes", async () => {
     const x = await rig();
     const id = x.card();
     await decide(x.client, id, "0", "and keep it simple");
-    const evs = x.s.db.prepare("SELECT target, kind, payload FROM events WHERE kind = 'card_event'").all() as {
+    const evs = x.s.db.prepare("SELECT target, kind, payload FROM events WHERE kind = 'decision_answer'").all() as {
       target: string;
       kind: string;
       payload: string;

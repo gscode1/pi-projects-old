@@ -52,14 +52,12 @@
       "kind": "tools",
       "calls": [
         {
-          "name": "decision_request",
-          "id": "c-card",
+          "name": "reply",
+          "id": "c-ask",
           "args": {
             "event_ids": "$delivered",
-            "question": "a.md and b.md are saved in t1's files. Post them to the team chat yourself, then answer here.",
-            "options": ["Posted", "Drop it"],
-            "recommended": 0,
-            "reason": "nobody here can post to the chat"
+            "text": "a.md and b.md are saved in t1's files. Post them to the team chat yourself, then tell me:\n1. posted (recommended)\n2. drop it",
+            "kind": "question"
           }
         },
         {

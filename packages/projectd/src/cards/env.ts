@@ -1,5 +1,5 @@
 // What the card core needs (D10, D65, D66): the store, the operation runner and a few live config values. One env
-// serves the coordinator's card tools, the operator socket's `decision.answer` and the T18 tick.
+// serves the operator socket's `decision.answer` and the T18 tick.
 
 import { CONFIG_KEYS, parseDuration } from "@pp/protocol";
 import type { Clock } from "../clock/index.ts";

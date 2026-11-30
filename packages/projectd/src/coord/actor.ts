@@ -82,7 +82,6 @@ import { loadHandoff, loadMemory } from "./context.ts";
 import { loadPromptEvents, renderDispatchPrompt } from "./prompt.ts";
 import { filesCoordinatorHandlers } from "../files/handlers.ts";
 import { memoryCoordinatorHandlers } from "../memory/coordinator.ts";
-import { cardCoordinatorHandlers } from "../cards/coordinator.ts";
 import { timerCoordinatorHandlers } from "../timers/wake.ts";
 import { threadCoordinatorHandlers, type ThreadToolsWiring } from "./thread-tools/index.ts";
 import { CoordinatorTools, type ToolRun } from "./tools.ts";
@@ -194,6 +193,7 @@ export class CoordinatorActor {
       ops: d.ops,
       push: () => d.config.boolean("channels.ntfy.enabled"),
       onOutbound: d.onOutbound,
+      waitExpiryMs: () => d.config.durationMs("waits.coordinator_expiry"),
       run: () => this.toolRun(),
       handlers: new Map([
         ...filesCoordinatorHandlers({
@@ -202,7 +202,6 @@ export class CoordinatorActor {
           quotaBytes: () => d.config.sizeBytes("files.quota_bytes"),
         }),
         ...memoryCoordinatorHandlers(d),
-        ...cardCoordinatorHandlers(d),
         ...timerCoordinatorHandlers(d),
         ...(d.threadTools
           ? threadCoordinatorHandlers({ ...d, ...d.threadTools, currentRun: () => this.toolRun() })

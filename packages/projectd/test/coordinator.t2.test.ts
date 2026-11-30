@@ -126,7 +126,7 @@ describe("run-end contract (01 §4)", () => {
     expect(h.audit("nudge_fired")).toHaveLength(1);
     expect(h.dispatches().map((d) => d.outcome)).toEqual(["passed"]);
     expect(h.event(ev).attempts).toBe(0);
-    expect(sessionText(h)).toContain("E_NEEDS_REPLY: operator messages need reply or decision_request");
+    expect(sessionText(h)).toContain("E_NEEDS_REPLY: operator messages need reply;");
   });
 
   it(

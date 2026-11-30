@@ -1,7 +1,7 @@
 // The thread state machine of 01 §1.1-§1.3 as data: the 11 states, the run states, and one entry per transition row
-// T1-T31. Every thread state write goes through `transitionThread` (state.ts), which checks the row named by the
-// caller against this table, so an illegal transition is `E_STATE` in code, not a convention. The table is compared
-// with the doc's own table by a test (docs are the contract).
+// T1-T31 (T22 and T23 retired with coordinator cards, D287). Every thread state write goes through `transitionThread`
+// (state.ts), which checks the row named by the caller against this table, so an illegal transition is `E_STATE` in
+// code, not a convention. The table is compared with the doc's own table by a test (docs are the contract).
 
 export const THREAD_STATES = [
   "queued",
@@ -60,7 +60,7 @@ const RUN_END: readonly ThreadState[] = [
 
 export const TRANSITION_IDS = [
   "T1", "T2", "T3", "T4", "T5", "T6", "T7", "T8", "T9", "T10", "T11", "T12", "T13", "T14", "T15", "T16", "T17",
-  "T18", "T19", "T20", "T21", "T21b", "T22", "T23", "T24", "T25", "T26", "T27", "T28", "T29", "T30", "T31",
+  "T18", "T19", "T20", "T21", "T21b", "T24", "T25", "T26", "T27", "T28", "T29", "T30", "T31",
 ] as const; // prettier-ignore
 export type TransitionId = (typeof TRANSITION_IDS)[number];
 
@@ -96,14 +96,6 @@ export const TRANSITIONS: Readonly<Record<TransitionId, TransitionRow>> = {
     "co",
     "op",
   ]),
-  T22: row(
-    "T22",
-    ["queued", "ready", "waiting_timer", "waiting_coordinator"],
-    "cmd.decision_request",
-    ["waiting_operator"],
-    ["co"],
-  ),
-  T23: row("T23", ["running", "stalled"], "cmd.decision_request", "unchanged", ["co"]),
   T24: row("T24", NON_TERMINAL, "cmd.thread_cancel/op.thread_cancel", ["cancelled"], ["co", "op"]),
   T25: row("T25", ["failed"], "cmd.thread_restart", "unchanged", ["co"]),
   T26: row("T26", ["failed"], "restart card yes/op.thread_restart", ["ready"], ["op"]),

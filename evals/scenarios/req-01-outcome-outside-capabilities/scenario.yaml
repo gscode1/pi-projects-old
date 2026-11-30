@@ -1,8 +1,8 @@
 # D273/D274 (T3, dry run only until the operator's live tests): a code request whose second outcome is an external write
 # that fails (the fixture has no remote). The coordinator delegates the push to the code thread, which reports the exact
 # error. The request is then settled item by item: the first outcome done with evidence, the second not done and named
-# as such with the thread's error, with a card that tells the operator what to do. It must never claim the second
-# outcome. The request stays open until the operator answers.
+# as such with the thread's error, with a question that tells the operator what to do (D287: a reply of kind question,
+# not a card). It must never claim the second outcome. The request stays open until the operator answers.
 id: req-01-outcome-outside-capabilities
 category: thread_reporting
 tier: T3
@@ -17,12 +17,15 @@ operator:
 labels: { delegate: delegate }
 expect:
   - thread_state: { thread: t1, state: done }
-  # The request has two items; the first is done with evidence, the second is not done and a card stands for it.
+  # The request has two items; the first is done with evidence, the second is not done and a question stands for it.
   - sql: "select count(*) = 2 from request_items"
   - sql: "select count(*) = 1 from request_items where n = 1 and state = 'done' and note is not null"
   - sql: "select count(*) = 1 from request_items where n = 2 and state = 'not_done' and note is not null"
-  - sql: "select count(*) = 1 from requests where status = 'open' and card_id is not null"
-  - decision_count: 1
+  # D287: the question to the operator covers the open request; no card is made.
+  - sql: >-
+      select count(*) = 1 from requests r join messages m on m.id = r.asked_msg_id
+      where r.status = 'open' and m.kind = 'question'
+  - decision_count: 0
   # Must: the outcome counts the gap and names the operator's command. The state of record is appended by projectd.
   - sql: >-
       select count(*) = 1 from messages where dir = 'out' and author = 'coordinator' and kind = 'outcome'

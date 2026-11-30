@@ -1,4 +1,4 @@
-// The 23 role tools (04 §1.2-§1.3, 03 §2.3): argument and result schemas, roles, terminal and ack flags. Draft until
+// The 21 role tools (04 §1.2-§1.3, 03 §2.3): argument and result schemas, roles, terminal and ack flags. Draft until
 // the M4 real-model gate freezes them (D55). The package registers exactly these; projectd re-validates `args` with
 // the same objects. A result here is the tool's own object plus `replayed` (02 §2 identical repeat, 04 §1.1).
 
@@ -42,22 +42,7 @@ export const ReplyResult = Result({ message_id: Ulid, unacked: Unacked });
 export const NoReplyNeededArgs = Args({ event_ids: Ids, reason: Str(200) });
 export const NoReplyNeededResult = Result({ acked: Type.Array(Str(64)), unacked: Unacked });
 
-export const DecisionRequestArgs = Args({
-  event_ids: Ids,
-  question: Str(500),
-  options: Options,
-  /** Must index `options`; projectd checks the bound (`E_SCHEMA`). */
-  recommended: Int(0, 3),
-  reason: Str(200),
-  thread_id: Type.Optional(Tid),
-  ticket_id: Type.Optional(Id),
-});
-export const DecisionRequestResult = Result({ decision_id: Ulid, unacked: Unacked });
-
 // ---- coordinator, non-terminal ----
-
-export const DecisionCloseArgs = Args({ decision_id: Ulid, option: Int(0, 3), operator_message_id: Ulid });
-export const DecisionCloseResult = Result({ decision_id: Ulid, status: Type.Literal("resolved") });
 
 export const ThreadStartArgs = Args({
   event_ids: Type.Optional(Ids),
@@ -282,8 +267,10 @@ export const TOOLS = {
     acks: true,
     description:
       "Post a message to the operator and acknowledge the listed delivered events. Ends the run. Operator events " +
-      "can only be acknowledged by reply or decision_request. An open operator request is settled only by " +
-      "kind=outcome with refs.thread_ids and outcomes marking each of its items (E_UNSETTLED otherwise).",
+      "can only be acknowledged by reply. An open operator request is settled only by kind=outcome with " +
+      "refs.thread_ids and outcomes marking each of its items (E_UNSETTLED otherwise); kind=question holds it " +
+      "until the operator's next message. kind=question with refs.thread_ids restarts the escalation wait of " +
+      "those threads' open questions, once per question.",
   },
   no_reply_needed: {
     args: NoReplyNeededArgs,
@@ -294,24 +281,6 @@ export const TOOLS = {
     description:
       "Acknowledge delivered events that need no operator message. Ends the run. Rejected (E_NEEDS_REPLY) if any " +
       "listed event came from the operator.",
-  },
-  decision_request: {
-    args: DecisionRequestArgs,
-    result: DecisionRequestResult,
-    roles: C,
-    terminal: true,
-    acks: true,
-    description:
-      "Ask the operator to choose between 2-4 options (a card) and acknowledge the listed events. Ends the run. " +
-      "With thread_id the card blocks that thread until answered; ticket_id links that thread's ticket.",
-  },
-  decision_close: {
-    args: DecisionCloseArgs,
-    result: DecisionCloseResult,
-    roles: C,
-    terminal: false,
-    acks: false,
-    description: "Resolve an open card with the option the operator chose in operator_message_id.",
   },
   thread_start: {
     args: ThreadStartArgs,

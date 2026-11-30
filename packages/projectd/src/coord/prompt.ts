@@ -109,8 +109,8 @@ export function renderEvent(e: PromptEvent): string {
 }
 
 const ACK_RULE =
-  "Ack every id before the run ends: an operator event only with reply or decision_request, any other event " +
-  "with any visible action that lists it.";
+  "Ack every id before the run ends: an operator event only with reply, any other event with any visible action " +
+  "that lists it.";
 
 export interface DispatchPrompt {
   mode: "initial" | "nudge";

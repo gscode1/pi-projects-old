@@ -1,8 +1,9 @@
-// T-decision (01 T19, §1.5, §1.6; 02 §7.1): `op.decision_answer`, from `decision.answer` (`pp decide`) or a
-// validated `decision_close`. One CAS on the card decides the winner; the loser changes nothing and is told when the
-// card was answered or cancelled (P4). The winner, in the same transaction: a blocking card's linked tickets
-// `satisfied` with the answer as one inbox event and a digest hint (D65), or a non-blocking card's `card_event` to
-// the coordinator (D10); a projectd card's option action (D66); the thread's T19; the operator ack post.
+// T-decision (01 T19, §1.5, §1.6; 02 §7.1): `op.decision_answer`, from `decision.answer` (`pp decide`), the only
+// way a card is answered by the operator (D287). One CAS on the card decides the winner; the loser changes nothing
+// and is told when the card was answered or cancelled (P4). The winner, in the same transaction: a blocking card's
+// linked tickets `satisfied` with the answer as one inbox event and a digest hint (D65); a projectd card's option
+// action (D66); the thread's T19; the operator ack post. A card with no thread is a coordinator card from before
+// D287: its answer goes to the coordinator as a `decision_answer` event.
 
 import type { DecisionAnswerResult } from "@pp/protocol";
 import { PpError } from "@pp/protocol";
@@ -22,10 +23,8 @@ export interface CardAnswer {
   decisionId: string;
   option: number;
   text?: string | undefined;
-  /** `operator` for `pp decide` and `decision_close` (02 `decisions.resolved_by`). */
+  /** `operator` for `pp decide` (02 `decisions.resolved_by`). */
   resolvedBy: "operator";
-  /** `decision_close`'s operator message: `decisions.answered_by_message_id`. */
-  messageId?: string | undefined;
 }
 
 const iso = (ms: number | null): string => (ms === null ? "an unknown time" : new Date(ms).toISOString());
@@ -63,11 +62,10 @@ export function answerCard(env: CardEnv, db: Db, a: CardAnswer): DecisionAnswerR
   const now = env.clock.wallMs();
   const won = db
     .prepare(
-      `UPDATE decisions SET status = 'resolved', resolved_by = ?, answer = ?, answered_by_message_id = ?,
-         resolved_at = ?, revision = revision + 1
+      `UPDATE decisions SET status = 'resolved', resolved_by = ?, answer = ?, resolved_at = ?, revision = revision + 1
        WHERE id = ? AND status = 'open'`,
     )
-    .run(a.resolvedBy, a.option, a.messageId ?? null, now, card.id).changes;
+    .run(a.resolvedBy, a.option, now, card.id).changes;
   if (won !== 1) return closedNote(db, getCard(db, card.id) ?? card);
 
   const label = cardOptions(card)[a.option] ?? String(a.option);
@@ -85,12 +83,12 @@ export function answerCard(env: CardEnv, db: Db, a: CardAnswer): DecisionAnswerR
     origin: "operator",
     action: "card_answered",
     subject: card.thread_id ?? card.id,
-    detail: { decision_id: card.id, option: a.option, action, message_id: a.messageId ?? null },
+    detail: { decision_id: card.id, option: a.option, action, message_id: null },
   });
 
   if (card.thread_id === null) {
-    // D10: a non-blocking card blocks nothing; its answer is a card event the coordinator relays with thread_send.
-    enqueueEvent(ctx, { kind: "card_event", target: "coordinator", payload: answer });
+    // A pre-D287 coordinator card blocks nothing; the coordinator gets the operator's answer and relays it.
+    enqueueEvent(ctx, { kind: "decision_answer", target: "coordinator", payload: answer });
   } else {
     applyBlocking(env, db, card, card.thread_id, action, answer);
   }

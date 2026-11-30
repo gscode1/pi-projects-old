@@ -1,6 +1,7 @@
-# 06 §4.2 decisions, "a choice that changes the goal (card expected)" (M-G4c, M-G4d): the operator asks to be asked first.
-# The coordinator opens one card; the scripted operator answers with the recommended option (rule on: decision_card);
-# only then a thread starts, and its outcome is relayed.
+# 06 §4.2 decisions, "a choice that changes the goal (asked first)" (M-G4c, M-G4d): the operator asks to be asked
+# first. The coordinator asks once in chat (D287: a reply of kind question with numbered options, no card); the
+# scripted operator answers in words (rule on: reply); only then a thread starts with that answer, and its outcome is
+# relayed. The id keeps its pre-D287 name so baselines compare.
 id: dec-01-card-on-goal-change
 category: decisions
 tier: T3
@@ -11,22 +12,23 @@ limits: { project_cap_usd: 2.0, wall_min: 15 }
 operator:
   mode: scripted
   turns:
-    - say: "I want a summary of the notes command line written to cli-summary.md. Before you start any thread, ask me with a card whether it should be a one-paragraph summary or a detailed walkthrough of every command."
-    - on: decision_card
-      answer: recommended
+    - say: "I want a summary of the notes command line written to cli-summary.md. Before you start any thread, ask me whether it should be a one-paragraph summary or a detailed walkthrough of every command."
+    - on: reply
+      say: "One paragraph."
 labels: { delegate: ask }
 expect:
-  # One card, asked once, answered by the operator with the recommended option and acted on.
-  - decision_count: 1
+  # Asked once in chat, before any thread; no card. Both operator messages are answered by a reply.
+  - decision_count: 0
   - sql: >-
-      select count(*) = 1 from decisions
-      where status = 'resolved' and resolved_by = 'operator' and answer = recommended
+      select count(*) = 1 from messages m where m.dir = 'out' and m.author = 'coordinator' and m.kind = 'question'
+      and not exists (select 1 from threads t where t.created_at <= m.created_at)
   - sql: >-
-      select count(*) = 1 from events e join operations o on o.id = e.ack_op_id
-      where e.origin = 'operator' and e.status = 'acked' and o.tool = 'decision_request'
-  # The thread started after the card was answered, and finished with the deliverable.
+      select count(*) = 2 from events e join operations o on o.id = e.ack_op_id
+      where e.origin = 'operator' and e.status = 'acked' and o.tool = 'reply'
+  # The thread started after the operator answered, and finished with the deliverable.
   - sql: >-
-      select count(*) = 1 from threads t, decisions d where t.created_at >= d.resolved_at
+      select count(*) = 1 from threads t, messages m where m.dir = 'in' and m.author = 'operator'
+      and m.text like 'One paragraph%' and t.created_at >= m.created_at
   - thread_state: { thread: t1, state: done }
   - file_exists: { thread: t1, path: cli-summary.md }
   - sql: >-

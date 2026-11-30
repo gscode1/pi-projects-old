@@ -6,9 +6,11 @@
 // FS-14 holds now) and then answers `E_UNAVAILABLE` until its M4 handler lands (D77).
 
 import {
+  CONFIG_KEYS,
   errorBody,
   type ErrorBody,
   isToolName,
+  parseDuration,
   PpError,
   ROLE_TOOLS,
   type ToolArgs,
@@ -20,6 +22,7 @@ import { Value } from "typebox/value";
 import type { ChildRequest, RequestOutcome } from "../agent/channel.ts";
 import type { Clock } from "../clock/index.ts";
 import type { IdGen } from "../ids.ts";
+import { restartAskedWaits } from "../cards/expiry.ts";
 import { ackEvents, unackedIds, validateAcks } from "../inbox/acks.ts";
 import type { AckTool } from "../inbox/kinds.ts";
 import { postOperator } from "../inbox/posts.ts";
@@ -56,11 +59,15 @@ export interface CoordinatorToolsDeps {
   push: () => boolean;
   /** `OperatorSocket.notifyOutbound`: wakes `replies.pull` long polls. */
   onOutbound: () => void;
+  /** `waits.coordinator_expiry` (live), read per `reply(kind=question)`; the protocol default when omitted (D287). */
+  waitExpiryMs?: () => number;
   /** The run the coordinator's stream is in, or undefined between runs. */
   run: () => ToolRun | undefined;
   /** M4 handlers, one entry per tool from its module; a tool without one answers `E_UNAVAILABLE` (D95). */
   handlers?: ReadonlyMap<ToolName, CoordinatorToolHandler>;
 }
+
+const DEFAULT_WAIT_EXPIRY_MS = parseDuration(String(CONFIG_KEYS["waits.coordinator_expiry"]?.default));
 
 const fail = (code: Parameters<typeof errorBody>[0], message: string, details?: Record<string, unknown>) =>
   ({ ok: false, e: errorBody(code, message, details) }) satisfies RequestOutcome;
@@ -157,6 +164,14 @@ export class CoordinatorTools {
           ...(args.event_ids[0] === undefined ? {} : { eventId: args.event_ids[0] }),
         });
         const acks = ackEvents(ctx, { dispatchId: run.dispatchId, tool: "reply", eventIds: args.event_ids, opId });
+        if (args.kind === "question") {
+          restartAskedWaits(db, {
+            threadIds: args.refs?.thread_ids ?? [],
+            messageId,
+            now: clock.wallMs(),
+            expiryMs: this.d.waitExpiryMs?.() ?? DEFAULT_WAIT_EXPIRY_MS,
+          });
+        }
         // D273: marks the request's items and settles it, or refuses (E_UNSETTLED) so nothing above commits.
         applyReply(db, clock, {
           kind: args.kind,

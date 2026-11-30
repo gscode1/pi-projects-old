@@ -1,4 +1,4 @@
-// M3-2: the 23 role-tool schemas, the views and the error-text mapping (04 §1.1-§1.3, 03 §2.3).
+// M3-2: the 21 role-tool schemas, the views and the error-text mapping (04 §1.1-§1.3, 03 §2.3).
 
 import type { TSchema } from "typebox";
 import Value from "typebox/value";
@@ -6,6 +6,7 @@ import { describe, expect, it } from "vitest";
 import {
   DecisionView,
   isRelPath,
+  isToolName,
   MessageView,
   ObligationView,
   ROLE_TOOLS,
@@ -52,24 +53,6 @@ const EXAMPLES: Record<ToolName, { min: unknown; full: unknown; result: unknown 
     min: { event_ids: [E1], reason: "noise" },
     full: { event_ids: [E1], reason: "noise" },
     result: { acked: [E1], unacked: [E2], replayed: true },
-  },
-  decision_request: {
-    min: { event_ids: [E1], question: "Which?", options: ["a", "b"], recommended: 0, reason: "r" },
-    full: {
-      event_ids: [E1],
-      question: "Which?",
-      options: ["a", "b", "c", "d"],
-      recommended: 3,
-      reason: "r",
-      thread_id: "t2",
-      ticket_id: "tk1",
-    },
-    result: { decision_id: E1, unacked: [], replayed: false },
-  },
-  decision_close: {
-    min: { decision_id: E1, option: 1, operator_message_id: E2 },
-    full: { decision_id: E1, option: 3, operator_message_id: E2 },
-    result: { decision_id: E1, status: "resolved", replayed: false },
   },
   thread_start: {
     min: { title: "Fix CI", type: "readonly", brief: "look" },
@@ -221,25 +204,8 @@ const INVALID: [ToolName, string, unknown][] = [
   ["reply", "unknown kind", { event_ids: [E1], text: "x", kind: "notice" }],
   ["reply", "unknown refs field", { event_ids: [E1], text: "x", kind: "info", refs: { cards: [] } }],
   ["no_reply_needed", "reason over 200", { event_ids: [E1], reason: "x".repeat(201) }],
-  ["decision_request", "one option", { event_ids: [E1], question: "q", options: ["a"], recommended: 0, reason: "r" }],
-  [
-    "decision_request",
-    "five options",
-    { event_ids: [E1], question: "q", options: ["a", "b", "c", "d", "e"], recommended: 0, reason: "r" },
-  ],
-  [
-    "decision_request",
-    "recommended 4",
-    { event_ids: [E1], question: "q", options: ["a", "b"], recommended: 4, reason: "r" },
-  ],
-  [
-    "decision_request",
-    "option over 120",
-    { event_ids: [E1], question: "q", options: ["a", "b".repeat(121)], recommended: 0, reason: "r" },
-  ],
-  ["decision_request", "no event ids", { question: "q", options: ["a", "b"], recommended: 0, reason: "r" }],
-  ["decision_close", "option -1", { decision_id: E1, option: -1, operator_message_id: E2 }],
-  ["decision_close", "non-integer option", { decision_id: E1, option: 1.5, operator_message_id: E2 }],
+  ["ask_coordinator", "five options", { question: "q", options: ["a", "b", "c", "d", "e"] }],
+  ["ask_coordinator", "option over 120", { question: "q", options: ["a", "b".repeat(121)] }],
   ["thread_start", "title under 3", { title: "ab", type: "code", brief: "b" }],
   ["thread_start", "title over 60", { title: "x".repeat(61), type: "code", brief: "b" }],
   ["thread_start", "unknown type", { title: "Fix CI", type: "write", brief: "b" }],
@@ -309,8 +275,10 @@ function openObjects(s: TSchema, path = "$"): string[] {
 }
 
 describe("role tools (04 §1.2, 03 §2.3)", () => {
-  it("are the 23 tools of 04 §1.2", () => {
-    expect(TOOL_NAMES).toHaveLength(23);
+  it("are the 21 tools of 04 §1.2 (decision_request and decision_close removed, D287)", () => {
+    expect(TOOL_NAMES).toHaveLength(21);
+    expect(isToolName("decision_request")).toBe(false);
+    expect(isToolName("decision_close")).toBe(false);
   });
 
   it("per-role allowlists equal the 03 §2.3 matrix", () => {
@@ -319,8 +287,6 @@ describe("role tools (04 §1.2, 03 §2.3)", () => {
       set([
         "reply",
         "no_reply_needed",
-        "decision_request",
-        "decision_close",
         "thread_start",
         "thread_send",
         "thread_read",
@@ -350,27 +316,17 @@ describe("role tools (04 §1.2, 03 §2.3)", () => {
     ];
     expect(set(ROLE_TOOLS.code)).toEqual(set(thread));
     expect(set(ROLE_TOOLS.readonly)).toEqual(set([...thread, "web_fetch"]));
-    expect(new Set([...ROLE_TOOLS.coordinator, ...ROLE_TOOLS.readonly, ...ROLE_TOOLS.code]).size).toBe(23);
+    expect(new Set([...ROLE_TOOLS.coordinator, ...ROLE_TOOLS.readonly, ...ROLE_TOOLS.code]).size).toBe(21);
   });
 
-  it("terminal tools are reply, no_reply_needed, decision_request and report", () => {
-    expect(TOOL_NAMES.filter((n) => TOOLS[n].terminal).sort()).toEqual(
-      ["decision_request", "no_reply_needed", "reply", "report"].sort(),
-    );
+  it("terminal tools are reply, no_reply_needed and report", () => {
+    expect(TOOL_NAMES.filter((n) => TOOLS[n].terminal).sort()).toEqual(["no_reply_needed", "reply", "report"].sort());
   });
 
   it("ack-taking tools are the 04 §1.1 list: event_ids in, unacked: string[] in every result", () => {
     const acking = TOOL_NAMES.filter((n) => TOOLS[n].acks);
     expect(acking.sort()).toEqual(
-      [
-        "reply",
-        "decision_request",
-        "no_reply_needed",
-        "thread_start",
-        "thread_send",
-        "thread_restart",
-        "thread_cancel",
-      ].sort(),
+      ["reply", "no_reply_needed", "thread_start", "thread_send", "thread_restart", "thread_cancel"].sort(),
     );
     for (const n of TOOL_NAMES) {
       const { args, result } = TOOLS[n];

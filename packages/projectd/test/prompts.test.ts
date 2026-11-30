@@ -1,5 +1,5 @@
 // M3-9 (T1): role prompts (03 §7), their hashes in `run_stamp` (04 §7.3), the prompt lints (tool names = ROLE_TOOLS,
-// only `reply`/`decision_request` for operator messages, no gate claim: D3, D17), memory and handoff rendering
+// only `reply` for operator messages, no gate claim: D3, D17, D287), memory and handoff rendering
 // (03 §6.2, 01 K1) and the repo-context reader (03 §1.5).
 
 import { mkdirSync, symlinkSync, writeFileSync } from "node:fs";
@@ -66,9 +66,9 @@ function gateClaims(text: string): string[] {
   });
 }
 
-/** Lines about operator messages/events that name an ack-taking tool other than `reply`/`decision_request` (D17). */
+/** Lines about operator messages/events that name an ack-taking tool other than `reply` (D17, D287). */
 function operatorAckViolations(text: string): string[] {
-  const ackTools = TOOL_NAMES.filter((n) => TOOLS[n].acks && n !== "reply" && n !== "decision_request");
+  const ackTools = TOOL_NAMES.filter((n) => TOOLS[n].acks && n !== "reply");
   return text
     .split("\n")
     .filter((l) => /operator (message|event)/i.test(l) && (ackTools.some((t) => l.includes(t)) || /thread_\*/.test(l)));
@@ -135,7 +135,7 @@ describe("role prompts (03 §7)", () => {
     expect([...namedTools("call web_fetch").tools]).toEqual(["web_fetch"]);
   });
 
-  it.each(ROLES)("%s: operator messages are answered only by reply or decision_request (D17, FB1)", (role) => {
+  it.each(ROLES)("%s: operator messages are answered only by reply (D17, FB1, D287)", (role) => {
     expect(operatorAckViolations(rolePrompt(role).text)).toEqual([]);
   });
 
@@ -143,7 +143,7 @@ describe("role prompts (03 §7)", () => {
     const lines = rolePrompt("coordinator")
       .text.split("\n")
       .filter((l) => /operator message/i.test(l));
-    expect(lines.some((l) => l.includes("`reply`") && l.includes("`decision_request`"))).toBe(true);
+    expect(lines.some((l) => l.includes("`reply`"))).toBe(true);
     expect(operatorAckViolations("An operator message may be acked with `no_reply_needed`.")).toHaveLength(1);
     expect(operatorAckViolations("List the operator event in a thread_* call.")).toHaveLength(1);
   });

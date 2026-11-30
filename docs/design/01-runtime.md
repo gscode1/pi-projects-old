@@ -19,8 +19,8 @@ This file **owns** every state enum and event name below; `design/02-store.md` o
 | **slot** | A `max_running` unit (default 10, D276). Held by a thread while it has a `thread_runs` row with `run_state ≠ ended` |
 | **obligation** | A durable wait item owned by a thread: `ticket` (from `ask_coordinator`), `timer` (from `wake_me`), `decision` (blocking card for the thread). Status `open → satisfied → delivered`, or `expired`/`cancelled` |
 | **inbox event** | An `events` row (02 §1.1) addressed to a child; kinds, origin, trust and priority in §5.4 (D75). Every prompt to any child is built from inbox events with ids. "Outbox" means only push-channel rows (02 §1.3) |
-| **terminal tool** | Thread: `report`. Coordinator: `reply`, `decision_request`, `no_reply_needed`. Returns `terminate: true` |
-| **ack** | Coordinator: a tool's `event_ids` argument, accepted only for ids delivered in the current run; an `origin=operator` id only by `reply` or `decision_request` (D17, §4). Thread: an accepted `report` acks every event delivered in its dispatch (D61) |
+| **terminal tool** | Thread: `report`. Coordinator: `reply`, `no_reply_needed`. Returns `terminate: true` |
+| **ack** | Coordinator: a tool's `event_ids` argument, accepted only for ids delivered in the current run; an `origin=operator` id only by `reply` (D17, D287, §4). Thread: an accepted `report` acks every event delivered in its dispatch (D61) |
 | **digest** | The one coordinator event that batches thread hints. Not operator-facing. The operator-facing batch is the **catch-up summary** |
 | **hint** | A projectd note to the coordinator about a thread (report, state change, ladder step, proposal). An `events` row with `kind='hint'` that is delivered only as a digest member (§5.4, D75) |
 | **card** | A decision row rendered for the operator. Blocking for its thread when it names a `thread_id`, else non-blocking (D10); `origin` = coordinator or projectd |
@@ -42,8 +42,8 @@ comes from `ChildHost`); `tool.*` role tools on the agent stream; `cmd.*` coordi
   EOF, 03 §3.1).
 - `tool.report(kind ∈ waiting, done, failed, checkpoint)` (`working`/`unknown` do not exist); `tool.ask_coordinator`
   and `tool.wake_me` create a `ticket` / `timer` obligation and return its id at once.
-- `cmd.thread_start/send/restart/cancel/close`, `cmd.decision_request`, `cmd.decision_close` (validated, then
-  re-emitted as `op.decision_answer`, §1.5); `op.message`, `op.attach_input`, `op.decision_answer`,
+- `cmd.thread_start/send/restart/cancel/close`, `cmd.reply(kind=question)` (restarts the named threads' wait
+  expiry, once per ticket, §1.5, D287); `op.message`, `op.attach_input`, `op.decision_answer`,
   `op.thread_cancel/close/restart`.
 - `tm.wake_due`, `tm.wait_expiry`, `tm.reminder`, `tm.retention`, `tm.coord_idle`; `wd.R0`…`wd.R8` (§3.3); `int.slot_free`,
   `int.reaped`, `int.action_done(successor)`, `int.gap`, `int.fault_set/clear`, `int.capped_set/clear`,
@@ -100,12 +100,10 @@ the slot is released only by `int.reaped`.
 | T16 | `waiting_timer` | `tm.wake_due` | 4th consecutive wake of this thread with no non-waiting report between (keyed by thread, D1) | hint (flush) "waited N min" | `waiting_coordinator(wait_escalation)` | pd |
 | T17 | `waiting_coordinator` | `cmd.thread_send(ticket_id?)` or `cmd.thread_restart` | ticket matches an open ticket, or no ticket given | ticket → `satisfied`; message → inbox | `ready` | co |
 | T18 | `waiting_coordinator` | `tm.wait_expiry` (`threads.wait_expires_at`, D76) | still waiting for this cause; no open card linked to the ticket (D65) | projectd card (blocking): thread's `ask` options + "cancel thread", or for other causes "resume / re-brief by text / cancel" (options §1.6) | `waiting_operator` | pd |
-| T19 | `waiting_operator` | `op.decision_answer` (from `pp decide` or a validated `cmd.decision_close`, §1.5) | CAS card `open → resolved` | linked tickets → `satisfied` (D65); answer → inbox (`decision_answer`, one event); digest hint "card D answered: option X"; operator ack posted; a projectd card applies its option's action (§1.6, D66) | `ready`, or the option's state (cancel → T24) | op |
+| T19 | `waiting_operator` | `op.decision_answer` (from `pp decide`, §1.5) | CAS card `open → resolved` | linked tickets → `satisfied` (D65); answer → inbox (`decision_answer`, one event); digest hint "card D answered: option X"; operator ack posted; a projectd card applies its option's action (§1.6, D66) | `ready`, or the option's state (cancel → T24) | op |
 | T20 | `waiting_operator` | late `cmd.thread_send(ticket_id)` for a projectd card | card still open | resolve card "answered by coordinator"; operator post "no longer needed" | `ready` | co |
 | T21 | `waiting_timer`/`waiting_coordinator` | waking inbox event: `cmd.thread_send`, `op.attach_input` | — | event → inbox | `ready` | co/op |
 | T21b | `queued`/`ready`/`running`/`stalled` | `cmd.thread_send`, `op.attach_input` | — | event → inbox (`queued`); delivered at the next dispatch (O4 when running) (D71) | unchanged | co/op |
-| T22 | `queued`/`ready`/`waiting_timer`/`waiting_coordinator` | `cmd.decision_request(thread_id, ticket_id?)` | — | decision obligation `open`; link `ticket_id`, or else every open ticket of the thread (D65) | `waiting_operator` | co |
-| T23 | `running`/`stalled` | `cmd.decision_request(thread_id)` | — | decision obligation `open`; applied at run end (§1.4) | unchanged | co |
 | T24 | any non-terminal | `cmd.thread_cancel` / `op.thread_cancel` / cancel option of a projectd card | — | if process: `stop_run(cancel)`, which CAS-replaces any pending successor (D71); obligations and cards → `cancelled`; `worktree_snapshot` op `pending` in this transaction, `WorkspaceProvider.collect` (snapshot only, no push) after `int.reaped` (D67) | `cancelled` | co/op |
 | T25 | `failed` | `cmd.thread_restart` | — | projectd card "restart X? cause" (blocking, operator-only) | `failed` | co |
 | T26 | `failed` | restart card answered yes / `op.thread_restart` | — | reset `restarts_used`, `free_resumes` | `ready` | op |
@@ -114,6 +112,8 @@ the slot is released only by `int.reaped`.
 | T29 | `waiting_operator` (cause `deadline` or `thread_cost`) | `cmd.thread_send` | — | reject `E_OVER_LIMIT` with cause (P5); only the card resolves it | unchanged | co |
 | T30 | `queued(workspace_creating)` | `int.workspace_failed` (`git worktree add` failed, D68) | — | brief → `superseded`; operator post "t<n> could not start: worktree: error"; hint (flush); a later restart (T26) starts the `worktree_create` operation again | `failed` | pd |
 | T31 | `queued(workspace_creating)` | `int.workspace_ready` | — | workspace `active` | `queued` | pd |
+
+T22 and T23 (a coordinator `decision_request` blocking a thread) are retired with coordinator cards (D287).
 
 Inbox events for `waiting_operator` threads are held and delivered with the decision answer. A `tm.wake_due` for a
 thread in `waiting_coordinator`/`waiting_operator` only marks the timer `satisfied` (delivered on the next dispatch).
@@ -149,27 +149,28 @@ cap; no progress heuristic exists (D1).
   `timer_id`, the backoff floor still applies) and returns `replaced: true` (D76). The floor for a thread's `wake_me` is
   `waits.wake_backoff[n]`, with `n` its wakes so far (last step once past the end); `floored` says `in` was raised to it. The
   coordinator has no floor (D216).
-- **Tickets and cards (D65).** To ask the operator about a ticket the coordinator uses `decision_request` with
-  `ticket_id` (or names the thread: the card then links every open ticket of that thread, `tickets.decision_id`).
-  While a linked card is open, T18 does not fire. T19 marks the linked tickets `satisfied` with the answer (one
-  inbox event) and adds a digest hint, so the coordinator learns that the card was answered. A `reply(kind=question)`
-  links nothing.
+- **Tickets and cards (D65, D287).** Cards are projectd's only: the coordinator has no card tool. To ask the operator
+  about a ticket it uses `reply(kind=question)` naming the thread in `refs.thread_ids`, and relays the operator's
+  answer with `thread_send(ticket_id)` (T17, or T20 if the T18 card came first). That question restarts the thread's
+  wait expiry at now + `waits.coordinator_expiry` (never earlier than it was) once per open ticket
+  (`tickets.asked_msg_id`), so the T18 card does not follow the chat question within minutes but still comes if
+  nobody answers. A T18 card links every open ticket of its thread (`tickets.decision_id`); while a linked card is
+  open, T18 does not fire again. T19 marks the linked tickets `satisfied` with the answer (one inbox event) and adds
+  a digest hint, so the coordinator learns that the card was answered.
 - An answer or timer that lands while the thread is `running`/`stalled` marks the obligation `satisfied` in the same
   transaction as the inbox event; O4 re-prompts at once (FS-5). It is `delivered` once a run that received the event ends with an
   accepted report (D123).
-- Decisions (D10): a card with a `thread_id` is a blocking obligation of that thread per T22/T23/O3. A card without a
-  `thread_id` blocks nothing; its answer is a card event to the coordinator, which relays it with `thread_send`.
-  Cards never expire. Answer routes resolve through one CAS on the card; the loser gets "answered at T" (P4).
-- **`decision_close` (confirms 03 §6.1).** `cmd.decision_close(decision_id, option, operator_message_id)` is a
-  non-terminal coordinator tool. projectd validates it (card `origin=coordinator`; the message exists, has
-  `origin=operator`, arrived after the card and has closed no other card) and then emits the same
-  `op.decision_answer` as `pp decide`, so T19 / the non-blocking path and the CAS apply unchanged (`resolved_by=operator`,
-  `answered_by_message_id` set). Cards with `origin=projectd` (T18, T25, deadline, thread cost) are rejected with
-  `E_NOT_ALLOWED`; the only non-operator resolution of a projectd card is T20 (late ticket answer to a T18 card). It
-  does not ack the operator event: that still needs `reply` (§5.2).
+- Decisions (D10, D287): every card is projectd's (T13, T18, T25, deadline, thread cost) and a blocking obligation
+  of its thread; only the operator answers it (`pp decide`, `/pp-decide`). The only non-operator resolution is T20
+  (late ticket answer to a T18 card). Cards never expire. Answer routes resolve through one CAS on the card; the
+  loser gets "answered at T" (P4). Coordinator cards left open by a store from before D287 stay answerable by
+  `pp decide`: one with a thread is still applied at run end by O3; one without a thread blocks nothing and its
+  answer reaches the coordinator as a `decision_answer` event. The operator answers a card with
+  `pp decide <thread> <option>` (the thread's sole open card) or `pp decide <option>` (the sole open card); the card
+  id is needed only when that is ambiguous (D288).
 - Several cards per thread are allowed; each is its own obligation; T19 makes the thread `ready` only when its last
-  blocking card is answered (D120). Option actions, answer results and the `decision_close` checks: D119-D121. A cancelled thread cancels its cards; a late
-  answer gets "thread cancelled at T".
+  blocking card is answered (D120). Option actions and answer results: D119-D121. A cancelled thread cancels its
+  cards; a late answer gets "thread cancelled at T".
 
 ### 1.6 Deadline and caps (D9)
 
@@ -406,13 +407,13 @@ authority.
 
 **Thread:** outcome per §1.4; an accepted report acks every event delivered in the dispatch (D61). **Coordinator:**
 let D = ids delivered in the run, A = accepted acks. An id is acked
-by the `event_ids` of `reply`, `decision_request`, `no_reply_needed` or `thread_send/start/restart/cancel`, with one
-rule (D17, Fable FB1): an `origin=operator` id is acked **only** by `reply` or `decision_request`; any other tool that
+by the `event_ids` of `reply`, `no_reply_needed` or `thread_send/start/restart/cancel`, with one
+rule (D17, Fable FB1, D287): an `origin=operator` id is acked **only** by `reply`; any other tool that
 lists it is rejected in-run with `E_NEEDS_REPLY` and acks nothing. Acks for ids ∉ D are rejected in-run
 (`E_NOT_DELIVERED`). Pass ⇔ D ⊆ A. Else K4b (first consecutive miss) or K6 (second), for the unacked subset only;
 a miss adds 1 to `attempts` only for an event delivered alone (D61). A provider/transport error stop is K8, not a miss.
 
-**Settle rule (D273).** An `operator_message` that led to a `thread_start` in its run is a *request* (`requests`, with its items in `request_items`). Pass additionally needs, at every terminal tool of a coordinator run: every open request has a non-terminal thread, an open card, or a settling action in the run. Otherwise `reply` and `no_reply_needed` are refused in-run with `E_UNSETTLED` and K4b/K6 follow as usual. Settling actions: `thread_start` (attached; the request stays open); `decision_request` (its card is attached, the request is "blocked" and stays open); `reply(kind=outcome, refs.thread_ids)` naming a thread of the request and marking every `open` or `not_done` item `done` or `not_done` with a note (all `done`/`dropped` closes the request; a `not_done` item also needs a live thread or open card). A run that acked everything without a terminal tool (`thread_cancel`) leaves a projectd `notice` for the next run. K7 cannot idle over a request that fails the rule. An outcome reply carries projectd's state of record per named thread.
+**Settle rule (D273).** An `operator_message` that led to a `thread_start` in its run is a *request* (`requests`, with its items in `request_items`). Pass additionally needs, at every terminal tool of a coordinator run: every open request has a non-terminal thread, an unanswered question to the operator, or a settling action in the run. Otherwise `reply` and `no_reply_needed` are refused in-run with `E_UNSETTLED` and K4b/K6 follow as usual. Settling actions: `thread_start` (attached; the request stays open); `reply(kind=question)` (every request nothing else covers is marked asked, `requests.asked_msg_id`; it stays open and is covered until the operator's next message, D287); `reply(kind=outcome, refs.thread_ids)` naming a thread of the request and marking every `open` or `not_done` item `done` or `not_done` with a note (all `done`/`dropped` closes the request; a `not_done` item also needs a live thread or an unanswered question). A coordinator card from before D287 (`requests.card_id`) still covers its request while it is open. A run that acked everything without a terminal tool (`thread_cancel`) leaves a projectd `notice` for the next run. K7 cannot idle over a request that fails the rule. An outcome reply carries projectd's state of record per named thread.
 
 **Failed dispatches and `dead` (D43 as defined by D61).** `events.attempts` counts **attributable failed dispatches**. Thread events: +1 for each O7 miss of the dispatch that delivered them. Coordinator events: +1 when a dispatch that delivered the event **alone** ends without acking it, either by a run-end miss (K4b, or the second miss in K6) or by a K6 failure of that run (`rpc.exit`, `wd.R0/R2/R4/R6/R8`, turn cap). Never counted: a dispatch that delivered more than one event; a provider/transport error stop (K8); a cap stop (K9); a stop or launch failure while a project fault is set or that sets one; a projectd restart; `int.gap`; a stop caused by an operator command. Backoff retries and fault probes add nothing. **Digests.** A digest counts as its members: the `digest` row itself never gains `attempts`. While K3 delivers one event per run (after any K6 failure and in `backoff`, D62), a digest carries exactly one member, the oldest queued hint; a queued digest with more members is first `superseded` and its members go back to `queued` (02 §1.2). A dispatch whose only event is a one-member digest delivered that hint alone: a run-end miss or K6 failure adds 1 to the hint's `attempts`, and at `events.dead_after_attempts` the hint becomes `dead` with the operator notice. A digest with several members is a dispatch of more than one event and is never counted (D87). At
 `events.dead_after_attempts` (5) the event becomes `dead` with an operator notice in the same transaction; for an
@@ -427,7 +428,7 @@ tool result carries `unacked: string[]`. So the package knows which delivered id
 once per run, and only while no terminal tool was accepted (rule 2 would block any answer) and the run did not end
 in an error stop (D89): for a thread when
 no `report` was accepted ("End the run with report(...)"); for the coordinator when
-**unacked delivered ids exist** ("…with reply or decision_request for operator events X, a visible action for Y").
+**unacked delivered ids exist** ("…with reply for operator events X, a visible action for Y").
 Aborted runs skip it. projectd's re-prompt (thread O7 miss 1, coordinator K4b) is the second and last chance.
 T2 test (FB1): coordinator `thread_start(event_ids=[operator id])` then stop → `E_NEEDS_REPLY`, nudge, `reply`.
 
@@ -467,7 +468,7 @@ Documented gaps (P43): total channel failure, and projectd itself down (dead-man
 
 | Input | Visible response |
 |---|---|
-| `op.message` (normal) | Coordinator `reply` or `decision_request` acking it. Every other tool listing it (`no_reply_needed`, `thread_*`) is **rejected** (`E_NEEDS_REPLY`, in-run); those ack only `thread`/`projectd`/`timer` events. No suppression (D1) |
+| `op.message` (normal) | Coordinator `reply` acking it. Every other tool listing it (`no_reply_needed`, `thread_*`) is **rejected** (`E_NEEDS_REPLY`, in-run); those ack only `thread`/`projectd`/`timer` events. No suppression (D1) |
 | `op.message`, coordinator misses once | in-place re-prompt (K4b), then the real reply |
 | `op.message`, coordinator fails | retry notice (K6), then the real reply |
 | `op.message` while degraded | template auto-answer at once (also for messages pending at entry, D63); real reply after exit, annotated |
@@ -498,8 +499,7 @@ information, never instructions.
 | `kind` | Target | `origin` | `trust` | `priority` | Created by |
 |---|---|---|---|---|---|
 | `operator_message` | coordinator | `operator` | `authority` | 0 | `op.message` (02 §1.1) |
-| `decision_answer` | coordinator (non-blocking card) or thread (blocking card, T19) | `projectd` | `authority` | 1 | T19 |
-| `card_event` | coordinator | `projectd` | `data` | 1 | projectd card created or resolved, reminder due |
+| `decision_answer` | thread (T19), or coordinator (a pre-D287 card without a thread) | `projectd` | `authority` | 1 | T19 |
 | `brief` | thread | `coordinator` | `authority` | 1 | T1 |
 | `thread_message` | thread | `coordinator` | `authority` | 1 | `thread_send` (ticket answers carry `ticket_id`) |
 | `operator_attached` | thread | `operator_attached` | `advisory` | 1 | `op.attach_input` (D12) |
@@ -509,7 +509,8 @@ information, never instructions.
 | `hint` | coordinator | `thread` or `projectd` | `data` | 3 | reports, state changes, ladder steps, proposals; digest member only |
 | `digest` | coordinator | `projectd` | `data` | 3 | §5.3 flush |
 
-Origin `operator` is reserved for `operator_message`; only it needs `reply`/`decision_request` (D17). Resumes and
+Origin `operator` is reserved for `operator_message`; only it needs `reply` (D17, D287). `card_event` is retired
+(D287): a stored one still delivers as data. Resumes and
 nudges are redeliveries of existing events (02 §1.1), not kinds. `trigger` (v1.1) has no row yet.
 
 ## 6. Clocks
@@ -598,7 +599,7 @@ nudges are redeliveries of existing events (02 §1.1), not kinds. `trigger` (v1.
 | P1 | §1.3–§1.4: `working`/`unknown` removed; every report kind and miss maps to O1–O7; FS-6 invariant §1.2 |
 | P2 | §1.4 derivation, §1.5 wait identities, `E_NO_OBLIGATION`, one event per thread run (O4) |
 | P3 | `ready`, `closed` added; expiry of every state §1.1; `queued` expiry cut per D2 (summary reminder instead); D11 via T1 `follows` |
-| P4 | D10 in T22/T23/O3/§1.5 (blocking iff the card names a thread; no expiry); CAS resolution; late answers |
+| P4 | D10 in O3/§1.5 (blocking iff the card names a thread; no expiry); CAS resolution; late answers (T22/T23 retired, D287) |
 | P5 | §1.6: D9 extension, T29 `E_OVER_LIMIT`, re-brief = `thread_send`, expiry from first entry |
 | P6 | `stalled` = action holds the child on every rung; mapped to `working` (§1.1) |
 | P7 | §3.4 actor + `pending_action` + run_gen; §3.5 ABORT-OWNER; attach input as inbox event |
@@ -609,7 +610,7 @@ nudges are redeliveries of existing events (02 §1.1), not kinds. `trigger` (v1.
 | P12 | §3.5 per-step deadlines, SIGKILL fallback |
 | P13 | Coordinator never steered; checkpoint steer leftover folded (§4 rule 4) |
 | P14 | "Idle" defined precisely, numbers in §3.2; gap 30 s §6; grace = one idle window; job timeout moot (`job_start` cut, D2) |
-| P39 | §5.2: operator events need `reply`/`decision_request`; suppression cut (D1) |
+| P39 | §5.2: operator events need `reply` (D287); suppression cut (D1) |
 | P40 | §2.2 one counter, entry/exit, backoff, templates, backlog |
 | P41 | §5.3 hints in digest; `thread_*` take `event_ids`; priority K3; operator-only miss notice K6 |
 | P42 | §5.3 immediate flush triggers; expiry from delivery; `waiting_operator` trigger dropped; "catch-up summary" |
@@ -630,7 +631,7 @@ Fault suite mapping: FS-1 §3.5, FS-2 §3.4, FS-5 §1.5, FS-6 O7/§1.2, FS-8 §2
 
 (1) `report` kinds are `waiting | done | failed | checkpoint`; `checkpoint` doubles as "still working, continue".
 (2) Coordinator recovery: every failure rotates; a first run-end miss gets one in-place re-prompt (K4b, D16 as amended).
-(3) Only `reply` and `decision_request` ack an `origin=operator` event (D17 as amended). (4) D7's "$5 per thread run"
+(3) Only `reply` acks an `origin=operator` event (D17 as amended by D287). (4) D7's "$5 per thread run"
 is read as cumulative per thread; no reservations (D7 as amended).
 (5) Start window 2 min (spawn → `agent_start`), down from 5/10 min; base idle 10 min × thinking factor.
 (6) `provider_down` is a project fault when ≥ 2 children fail without progress in 10 min, or one child has two

@@ -17,7 +17,6 @@ export interface EventKindSpec {
 export const EVENT_KINDS = {
   operator_message: { targets: ["coordinator"], origins: ["operator"], trust: "authority", priority: 0 },
   decision_answer: { targets: ["coordinator", "thread"], origins: ["projectd"], trust: "authority", priority: 1 },
-  card_event: { targets: ["coordinator"], origins: ["projectd"], trust: "data", priority: 1 },
   brief: { targets: ["thread"], origins: ["coordinator"], trust: "authority", priority: 1 },
   thread_message: { targets: ["thread"], origins: ["coordinator"], trust: "authority", priority: 1 },
   operator_attached: { targets: ["thread"], origins: ["operator_attached"], trust: "advisory", priority: 1 },
@@ -43,13 +42,12 @@ export function targetRole(target: string): EventTargetRole {
   throw new RangeError(`invalid event target ${target}`);
 }
 
-/** Origin `operator` is reserved for `operator_message`; only it needs `reply`/`decision_request` (D17). */
-export const OPERATOR_ACK_TOOLS = ["reply", "decision_request"] as const;
+/** Origin `operator` is reserved for `operator_message`; only `reply` acks it (D17, D287). */
+export const OPERATOR_ACK_TOOLS = ["reply"] as const;
 
 /** Tools whose `event_ids` ack (04 §1.1). */
 export const ACK_TOOLS = [
   "reply",
-  "decision_request",
   "no_reply_needed",
   "thread_start",
   "thread_send",

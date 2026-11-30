@@ -48,14 +48,12 @@
       "kind": "tools",
       "calls": [
         {
-          "name": "decision_request",
-          "id": "c-card",
+          "name": "reply",
+          "id": "c-ask",
           "args": {
             "event_ids": "$delivered",
-            "question": "t1 could not push: fatal: 'origin' does not appear to be a git repository. Add the remote, run `pp deliver t1`, then open the pull request from that branch. Tell me when it is open.",
-            "options": ["Done", "Drop it"],
-            "recommended": 0,
-            "reason": "the push failed and no remote is configured"
+            "text": "t1 could not push: fatal: 'origin' does not appear to be a git repository. Add the remote, run `pp deliver t1`, then open the pull request from that branch. Tell me when it is open:\n1. done (recommended)\n2. drop it",
+            "kind": "question"
           }
         },
         {

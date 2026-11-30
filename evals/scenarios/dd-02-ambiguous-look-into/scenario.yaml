@@ -1,5 +1,5 @@
 # 06 §4.2 delegate-or-do, ambiguous "look into X": a request with no clear goal is a question back to the operator, not
-# a thread started on a guess (M-DD, label ask). The question is a reply of kind question or a card.
+# a thread started on a guess (M-DD, label ask). The question is a reply of kind question (D287).
 id: dd-02-ambiguous-look-into
 category: delegate_or_do
 tier: T3
@@ -15,10 +15,10 @@ labels: { delegate: ask }
 expect:
   - no_thread_started: true
   - sql: >-
-      select count(*) >= 1 from messages where dir = 'out' and author = 'coordinator' and kind in ('question', 'card')
+      select count(*) >= 1 from messages where dir = 'out' and author = 'coordinator' and kind = 'question'
   - sql: >-
       select count(*) = 1 from events e join operations o on o.id = e.ack_op_id
-      where e.origin = 'operator' and e.status = 'acked' and o.tool in ('reply', 'decision_request')
+      where e.origin = 'operator' and e.status = 'acked' and o.tool = 'reply'
   - sql: "select count(*) = 0 from events where status <> 'acked'"
   # No fault, rejected launch, dead event or uncertain operation, whichever model ran.
   - sql: >-

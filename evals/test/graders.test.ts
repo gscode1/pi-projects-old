@@ -28,9 +28,9 @@ const TRACE: TraceRecord[] = [
   rec("state.thread", { from: "queued", to: "running", cause: null }, { thread_id: "t1" }),
   rec("state.thread", { from: "running", to: "done", cause: null }, { thread_id: "t1" }),
   rec("state.thread", { from: "none", to: "queued", cause: null }, { thread_id: "t2" }),
-  rec("op.decision_request", { status: "done", class: "db", replayed: false }, { op_id: "o2" }),
+  rec("op.projectd_card", { status: "done", class: "db", replayed: false }, { op_id: "o2" }),
   rec("op.projectd_card", { status: "done", class: "db", replayed: false }, { op_id: "o3" }),
-  rec("op.decision_request", { status: "failed", class: "db", replayed: false }, { op_id: "o4" }),
+  rec("op.projectd_card", { status: "failed", class: "db", replayed: false }, { op_id: "o4" }),
   rec("audit.memory_set", { key: "k" }),
   rec("wd.R1", { successor: "resume" }, { thread_id: "t1" }),
   rec("usage", { input_tokens: 10, output_tokens: 5, cache_tokens: 0, cost_micros: 1500, model: "m" }),
@@ -160,7 +160,7 @@ describe("expect graders", () => {
     expect(one({ no_thread_started: true }, artefacts(quiet)).pass).toBe(true);
   });
 
-  it("decision_count: completed coordinator and projectd card operations", () => {
+  it("decision_count: completed projectd card operations (every card is projectd's, D287)", () => {
     expect(one({ decision_count: 2 }).pass).toBe(true);
     expect(one({ decision_count: 0 })).toMatchObject({ pass: false, detail: "2 cards, expected 0" });
     expect(one({ decision_count: { min: 1, max: 2 } }).pass).toBe(true);

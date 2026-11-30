@@ -39,7 +39,6 @@ export function remindCard(env: CardEnv, db: Db, card: CardRow): boolean {
     options: cardOptions(card),
     recommended: card.recommended,
     reason: card.reason,
-    origin: card.origin,
   });
   postOperator(inboxCtx(env, db), {
     kind: "card",
