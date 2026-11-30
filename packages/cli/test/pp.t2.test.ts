@@ -149,17 +149,25 @@ describe("pp init", () => {
     expect((await s.pp(["--quiet", "init", join(s.dir, "x"), ...FAUX_INIT.slice(1)])).code).toBe(2);
   });
 
-  it("refuses an unpriced model without token caps and a non-directory", { timeout: 30_000 }, async () => {
-    const s = sandbox();
-    const r = await s.pp(["init", "--model-map", "pp-faux/faux-1"]);
-    expect(r.code).toBe(2);
-    expect(r.stderr).toContain("--token-cap");
-    expect((await s.pp(["init", join(s.dir, "missing"), "--model-map", "pp-faux/faux-1"])).code).toBe(2);
-    expect((await s.pp(["send", "hi"])).code).toBe(2);
-  });
+  it(
+    "accepts an unpriced model without token caps and says no limit is set (D275); refuses a non-directory",
+    {
+      timeout: 30_000,
+    },
+    async () => {
+      const s = sandbox();
+      const r = await s.pp(["init", "--model-map", "pp-faux/faux-1", "--no-watchdog"]);
+      expect(r.code, r.stderr).toBe(0);
+      expect(r.stderr).toContain("No spending limit is set.");
+      expect(r.stderr).toContain("This model has no price, so dollars read $0; use `cost.project_token_cap`.");
+
+      expect((await s.pp(["init", join(s.dir, "missing"), "--model-map", "pp-faux/faux-1"])).code).toBe(2);
+      expect((await sandbox().pp(["send", "hi"])).code).toBe(2);
+    },
+  );
 
   it(
-    "pp doctor: cost checks; a subscription login warns (exit 8), an unpriced model without caps fails (exit 9)",
+    "pp doctor: cost checks; a subscription login warns (exit 8), no limit at all warns too (D275)",
     {
       timeout: 60_000,
     },
@@ -182,13 +190,14 @@ describe("pp init", () => {
       expect(warn.code).toBe(8);
       expect(warn.stdout).toContain("subscription login");
 
-      // Drop the token caps from the config: the unpriced faux model is now unenforced.
+      // Drop the token caps from the config: no spending limit is set, and the faux model has no price.
       writeFileSync(
         config,
         '[models.default]\ncoordinator = "pp-faux/faux-1"\nreadonly = "pp-faux/faux-1"\ncode = "pp-faux/faux-1"\n',
       );
       const bad = await s.pp(["doctor"]);
-      expect(bad.code).toBe(9);
+      expect(bad.code).toBe(8);
+      expect(bad.stdout).toContain("No spending limit is set.");
       expect(bad.stdout).toContain("has no price");
     },
   );

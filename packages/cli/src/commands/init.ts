@@ -1,5 +1,5 @@
 // `pp init` (04 §5; D77, D115, D178-D181): registers the project in `index.db`, creates the state dir and a
-// `config.toml` holding the model map (and the token caps an unpriced model needs, D7), validates it with projectd's
+// `config.toml` holding the model map (and optional token caps, D275), validates it with projectd's
 // own loader, then runs pi's `pi auth check --provider <p>` (03 §1.3) per provider with the bundled pi. A provider
 // that is not ready is a warning naming `pi auth login <p>`, not a failure: the registration stands and the operator
 // logs in afterwards. It also writes `instructions.md` and a generated ntfy topic, and always warns about the threat model. The watchdog is installed here unless `--no-watchdog` (M9-2).
@@ -24,7 +24,7 @@ import {
 } from "@pp/projectd";
 import { CliError, EXIT, lastValue, parseFlags, usage } from "../args.ts";
 import type { Ctx, Result } from "../context.ts";
-import { generateNtfyTopic, initWarnings, instructionsTemplate } from "../init-files.ts";
+import { generateNtfyTopic, initWarnings, instructionsTemplate, NO_LIMIT_TEXT, UNPRICED_TEXT } from "../init-files.ts";
 import type { Command } from "./command.ts";
 import { installForProject } from "./watchdog.ts";
 
@@ -101,7 +101,11 @@ export function configToml(
     ...ROLES.map((r) => `${r} = ${JSON.stringify(models[r])}`),
   ];
   if (caps !== undefined) {
-    lines.push("", "# Required while a mapped model has no price (D7).", "[cost]");
+    lines.push(
+      "",
+      "# Optional token caps (D275); a model with no price reads $0, so token caps are its only bound.",
+      "[cost]",
+    );
     lines.push(`project_token_cap = ${caps.project}`, `thread_token_cap = ${caps.thread}`);
   }
   if (pushRemote !== undefined) lines.push("", "[workspace]", `push_remote = ${JSON.stringify(pushRemote)}`);
@@ -151,9 +155,6 @@ async function run(ctx: Ctx, argv: readonly string[]): Promise<Result> {
   const capsText = lastValue(p, "--token-cap");
   const caps = capsText === undefined ? undefined : parseTokenCaps(capsText);
   const unpriced = [...new Set(Object.values(models))].filter((m) => !isPriced(PI_CATALOG_PRICES, m));
-  if (unpriced.length > 0 && caps === undefined) {
-    throw usage(`${unpriced.join(", ")} has no price: --token-cap project=N,thread=N is required (D7)`);
-  }
 
   const data = dataRoot(ctx.env);
   const indexDb = statePaths(data, "x").indexDb;
@@ -197,6 +198,8 @@ async function run(ctx: Ctx, argv: readonly string[]): Promise<Result> {
   }
 
   const warnings = initWarnings(vcs);
+  // D275: no cap is the default; --token-cap sets the token dimension, so only a project with neither is told.
+  if (caps === undefined) warnings.push(unpriced.length > 0 ? `${NO_LIMIT_TEXT} ${UNPRICED_TEXT}` : NO_LIMIT_TEXT);
   let skip: ReadonlySet<string> = new Set();
   if (__PP_TEST__) skip = (await import("../testing/faux.ts")).FAUX_PROVIDERS;
   const providers = [...new Set(Object.values(models).map((m) => m.slice(0, m.indexOf("/"))))];

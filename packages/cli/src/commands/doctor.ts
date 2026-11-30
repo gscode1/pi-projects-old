@@ -1,8 +1,8 @@
 // `pp doctor` (04 §5, ro; exit 8 warnings, 9 failures). Never starts projectd: every check reads the machine or
 // `project.db` read-only. The checks are pure functions in `doctor/checks.ts`, the inputs come from `doctor/gather.ts`
-// (every probe injectable), and this file holds what M8-2 added: the cost checks of 01 §7 (D7), a mapped model with no
-// price and no token cap (a failure: the dollar cap would be unenforced) and a subscription login (a warning: dollars
-// are notional, the token caps are the bound).
+// (every probe injectable), and this file holds the cost checks of 01 §7 (D7, D275): no cost cap at all (a warning, the
+// default), a mapped model with no price under a dollar cap and no token cap (a warning: the dollar cap would be
+// unenforced) and a subscription login (a warning: dollars are notional).
 
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -21,6 +21,7 @@ import { EXIT, parseFlags, usage } from "../args.ts";
 import { type Check, runChecks, worstOf } from "../doctor/checks.ts";
 import { gatherInput, type Probes, realProbes } from "../doctor/gather.ts";
 import type { Ctx, Result } from "../context.ts";
+import { NO_LIMIT_TEXT, UNPRICED_TEXT } from "../init-files.ts";
 import { projectOf } from "../session.ts";
 import { defaultRunner } from "../watchdog/service.ts";
 import { piAuthCheck } from "./init.ts";
@@ -61,38 +62,42 @@ export interface CostCheckInput {
   auth: ReadonlyMap<string, string>;
 }
 
-/** The two M8-2 checks as a pure function (the verb only gathers the inputs). */
+/** The cost checks as a pure function (the verb only gathers the inputs). */
 export function costChecks(i: CostCheckInput): Check[] {
   const checks: Check[] = [];
   if (i.config instanceof ConfigError) {
-    const noPrice = i.config.issues.filter((x) => x.reason.includes("has no price"));
-    if (noPrice.length > 0) {
-      checks.push({
-        name: "unpriced_models",
-        status: "fail",
-        detail: `${noPrice[0]?.reason ?? ""}; set cost.project_token_cap and cost.thread_token_cap (pp config set)`,
-      });
-    }
     checks.push({ name: "config", status: "fail", detail: i.config.message });
     return checks;
   }
-  const models = mappedModels(i.config);
+  const config = i.config;
+  const models = mappedModels(config);
   const unpriced = models.filter((m) => !isPriced(i.prices, m));
-  const capped =
-    i.config.get("cost.project_token_cap") !== undefined && i.config.get("cost.thread_token_cap") !== undefined;
+  const isSet = (k: string) => typeof config.get(k) === "number";
+  const tokenCaps = isSet("cost.project_token_cap") && isSet("cost.thread_token_cap");
+  const capped = isSet("cost.project_cap") || isSet("cost.project_token_cap");
+  // D275: no cap in either dimension is the default and is a warning, not a failure.
+  checks.push(
+    capped
+      ? { name: "cost_limit", status: "ok", detail: "a project cost cap is set" }
+      : {
+          name: "cost_limit",
+          status: "warn",
+          detail: unpriced.length > 0 ? `${NO_LIMIT_TEXT} ${UNPRICED_TEXT}` : NO_LIMIT_TEXT,
+        },
+  );
   if (unpriced.length === 0) {
     checks.push({ name: "unpriced_models", status: "ok", detail: "every mapped model has a price" });
-  } else if (!capped) {
+  } else if (isSet("cost.project_cap") && !tokenCaps) {
     checks.push({
       name: "unpriced_models",
-      status: "fail",
-      detail: `${unpriced.join(", ")} has no price and no token caps are set: the dollar cap is not enforced (D7)`,
+      status: "warn",
+      detail: `${unpriced.join(", ")} has no price and no token caps are set: the dollar cap is not enforced (dollars read $0); set cost.project_token_cap and cost.thread_token_cap`,
     });
   } else {
     checks.push({
       name: "unpriced_models",
       status: "ok",
-      detail: `${unpriced.join(", ")} has no price; the token caps enforce the cost cap (dollars read $0)`,
+      detail: `${unpriced.join(", ")} has no price (dollars read $0)${tokenCaps ? "; the token caps enforce the cost cap" : ""}`,
     });
   }
   const subscription = [...new Set(models.map((m) => m.slice(0, m.indexOf("/"))))].filter(
@@ -106,7 +111,7 @@ export function costChecks(i: CostCheckInput): Check[] {
           status: "warn",
           detail:
             `${subscription.join(", ")}: subscription login; the dollars in pp status and the cost cap are notional` +
-            (capped ? "" : ", and no token caps are set"),
+            (tokenCaps ? "" : ", and no token caps are set"),
         },
   );
   // D281: a removed key a config file or settings row still sets is ignored; say so.

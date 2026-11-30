@@ -2,13 +2,13 @@
 // unreachable it reads the same `StatusView` from `project.db` opened read-only and says projectd is not running.
 
 import type { StatusView } from "@pp/protocol";
-import { readStatusReadOnly } from "@pp/projectd";
+import { globalConfigFile, loadConfig, PI_CATALOG_PRICES, readStatusReadOnly, settingsReadOnly } from "@pp/projectd";
 import { parseFlags, usage } from "../args.ts";
 import type { Ctx, Result } from "../context.ts";
-import { readOnlyView } from "../session.ts";
+import { projectOf, readOnlyView } from "../session.ts";
 import type { Command } from "./command.ts";
 
-export function formatStatus(s: StatusView, running: boolean): string[] {
+export function formatStatus(s: StatusView, running: boolean, noCap = false): string[] {
   const threads = Object.entries(s.threads)
     .filter(([, n]) => (n ?? 0) > 0)
     .map(([state, n]) => `${state}=${String(n)}`);
@@ -28,6 +28,8 @@ export function formatStatus(s: StatusView, running: boolean): string[] {
     `unseen       ${s.unseen}`,
     `cost 24h     $${s.cost_24h_usd.toFixed(2)} (reserve $${s.reserve_24h_usd.toFixed(2)})`,
   ];
+  // D275: shown only while no project cap exists in either dimension.
+  if (noCap) lines.push("cap          none (no spending limit; see pp doctor)");
   if (s.push_failing) lines.push("push         failing");
   if (s.uncertain_ops > 0) lines.push(`uncertain    ${s.uncertain_ops} operation(s); see pp doctor`);
   if (s.instructions_unconfirmed !== undefined) {
@@ -59,6 +61,23 @@ const NEVER_STARTED = (id: string): StatusView => ({
   unkillable_runs: 0,
 });
 
+/** True when the effective config has no project cap in dollars or tokens (D275); false when it cannot be loaded. */
+function hasNoCap(ctx: Ctx): boolean {
+  const project = projectOf(ctx);
+  try {
+    const c = loadConfig({
+      globalFile: globalConfigFile(ctx.env),
+      projectFile: project.paths.configToml,
+      settings: settingsReadOnly(project.paths.projectDb),
+      env: ctx.env,
+      prices: PI_CATALOG_PRICES,
+    });
+    return typeof c.get("cost.project_cap") !== "number" && typeof c.get("cost.project_token_cap") !== "number";
+  } catch {
+    return false;
+  }
+}
+
 async function run(ctx: Ctx, argv: readonly string[]): Promise<Result> {
   const p = parseFlags(argv, { bool: ["--unseen"] });
   if (p.positionals.length > 0) throw usage("pp status takes no arguments");
@@ -70,7 +89,8 @@ async function run(ctx: Ctx, argv: readonly string[]): Promise<Result> {
       NEVER_STARTED(project.id),
   );
   if (p.bools.has("--unseen")) return { data: { unseen: status.unseen }, lines: [String(status.unseen)] };
-  return { data: { ...status, running }, lines: formatStatus(status, running) };
+  const noCap = hasNoCap(ctx);
+  return { data: { ...status, running, cap: noCap ? "none" : "set" }, lines: formatStatus(status, running, noCap) };
 }
 
 export const status: Command = {
