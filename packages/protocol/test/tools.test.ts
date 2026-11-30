@@ -1,4 +1,4 @@
-// M3-2: the 19 role-tool schemas, the views and the error-text mapping (04 §1.1-§1.3, 03 §2.3).
+// M3-2: the 18 role-tool schemas, the views and the error-text mapping (04 §1.1-§1.3, 03 §2.3).
 
 import type { TSchema } from "typebox";
 import Value from "typebox/value";
@@ -165,11 +165,7 @@ const EXAMPLES: Record<ToolName, { min: unknown; full: unknown; result: unknown 
     full: { question: "Which branch?", options: ["main", "dev"], context: "c" },
     result: { ticket_id: "tk1", replayed: false },
   },
-  propose_fact: {
-    min: { key: "build/cmd", value: "pnpm check", evidence: "package.json" },
-    full: { key: "build/cmd", value: "pnpm check", evidence: "package.json" },
-    result: { proposal_id: "p1", replayed: false },
-  },
+
   web_fetch: {
     min: { url: "https://example.com/" },
     full: { url: "HTTP://example.com/a", max_bytes: 1 },
@@ -238,7 +234,6 @@ const INVALID: [ToolName, string, unknown][] = [
   ["report", "deliverable outside", { kind: "done", summary: "s", deliverables: { files: ["../x"] } }],
   ["ask_coordinator", "question over 1000", { question: "x".repeat(1001) }],
   ["ask_coordinator", "one option", { question: "q", options: ["a"] }],
-  ["propose_fact", "evidence over 500", { key: "a", value: "v", evidence: "x".repeat(501) }],
   ["web_fetch", "file scheme", { url: "file:///etc/passwd" }],
   ["web_fetch", "url over 2000", { url: `https://x/${"a".repeat(2000)}` }],
   ["web_fetch", "max_bytes 0", { url: "https://x/", max_bytes: 0 }],
@@ -262,8 +257,8 @@ function openObjects(s: TSchema, path = "$"): string[] {
 }
 
 describe("role tools (04 §1.2, 03 §2.3)", () => {
-  it("are the 19 tools of 04 §1.2 (decision_request and decision_close removed, D287)", () => {
-    expect(TOOL_NAMES).toHaveLength(19);
+  it("are the 18 tools of 04 §1.2 (decision_request and decision_close removed, D287)", () => {
+    expect(TOOL_NAMES).toHaveLength(18);
     expect(isToolName("decision_request")).toBe(false);
     expect(isToolName("decision_close")).toBe(false);
   });
@@ -288,19 +283,10 @@ describe("role tools (04 §1.2, 03 §2.3)", () => {
         "wake_me",
       ]),
     );
-    const thread = [
-      "memory_get",
-      "files_list",
-      "files_read",
-      "files_put",
-      "report",
-      "ask_coordinator",
-      "propose_fact",
-      "wake_me",
-    ];
+    const thread = ["memory_get", "files_list", "files_read", "files_put", "report", "ask_coordinator", "wake_me"];
     expect(set(ROLE_TOOLS.code)).toEqual(set(thread));
     expect(set(ROLE_TOOLS.readonly)).toEqual(set([...thread, "web_fetch"]));
-    expect(new Set([...ROLE_TOOLS.coordinator, ...ROLE_TOOLS.readonly, ...ROLE_TOOLS.code]).size).toBe(19);
+    expect(new Set([...ROLE_TOOLS.coordinator, ...ROLE_TOOLS.readonly, ...ROLE_TOOLS.code]).size).toBe(18);
   });
 
   it("terminal tools are reply, no_reply_needed and report", () => {

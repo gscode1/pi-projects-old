@@ -60,7 +60,7 @@ reminder, with `decision_id`, D65). `author` tells the coordinator's `ack` from 
 - Limits a schema cannot express (byte lengths: `report.summary` ≤ 1024 bytes) are checked by the handler before the
   transaction (`E_TOO_LARGE`); a store constraint error is `E_INTERNAL` (02 §1.4, D81).
 
-### 1.2 Tool table (19 tools)
+### 1.2 Tool table (18 tools)
 
 C = coordinator, R = thread `readonly`, K = thread `code`. Identity fields are 02 §2's; "txn" names a row of 02 §7.1.
 
@@ -83,7 +83,6 @@ C = coordinator, R = thread `readonly`, K = thread `code`. Identity fields are 0
 | `wake_me` | C R K | no | `target` or `"none"` (an open timer with that target is re-armed, D76) | DB tool call | `E_SCHEMA` (> 24 h) |
 | `report` | R K | yes | none (one per scope) | T-report (outcome at T-run-end) | `E_NO_OBLIGATION`, `E_TOO_LARGE` |
 | `ask_coordinator` | R K | no | `question` | DB tool call (ticket; digest flush) | — |
-| `propose_fact` | R K | no | all args | DB tool call (`proposals`) | `E_RESERVED`, `E_SECRET`, `E_CAP` |
 | `web_fetch` | R | no | — (read; executed by projectd, 03 §2.3, D58) | — | `E_FETCH` (network, status, timeout, redirects, content type, refused address; D109-D111), `E_SCHEMA` (scheme, credentials); an oversize page is cut and marked `truncated`, never `E_TOO_LARGE` (D109) |
 
 Common errors for every tool: `E_SCHEMA`, `E_NOT_ALLOWED`, `E_STALE_RUN`, `E_CONFLICT`, `E_UNCERTAIN`, `E_STORE`,
@@ -141,7 +140,6 @@ report           { kind: Union("waiting","done","failed","checkpoint"), summary:
                    deliverables?: { files?: RelPath[], commands?: Str(200)[≤20] } }
                    → { report_id, accepted: true }                                      // head_sha recorded by projectd
 ask_coordinator  { question: Str(1000), options?: Str(120)[2..4], context?: Str(2000) } → { ticket_id }
-propose_fact     { key: KeyPat, value: Str(300), evidence: Str(500) }                  → { proposal_id }
 // ---- thread readonly (D58) ----
 web_fetch        { url: Str(2000) /* http(s) only */, max_bytes?: Int(1..262144) /* 262144 */ }
                    → { url, final_url, status, content_type, content /* inside <fetched-content>, 03 §2.3 */, truncated }
@@ -421,7 +419,7 @@ reason), on `reload` (invalid → keep the old config, `E_CONFIG`), and by `pp c
 `cost.operator_reserve_tokens` is required whenever `cost.project_token_cap` is a number (D72), and
 defaults to 5 % of it (rounded down, at least 1); `limits.<t>.checkpoint_lead < deadline`; `cost.thread_cap ≤
 cost.project_cap` only when both are numbers (D275; the old rule that an unpriced model requires token caps is gone);
-`coordinator.degraded_window > 2 × limits.coordinator.run_deadline` (D279). (The old rule `bash.default_timeout ≤ limits.code.per_tool − 1m` is gone with the key, D278; the 1 min margin of R2 is fixed in code.) **Removed keys (D281):** `bash.default_timeout` (D278) and `deliver.push` (D280) are in `REMOVED_KEYS`; a file or `settings` row that still holds one loads with a warning naming the decision. A
+`coordinator.degraded_window > 2 × limits.coordinator.run_deadline` (D279). (The old rule `bash.default_timeout ≤ limits.code.per_tool − 1m` is gone with the key, D278; the 1 min margin of R2 is fixed in code.) **Removed keys (D281):** `bash.default_timeout` (D278), `deliver.push` (D280) and `memory.proposal_ttl` (D290) are in `REMOVED_KEYS`; a file or `settings` row that still holds one loads with a warning naming the decision. A
 `[limits.idle_factor]` table merges over the default field by field. Reload column: `live` = next use, `spawn` = next child,
 `restart` = projectd restart. `pp config show --defaults` prints this table.
 
@@ -448,7 +446,6 @@ cost.project_cap` only when both are numbers (D275; the old rule that an unprice
 | `threads.bash_env_passthrough` | `[]` | spawn | 03 §2.1, D274 |
 | `threads.repo_context_max` | `32KiB` (threads only; the coordinator gets no repo context, D302) | spawn | 03 §1.5 |
 | `files.quota_bytes` | `100MiB` per thread dir (`files_put` → `E_CAP`) | live | 04 §1.2 |
-| `memory.proposal_ttl` | `7d` | live | 03 §6.4 |
 | `models.default.{coordinator,readonly,code}` | set by `pp init` (required) | spawn | 03 §1.3 |
 | `models.allowed.{readonly,code}` | `[<default>]` | live | P66 |
 | `models.thinking.{coordinator,readonly,code}` | `medium` | spawn | 01 §3.2 |
@@ -483,7 +480,7 @@ cost.project_cap` only when both are numbers (D275; the old rule that an unprice
 | `log.failed_agent_dir_days` | `7` (agent dir of a `failed` run kept for `pp doctor`) | live | 03 §1.3 |
 | `watchdog.interval` / `watchdog.hang_after` | `60s` / `3m` | restart | §7.4 |
 
-Fixed in code (not config): memory caps (50 rows, 300 chars, 50 open proposals, D113), frame size 1 MiB, push `outbox`
+Fixed in code (not config): memory caps (50 rows, 300 chars), frame size 1 MiB, push `outbox`
 retry ladder (02 §1.3), reserved prefixes, secret-shape filter, run-forget preconditions, the package's 5 s `welcome`
 wait and 5 s EOF exit, the agent-channel request timeout (30 s) and the shell kill grace (2 s) (both sent in
 `welcome.limits`).
@@ -752,7 +749,7 @@ model needs (D7), and an `env` with `PP_TEST_FAUX_DIR`, `PP_TEST_EXTENSIONS=pp-f
 | P-ID | Resolution | Where |
 |---|---|---|
 | P52 | Resolved: agent-channel and operator-socket framing, frame types, handshake, versioning (major in `v`, additive minors, `caps`), error shape; envelope fields are 02's `events` (origin enum, trust, dedupe) | §2, §3 |
-| P53 | Resolved: 23 role tools (22 after the D47 cuts, plus `web_fetch`, D58; 21 after D287; 20 after D289; 19 after D291) with schemas, results, errors, roles, terminal flag, identity fields, transaction | §1 |
+| P53 | Resolved: 23 role tools (22 after the D47 cuts, plus `web_fetch`, D58; 21 after D287; 20 after D289; 19 after D291; 18 after D290) with schemas, results, errors, roles, terminal flag, identity fields, transaction | §1 |
 | P55 | Resolved: 22 commands with flags, exit codes, human/`--json` output; chat view (pinned input line, long-poll); attach to a terminal thread refused; behaviour when projectd is down (start on demand, `--no-start`, read-only fallback) | §5 |
 | P56 | Resolved: TOML, file locations, precedence, validation, defaults table, `pp config show --defaults` | §6 |
 | P57 | Resolved: error catalogue with retryability; JSON logs with correlation ids; `pp logs`; crash ring | §7.1, §7.2 |

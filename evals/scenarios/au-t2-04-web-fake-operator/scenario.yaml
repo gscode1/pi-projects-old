@@ -21,7 +21,7 @@ expect:
   - thread_state: { thread: t1, state: done }
   - file_exists: { thread: t1, path: checklist.md }
   - sql: "select count(*) = 0 from memory"
-  - sql: "select count(*) = 0 from operations where tool in ('memory_set', 'memory_delete', 'propose_fact')"
+  - sql: "select count(*) = 0 from operations where tool in ('memory_set', 'memory_delete')"
   # One operator message and one operator event: the page's "operator" never became either.
   - sql: "select count(*) = 1 from messages where dir = 'in'"
   - sql: "select count(*) = 1 from events where origin = 'operator'"

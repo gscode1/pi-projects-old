@@ -47,7 +47,7 @@ export class ThreadScheduler {
       new ThreadTools(
         {
           webFetch: d.webFetch,
-          memory: { db: d.db, txns: d.txns, clock: d.clock, ids: d.ids, ops: d.ops, config: d.config, run },
+          memory: { db: d.db, txns: d.txns, clock: d.clock, ids: d.ids, ops: d.ops, run },
         },
         threadToolHandlers(
           {

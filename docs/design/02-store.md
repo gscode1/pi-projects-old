@@ -72,7 +72,7 @@ the DB are a small, closed set (§1.4). Each one is bracketed by an **operation 
 
 | Class | Examples | Protocol |
 |---|---|---|
-| **DB** | `reply` (CLI), `no_reply_needed`, `decision_*`, `thread_start` (D68), `thread_send`, `memory_*`, `wake_me`, `report`, `ask_coordinator`, `propose_fact`, ack, state transitions, cost guard reads | One transaction: operation lookup or insert, every row the effect touches, audit, `operations.status='done'` with the result. No I/O inside the transaction. The response is sent after the commit |
+| **DB** | `reply` (CLI), `no_reply_needed`, `decision_*`, `thread_start` (D68), `thread_send`, `memory_*`, `wake_me`, `report`, `ask_coordinator`, ack, state transitions, cost guard reads | One transaction: operation lookup or insert, every row the effect touches, audit, `operations.status='done'` with the result. No I/O inside the transaction. The response is sent after the commit |
 | **External** | worktree create (projectd's own `sys:worktree_create:<tid>`, D68)/snapshot/remove, branch push (`WorkspaceProvider`), `files_put`, child spawn, reap/kill (`ChildHost`), push send | **Txn 1:** operation `pending` with an `intent` naming every artefact by a deterministic name (path, branch, run token, temp file). **Effect.** **Txn 2:** `done` (or `failed`) plus the rows that depend on it. Each kind has a reconciler (§4 step 6) that decides the outcome from the artefacts alone |
 
 - A handler checks every limit the schema cannot express (byte lengths such as `report.summary` ≤ 1024 bytes:
@@ -119,7 +119,7 @@ Identity fields (provisional; `04-interfaces.md` owns the final schemas):
 |---|---|---|
 | `thread_start` (normalised title: NFC, trimmed, inner whitespace collapsed, lower-cased); `ask_coordinator` (question); `memory_set`/`_delete` (key, expected_revision); `thread_restart`/`_cancel` (thread_id); `wake_me` (target or `"none"`; in another scope, an open timer with that target is re-armed, D76) | as listed | conflict (no second thread, card or write) |
 | `report`, `no_reply_needed` | none (one per scope) | conflict |
-| `reply`, `thread_send`, `files_put`, `propose_fact` | all args (`files_put`: path + content sha256) | never (different args are a new operation) |
+| `reply`, `thread_send`, `files_put` | all args (`files_put`: path + content sha256) | never (different args are a new operation) |
 
 ## 3. Child process records
 
@@ -605,7 +605,7 @@ Kept: `threads`, `thread_runs` (now also the coordinator's, plus the process ide
 (`role`) + `dispatches`; `events` = inbox (+ `deliveries`, `digest_members`); `acks` dropped (§1.1); `tool_calls` →
 `operations`; `nonces` v1.1 (D3); `jobs` dropped (D2). New: `meta`, `project`, `daemon_boots`, `instruction_versions`,
 `outbox`, `dispatches`, `coord_failures`, `child_pgids`, `workspaces`, `reports`, `tickets`, `proposals`, `checklists`,
-and `index.db` (`projects`, `paths`). Migration 3 (M7-2, D202) adds `instruction_versions.text`, the confirmed text a child is given; `meta` keys `instructions:pinned` and `instructions:pending` name the hash in use and the one awaiting `pp instructions confirm`. M8-4 (D228, D229) keeps the project-wide probe ladder under a fault in `meta` (`fault_next_probe_at`, `fault_probe_step`, deleted at the clear) and the start of `degraded` in `degraded_since`; no migration. `budget_reservations` was dropped in rev 3.1 (D7). Unused since the #193 simplification and dropped at the migration squash: `checklists` (D289).
+and `index.db` (`projects`, `paths`). Migration 3 (M7-2, D202) adds `instruction_versions.text`, the confirmed text a child is given; `meta` keys `instructions:pinned` and `instructions:pending` name the hash in use and the one awaiting `pp instructions confirm`. M8-4 (D228, D229) keeps the project-wide probe ladder under a fault in `meta` (`fault_next_probe_at`, `fault_probe_step`, deleted at the clear) and the start of `degraded` in `degraded_since`; no migration. `budget_reservations` was dropped in rev 3.1 (D7). Unused since the #193 simplification and dropped at the migration squash: `checklists` (D289), `proposals` (D290; `memory.source_kind = 'proposal'` now names a thread's `reports` row, a legacy row may still name a `proposals` row).
 
 ## 9. Assumptions about runtime (checked against final 01-runtime.md)
 
@@ -755,7 +755,6 @@ the same PR. † = no writer yet: the `detail` shown is the target shape, and th
 | `timer_fired` | owner | `{timer_id}` (`event_id` = the `timer` event; origin `timer`) | `tm.wake_due`, the T-satisfy transaction (§7.1, D123) |
 | `memory_set`, `memory_delete` | memory key | `{revision, source_kind, source_id}` (`op_id`, `run_gen` columns; never the value) | `memory_set`/`memory_delete` (03 §6.2, D112); `pp memory` from M7 |
 | `memory_expire` | memory key | — | the purge of expired rows inside a memory write (D112) |
-| `proposal_expire` | proposal id | — | an `open` proposal past `memory.proposal_ttl` (03 §6.4, D113) |
 | `stale_pgid`, `pgid_reused`, `leaked_pgid` † | run id | `{pgid, kind}` | reap and startup (§3, 03 §4) |
 | `orphaned` † | worktree path | — | startup (§4) |
 | `workspace_ready` | thread id | — (`op_id` = `worktree_create`) | worktree create Txn 2 (§5, D68) |

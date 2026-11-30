@@ -69,6 +69,10 @@ export const REMOVED_KEYS: Readonly<Record<string, { decision: string; why: stri
     decision: "D278",
     why: "bash has no default timeout; a command is stopped only when it shows no output, no CPU and no process change for bash.stuck_after",
   },
+  "memory.proposal_ttl": {
+    decision: "D290",
+    why: "propose_fact and its proposals are gone; a thread names a fact in its report and the coordinator saves it",
+  },
 };
 
 export const CONFIG_KEYS: Readonly<Record<string, ConfigKey>> = {
@@ -102,7 +106,6 @@ export const CONFIG_KEYS: Readonly<Record<string, ConfigKey>> = {
   "threads.bash_env_passthrough": key(Type.Array(Type.String({ pattern: "^[A-Za-z_][A-Za-z0-9_]*$" })), [], "spawn"),
   "threads.repo_context_max": key(Size, "32KiB", "spawn"),
   "files.quota_bytes": key(Size, "100MiB", "live"),
-  "memory.proposal_ttl": key(Duration, "7d", "live"),
   "models.default.coordinator": key(Model, undefined, "spawn", { required: true }),
   "models.default.readonly": key(Model, undefined, "spawn", { required: true }),
   "models.default.code": key(Model, undefined, "spawn", { required: true }),

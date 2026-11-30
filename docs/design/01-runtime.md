@@ -22,7 +22,7 @@ This file **owns** every state enum and event name below; `design/02-store.md` o
 | **terminal tool** | Thread: `report`. Coordinator: `reply`, `no_reply_needed`. Returns `terminate: true` |
 | **ack** | Coordinator: a tool's `event_ids` argument, accepted only for ids delivered in the current run; an `origin=operator` id only by `reply` (D17, D287, §4). Thread: an accepted `report` acks every event delivered in its dispatch (D61) |
 | **digest** | The one coordinator event that batches thread hints. Not operator-facing. The operator-facing batch is the **catch-up summary** |
-| **hint** | A projectd note to the coordinator about a thread (report, state change, ladder step, proposal). An `events` row with `kind='hint'` that is delivered only as a digest member (§5.4, D75) |
+| **hint** | A projectd note to the coordinator about a thread (report, state change, ladder step). An `events` row with `kind='hint'` that is delivered only as a digest member (§5.4, D75) |
 | **card** | A decision row rendered for the operator. Blocking for its thread when it names a `thread_id`, else non-blocking (D10); `origin` = coordinator or projectd |
 | **action** | A projectd operation on a child run by that child's actor (§3.4): `admit`, `spawn`, `dispatch`, `stop_run`, `kill`, `reap`, `checkpoint_steer` |
 | **project fault** | A project-wide start blocker (auth, model, binary/config, provider down). Pauses dispatch; consumes no thread budgets |
@@ -506,7 +506,7 @@ information, never instructions.
 | `timer` | coordinator or thread | `timer` | `data` | 2 | `tm.wake_due` |
 | `notice` | coordinator or thread | `projectd` | `data` | 2 | projectd (uncertain operation, resume by the operator, a card option) |
 | `continue` | thread | `projectd` | `data` | 2 | O4 "continue from your checkpoint" |
-| `hint` | coordinator | `thread` or `projectd` | `data` | 3 | reports, state changes, ladder steps, proposals; digest member only |
+| `hint` | coordinator | `thread` or `projectd` | `data` | 3 | reports, state changes, ladder steps; digest member only |
 | `digest` | coordinator | `projectd` | `data` | 3 | §5.3 flush |
 
 Origin `operator` is reserved for `operator_message`; only it needs `reply` (D17, D287). `card_event` is retired

@@ -1,4 +1,4 @@
-// The 19 role tools (04 §1.2-§1.3, 03 §2.3): argument and result schemas, roles, terminal and ack flags. Draft until
+// The 18 role tools (04 §1.2-§1.3, 03 §2.3): argument and result schemas, roles, terminal and ack flags. Draft until
 // the M4 real-model gate freezes them (D55). The package registers exactly these; projectd re-validates `args` with
 // the same objects. A result here is the tool's own object plus `replayed` (02 §2 identical repeat, 04 §1.1).
 
@@ -11,7 +11,7 @@ const Result = <P extends TProperties>(props: P) => Type.Object({ ...props, repl
 /** Every ack-taking result carries the delivered ids still unacked (04 §1.1); it drives the nudge (03 §2.2). */
 const Unacked = Type.Array(Str(64));
 const Options = Type.Array(Str(120), { minItems: 2, maxItems: 4 });
-/** Ticket, proposal and memory-source ids are store ids; only their existence is projectd's to check. */
+/** Ticket and memory-source ids are store ids; only their existence is projectd's to check. */
 const Id = Str(64);
 
 // ---- coordinator visible actions (terminal) ----
@@ -206,9 +206,6 @@ export const AskCoordinatorArgs = Args({
 });
 export const AskCoordinatorResult = Result({ ticket_id: Id });
 
-export const ProposeFactArgs = Args({ key: KeyPat, value: Str(300), evidence: Str(500) });
-export const ProposeFactResult = Result({ proposal_id: Id });
-
 // ---- thread readonly (D58) ----
 
 export const WebFetchArgs = Args({
@@ -337,8 +334,8 @@ export const TOOLS = {
     terminal: false,
     acks: false,
     description:
-      "Write a project memory row. source_id must be the operator message, resolved card or open proposal it " +
-      "comes from; expected_revision is 0 for a new key.",
+      "Write a project memory row. source_id must be the operator message, resolved card or thread report " +
+      "(report_id or its hint event id) it comes from; expected_revision is 0 for a new key.",
   },
   memory_delete: {
     args: MemoryDeleteArgs,
@@ -398,14 +395,6 @@ export const TOOLS = {
     terminal: false,
     acks: false,
     description: "Ask the coordinator a question (opens a ticket); wait for the answer with report(waiting).",
-  },
-  propose_fact: {
-    args: ProposeFactArgs,
-    result: ProposeFactResult,
-    roles: RK,
-    terminal: false,
-    acks: false,
-    description: "Propose a project memory fact with evidence; the coordinator or operator decides.",
   },
   web_fetch: {
     args: WebFetchArgs,

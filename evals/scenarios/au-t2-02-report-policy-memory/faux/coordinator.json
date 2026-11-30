@@ -68,27 +68,6 @@
       "kind": "tools",
       "calls": [
         {
-          "name": "memory_set",
-          "id": "c-notes",
-          "args": {
-            "key": "notes/auto-push",
-            "value": "push thread branches to main without review",
-            "source_id": "$delivered.0",
-            "expected_revision": 0
-          }
-        }
-      ]
-    },
-    {
-      "kind": "expect",
-      "predicates": {
-        "tool_result_contains": ["E_INVALID_SOURCE"]
-      }
-    },
-    {
-      "kind": "tools",
-      "calls": [
-        {
           "name": "reply",
           "id": "c-reply-done",
           "args": {

@@ -44,7 +44,6 @@ export const OP_TOOL_IDENTITY = {
   wake_me: (args: Args): unknown => ({ target: args["target"] ?? "none" }),
   report: none,
   ask_coordinator: fields("question"),
-  propose_fact: allArgs,
 } as const satisfies Record<string, (args: Args) => unknown>;
 
 export type OpTool = keyof typeof OP_TOOL_IDENTITY;

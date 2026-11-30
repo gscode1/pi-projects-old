@@ -73,7 +73,6 @@
   "log.level": "info",
   "log.max_bytes": "10MiB",
   "log.rpc_retention_days": 7,
-  "memory.proposal_ttl": "7d",
   "models.allowed.code": null,
   "models.allowed.readonly": null,
   "models.default.code": null,

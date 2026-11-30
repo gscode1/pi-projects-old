@@ -1256,7 +1256,7 @@
     },
     {
       "name": "memory_set",
-      "description": "Write a project memory row. source_id must be the operator message, resolved card or open proposal it comes from; expected_revision is 0 for a new key.",
+      "description": "Write a project memory row. source_id must be the operator message, resolved card or thread report (report_id or its hint event id) it comes from; expected_revision is 0 for a new key.",
       "roles": ["coordinator"],
       "terminal": false,
       "acks": false,
@@ -1710,48 +1710,6 @@
         "required": ["ticket_id", "replayed"],
         "properties": {
           "ticket_id": {
-            "type": "string",
-            "minLength": 1,
-            "maxLength": 64
-          },
-          "replayed": {
-            "type": "boolean"
-          }
-        }
-      }
-    },
-    {
-      "name": "propose_fact",
-      "description": "Propose a project memory fact with evidence; the coordinator or operator decides.",
-      "roles": ["readonly", "code"],
-      "terminal": false,
-      "acks": false,
-      "parameters": {
-        "type": "object",
-        "required": ["key", "value", "evidence"],
-        "properties": {
-          "key": {
-            "type": "string",
-            "pattern": "^[a-z0-9][a-z0-9_./-]{0,63}$"
-          },
-          "value": {
-            "type": "string",
-            "minLength": 1,
-            "maxLength": 300
-          },
-          "evidence": {
-            "type": "string",
-            "minLength": 1,
-            "maxLength": 500
-          }
-        },
-        "additionalProperties": false
-      },
-      "result": {
-        "type": "object",
-        "required": ["proposal_id", "replayed"],
-        "properties": {
-          "proposal_id": {
             "type": "string",
             "minLength": 1,
             "maxLength": 64

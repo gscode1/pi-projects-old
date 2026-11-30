@@ -31,8 +31,8 @@ const T0 = Date.UTC(2026, 10, 29, 12, 3, 30);
 const NOT_TOOLS = new Set(["operator_attached", "base_dirty", "ticket_id"]);
 /** Other roles' tools a prompt may name, and why. */
 const CROSS_ROLE: Partial<Record<ToolRole, readonly ToolName[]>> = {
-  // The coordinator is told what threads ask with and propose with.
-  coordinator: ["ask_coordinator", "propose_fact"],
+  // The coordinator is told what threads ask with.
+  coordinator: ["ask_coordinator"],
 };
 
 function namedTools(text: string): { tools: Set<ToolName>; wildcards: Set<string>; unknown: Set<string> } {
