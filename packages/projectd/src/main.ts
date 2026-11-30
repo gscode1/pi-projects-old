@@ -33,6 +33,7 @@ import { reportRunEnd } from "./thread/report/outcomes.ts";
 import { fireDueTimers } from "./timers/fire.ts";
 import { ThreadScheduler } from "./thread/scheduler.ts";
 import { threadWorkspaceHooks } from "./thread/workspace-hooks.ts";
+import { type AddressPolicy, publicAddressesOnly } from "./webfetch/address.ts";
 import { webFetchLimits } from "./webfetch/handler.ts";
 import { LocalWorkspaceProvider } from "./workspace/local.ts";
 import { worktreesDir } from "./workspace/names.ts";
@@ -66,7 +67,14 @@ import { BUILD, PI_PIN, PKG_VERSION } from "./version.ts";
 export const EXIT = { ok: 0, internal: 70, running: 75, config: 78 } as const;
 
 /** Test hooks that a release build refuses instead of ignoring (04 §8.6, D53). */
-export const TEST_HOOK_ENV = ["PP_CLOCK", "PP_FAULT", "PP_TEST_EXTENSIONS", "PP_TEST_FAUX_DIR", "PP_BOOT_ID"] as const;
+export const TEST_HOOK_ENV = [
+  "PP_CLOCK",
+  "PP_FAULT",
+  "PP_TEST_EXTENSIONS",
+  "PP_TEST_FAUX_DIR",
+  "PP_BOOT_ID",
+  "PP_TEST_FETCH_LOOPBACK",
+] as const;
 
 interface Args {
   project?: string;
@@ -124,6 +132,7 @@ export async function main(argv: readonly string[], env: Env): Promise<number> {
   let clock: Clock = realClock;
   let testTicks: ((tickMs: number) => TickSource) | undefined;
   let testSpawn: TestSpawnHooks | undefined;
+  let fetchPolicy: AddressPolicy | undefined;
   if (__PP_TEST__) {
     const { readTestHooks, TestHookError } = await import("./testing/hooks.ts");
     try {
@@ -135,6 +144,8 @@ export async function main(argv: readonly string[], env: Env): Promise<number> {
         installFaultDriver(new FaultDriver(hooks.faultRules));
       }
       testSpawn = { testExtensions: hooks.testExtensions, fauxDir: hooks.fauxDir };
+      // D110: the policy is a constructor dependency; only this test-build hook widens it, and only to 127.0.0.1.
+      if (hooks.fetchLoopback) fetchPolicy = (a) => a === "127.0.0.1" || publicAddressesOnly(a);
       if (hooks.clockFile !== undefined) {
         const { FileClock } = await import("./testing/clock-file.ts");
         const fileClock = new FileClock(hooks.clockFile, realClock);
@@ -555,7 +566,7 @@ export async function main(argv: readonly string[], env: Env): Promise<number> {
       shells,
       ops,
       attach: attachHub,
-      webFetch: { limits: webFetchLimits(() => config) },
+      webFetch: { limits: webFetchLimits(() => config), ...(fetchPolicy === undefined ? {} : { policy: fetchPolicy }) },
       runEnd: reportRunEnd({
         config,
         onOutbound: () => opsock.notifyOutbound(),

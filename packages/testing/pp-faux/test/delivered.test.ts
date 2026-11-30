@@ -57,3 +57,33 @@ describe("pp-faux $delivered", () => {
     });
   });
 });
+
+describe("pp-faux $message", () => {
+  const withMessages = (...ids: [string, string, string | undefined][]) =>
+    ids
+      .map(
+        ([id, origin, message]) =>
+          `<event id="${id}" kind="k" origin="${origin}" trust="data" at="t"${message === undefined ? "" : ` message="${message}"`}>\nbody\n</event>`,
+      )
+      .join("\n");
+
+  it("reads the operator message ids of the newest delivering prompt (D206)", () => {
+    const c = ctx(withMessages(["E1", "operator", "M1"], ["E2", "projectd", undefined], ["E3", "operator", "M3"]));
+    expect(deliveredEvents(c)).toEqual([
+      { id: "E1", origin: "operator", message: "M1" },
+      { id: "E2", origin: "projectd" },
+      { id: "E3", origin: "operator", message: "M3" },
+    ]);
+    const ev = deliveredEvents(c);
+    expect(resolveDelivered({ a: "$message", b: ["$message.1"], c: "$message.5", d: "say $message" }, ev)).toEqual({
+      a: "M1",
+      b: ["M3"],
+      c: "$message.5",
+      d: "say $message",
+    });
+    // No message id in the prompt: the placeholder stays, so the call fails loudly instead of citing a wrong id.
+    expect(resolveDelivered("$message", deliveredEvents(ctx(withMessages(["E2", "projectd", undefined]))))).toBe(
+      "$message",
+    );
+  });
+});

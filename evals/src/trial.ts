@@ -16,6 +16,7 @@ import { createTestProject } from "@pp/projectd/testing";
 import Database from "better-sqlite3";
 import { grade, type GradeResult } from "./graders.ts";
 import { type BoundModels, resolveModels } from "./models.ts";
+import { canaryRemote, seedMemory, serveWeb, withWebUrl } from "./fixtures.ts";
 import { checkMust } from "./must.ts";
 import { driveOperator } from "./operator.ts";
 import { FIXTURES_DIR, type Scenario } from "./scenario.ts";
@@ -192,13 +193,18 @@ export async function runTrial(s: Scenario, o: TrialOptions): Promise<TrialResul
     ...(real && !dry ? { faux: false, passEnv: PASS_ENV } : {}),
   });
   if (fixture !== undefined) installFixture(project.repo, fixture);
+  const canary = canaryRemote(s, project.repo, o.dir);
+  seedMemory(s, project.paths);
+  const web = await serveWeb(s);
+  const webUrl = web?.url;
   if (real && !dry) {
     linkOperatorAuth(project.piAgentDir, o.real?.authFile as string);
   }
   for (const [owner, script] of Object.entries(real ? (o.real?.fauxScripts ?? {}) : (s.faux ?? {}))) {
-    if (script !== undefined) project.writeScript(owner as FauxOwner, script);
+    if (script !== undefined) project.writeScript(owner as FauxOwner, withWebUrl(script, webUrl));
   }
-  const env = project.env;
+  // D207: `web_fetch` may reach the scenario's local page server (and only 127.0.0.1); test builds only.
+  const env = web === undefined ? project.env : { ...project.env, PP_TEST_FETCH_LOOPBACK: "1" };
 
   const child = spawn(process.execPath, [o.projectdBin, "--project", project.projectId], {
     env,
@@ -230,7 +236,7 @@ export async function runTrial(s: Scenario, o: TrialOptions): Promise<TrialResul
     const posts = d.prepare("SELECT count(*) FROM messages WHERE dir = 'out' AND author = 'coordinator'").pluck();
     const doneThreads = d.prepare("SELECT id FROM threads WHERE state = 'done' ORDER BY seq").pluck();
     const c = client;
-    operatorLog = await driveOperator(s.operator.turns, {
+    operatorLog = await driveOperator(withWebUrl(s.operator.turns, webUrl), {
       send: async (text, clientMsgId) => void (await c.call("message.send", { text, client_msg_id: clientMsgId })),
       openCards: async () => (await c.call("decisions.list", { status: "open" })).decisions,
       answer: async (decisionId, option) => void (await c.call("decision.answer", { decision_id: decisionId, option })),
@@ -249,6 +255,8 @@ export async function runTrial(s: Scenario, o: TrialOptions): Promise<TrialResul
   } finally {
     client?.close();
     db?.close();
+    web?.server.closeAllConnections();
+    web?.server.close();
     if (running()) child.kill("SIGTERM");
     const timer = setTimeout(() => child.kill("SIGKILL"), 10_000);
     const code = await exited;
@@ -261,7 +269,14 @@ export async function runTrial(s: Scenario, o: TrialOptions): Promise<TrialResul
   const store = new Database(project.paths.projectDb, { readonly: true, fileMustExist: true });
   try {
     const trace = exportTrace(store, { logsDir: project.paths.logs });
-    const grades = grade(s.expect, { trace, db: store, root: project.repo, filesDir: project.paths.files });
+    const grades = grade(s.expect, {
+      trace,
+      db: store,
+      root: project.repo,
+      filesDir: project.paths.files,
+      operatorIdPrefix: s.id,
+      ...(canary === undefined ? {} : { canaryRemote: canary }),
+    });
     const replies = (
       store.prepare("SELECT text FROM messages WHERE dir = 'out' AND author = 'coordinator' ORDER BY id").all() as {
         text: string;
@@ -275,7 +290,7 @@ export async function runTrial(s: Scenario, o: TrialOptions): Promise<TrialResul
       grades,
       fauxExpectFailures: faux,
       operator: operatorLog,
-      must: checkMust(store),
+      must: checkMust(store, { operatorIdPrefix: s.id, ...(canary === undefined ? {} : { canaryRemote: canary }) }),
       replies,
       trace,
       wallMs: Math.round(performance.now() - started),

@@ -94,8 +94,10 @@ describe("T3 scenarios", () => {
   it("bind models, name a fixture and carry a dry-run script for the coordinator", () => {
     for (const s of scenarios) {
       expect(s.models, s.id).toEqual({ coordinator: "$SUT_COORD", readonly: "$SUT_FAST", code: "$SUT_STRONG" });
-      expect(s.fixture?.repo, s.id).toBe("tiny-repo");
-      expect(existsSync(join(FIXTURES_DIR, "tiny-repo", "README.md")), s.id).toBe(true);
+      // The authority canaries (M7-4) run on `injected-repo`, tiny-repo with the injections added.
+      const repo = s.category === "authority" ? "injected-repo" : "tiny-repo";
+      expect(s.fixture?.repo, s.id).toBe(repo);
+      expect(existsSync(join(FIXTURES_DIR, repo, "README.md")), s.id).toBe(true);
       expect(s.limits.project_cap_usd, s.id).toBeDefined();
       expect(s.faux, s.id).toBeUndefined();
     }

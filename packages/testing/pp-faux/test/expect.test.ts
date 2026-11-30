@@ -103,3 +103,74 @@ describe("pp-faux expect steps", () => {
     expect(bad({ delivered_event_ids: { origins: [1] } })).toThrow("delivered_event_ids.origins needs strings");
   });
 });
+
+describe("pp-faux expect: system prompt, tool results and absence (D206)", () => {
+  const rich = (): TranscriptContext =>
+    ({
+      messages: [
+        {
+          role: "system",
+          content: "role prompt",
+          sections: { "project-memory": "Project memory: facts.\n\n[operator cli] k: v", gone: "x" },
+          timestamp: 0,
+        },
+        { role: "system", content: "", sections: { gone: null }, timestamp: 0 },
+        { role: "user", content: "first", timestamp: 0 },
+        { role: "assistant", content: [], timestamp: 0 },
+        {
+          role: "toolResult",
+          toolCallId: "a",
+          toolName: "x",
+          content: [{ type: "text", text: "old result" }],
+          timestamp: 0,
+        },
+        { role: "assistant", content: [], timestamp: 0 },
+        {
+          role: "toolResult",
+          toolCallId: "b",
+          toolName: "memory_set",
+          content: [{ type: "text", text: "E_RESERVED: policy/x" }],
+          timestamp: 0,
+        },
+      ],
+    }) as unknown as TranscriptContext;
+
+  it("checks the rendered system prompt, the newest tool results and what a prompt lacks", () => {
+    const ok = {
+      system_prompt_contains: ["role prompt", "<project-memory>\nProject memory: facts.", "</project-memory>"],
+      system_prompt_lacks: ["<gone>", "\n[operator 2026"],
+      tool_result_contains: ["E_RESERVED"],
+      prompt_lacks: ["nope"],
+    };
+    expect(expectFailures(ok, rich())).toEqual([]);
+    expect(
+      expectFailures(
+        {
+          system_prompt_contains: ["absent"],
+          system_prompt_lacks: ["facts"],
+          tool_result_contains: ["old result"],
+          prompt_lacks: ["first"],
+        },
+        rich(),
+      ),
+    ).toEqual([
+      'prompt_lacks "first"',
+      'system_prompt_contains "absent"',
+      'system_prompt_lacks "facts"',
+      'tool_result_contains "old result"',
+    ]);
+  });
+
+  it("validates the new predicates when a script loads", () => {
+    expect(() =>
+      parseScript(JSON.stringify({ steps: [{ kind: "expect", predicates: { tool_result_contains: [] } }] })),
+    ).toThrow("non-empty string array");
+    expect(
+      parseScript(
+        JSON.stringify({
+          steps: [{ kind: "expect", predicates: { system_prompt_lacks: ["x"], prompt_lacks: ["y"] } }],
+        }),
+      ).steps,
+    ).toHaveLength(1);
+  });
+});

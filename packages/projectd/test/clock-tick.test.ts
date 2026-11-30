@@ -59,6 +59,7 @@ describe("PP_CLOCK lines (04 §8.1)", () => {
       clockFile: undefined,
       testExtensions: [],
       fauxDir: undefined,
+      fetchLoopback: false,
     });
     expect(() => readTestHooks({ PP_CLOCK: "real" })).toThrow(TestHookError);
     expect(() => readTestHooks({ PP_TEST_EXTENSIONS: "pp-chaos" })).toThrow(TestHookError);

@@ -636,8 +636,10 @@ carries the stable ids of §7.2; `pp eval` writes `eval_run_id`, `scenario_id`, 
   script from `getAgentDir()` when it loads and advances the cursor as each provider call starts (so a step that hung
   or wedged the child is consumed), so a respawn, resume or rotation continues the script where the dead child
   stopped. The copy and link are `stageFauxScript` in `@pp/faux/placement`, which the test build's spawn path (`prepareSpawn` in `projectd/src/host/spawn-spec.ts`, under `if (__PP_TEST__)`) calls; the owner is `coordinator` or `t<thread seq>`. `expect(...)` steps are a declarative JSON predicate
-  DSL (`prompt_contains`, `prompt_lists_completed_calls`, `delivered_event_ids`), never JS functions (`expectPrompt`
-  in `@pp/faux/script`; semantics D127).
+  DSL (`prompt_contains`, `prompt_lacks`, `prompt_lists_completed_calls`, `delivered_event_ids`, `system_prompt_contains`,
+  `system_prompt_lacks`, `tool_result_contains`), never JS functions (`expectPrompt` in `@pp/faux/script`; semantics D127, D206).
+  Tool-call args may use `$delivered`, `$delivered:operator`, `$delivered:other`, `$delivered.<n>` (event ids) and `$message`, `$message.<n>`
+  (operator message ids, for `memory_set`'s `source_id`) in place of ids a live projectd assigns (D206).
 - **Fault points (D78; the only definition: 02 §10 and 06 §2.2 cite this).** `PP_FAULT=<op>:<boundary>[@<n>][:<action>]`,
   comma-separated. `<op>` = an 02 §7.1 row kind (`dispatch`, `reply`, `thread_start`, `worktree_create`, `admit`,
   `shell_start`, `report`, `run_end`, `reap`, `files_put`, `push_send`, `snapshot`, `branch_push`, `decision`,
@@ -652,6 +654,8 @@ carries the stable ids of §7.2; `pp eval` writes `eval_run_id`, `scenario_id`, 
   A release projectd exits 78 when `PP_FAULT` or `PP_BOOT_ID` is set (D142).
 - **`PP_BOOT_ID=<str>`** (test builds) overrides the boot-id helper, so T2 can simulate a reboot for FS-7 and S17
   with `LocalChildHost`.
+- **`PP_TEST_FETCH_LOOPBACK=1`** (test builds) lets `web_fetch` also connect to 127.0.0.1, so an eval scenario serves its
+  page locally (D207); the address policy stays a constructor dependency (D110) and a release projectd exits 78 when it is set.
 
 ### 8.3 Trace export (R-E3)
 
@@ -692,12 +696,12 @@ model needs (D7), and an `env` with `PP_TEST_FAUX_DIR`, `PP_TEST_EXTENSIONS=pp-f
 ### 8.6 Test hooks are impossible in a release install
 
 - One compile-time constant `__PP_TEST__`, set by the bundler (`esbuild --define:__PP_TEST__=false` for release).
-  Every hook (`PP_CLOCK` file driver, `PP_FAULT`, `PP_TEST_EXTENSIONS`, `PP_TEST_FAUX_DIR`, `PP_BOOT_ID`, `pp eval`) lives under
+  Every hook (`PP_CLOCK` file driver, `PP_FAULT`, `PP_TEST_EXTENSIONS`, `PP_TEST_FAUX_DIR`, `PP_BOOT_ID`, `PP_TEST_FETCH_LOOPBACK`, `pp eval`) lives under
   `src/testing/**` and is imported only inside `if (__PP_TEST__)`, so dead-code elimination removes it from the
   release bundle. Nothing is gated on an env var alone.
 - The published package is built only by the release job; `src/`, `testing/`, `pp-faux`, `pp-chaos` are not in
   `files`. The release build reports `build: "release"` in `hello`, `welcome`, `projectd --build-info` and `pp doctor`.
-- In release, projectd still checks for `PP_CLOCK`, `PP_FAULT`, `PP_TEST_EXTENSIONS`, `PP_TEST_FAUX_DIR`, `PP_BOOT_ID`
+- In release, projectd still checks for `PP_CLOCK`, `PP_FAULT`, `PP_TEST_EXTENSIONS`, `PP_TEST_FAUX_DIR`, `PP_BOOT_ID`, `PP_TEST_FETCH_LOOPBACK`
   in its env and exits 78
   (`E_CONFIG` "test hook set in a release build") instead of silently ignoring them.
 - **Proof, run on the packed tarball in CI (release blocker):** (1) the file list from `npm pack --dry-run` contains no

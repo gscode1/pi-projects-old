@@ -17,6 +17,8 @@ export interface TestHooks {
   testExtensions: string[];
   /** `PP_TEST_FAUX_DIR`: one pp-faux script per owner, staged into each agent dir before spawn (D78). */
   fauxDir: string | undefined;
+  /** `PP_TEST_FETCH_LOOPBACK=1`: `web_fetch` may also connect to 127.0.0.1, so an eval serves its page locally (D207). */
+  fetchLoopback: boolean;
 }
 
 export class TestHookError extends Error {
@@ -64,5 +66,14 @@ export function readTestHooks(env: Readonly<Record<string, string | undefined>>)
     if (e instanceof FaultSpecError) throw new TestHookError(e.message);
     throw e;
   }
-  return { bootId: nonEmpty(env["PP_BOOT_ID"]), clockFile, testExtensions, fauxDir, faultRules };
+  const loopback = nonEmpty(env["PP_TEST_FETCH_LOOPBACK"]);
+  if (loopback !== undefined && loopback !== "1") throw new TestHookError("PP_TEST_FETCH_LOOPBACK must be 1");
+  return {
+    bootId: nonEmpty(env["PP_BOOT_ID"]),
+    clockFile,
+    testExtensions,
+    fauxDir,
+    faultRules,
+    fetchLoopback: loopback === "1",
+  };
 }

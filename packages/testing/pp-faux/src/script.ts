@@ -31,14 +31,23 @@ export type Step =
  * An `expect(...)` step's declarative predicate set (06 §2.1, 04 §8.2), checked against the provider call that reaches
  * it; every key given must hold. "The prompt" is the newest user message, the one projectd sent last.
  * - `prompt_contains`: each string occurs in the prompt.
+ * - `prompt_lacks` (D206): none of the strings occurs in the prompt.
  * - `prompt_lists_completed_calls`: each op id or tool call id occurs in the prompt (a resume or redelivery prompt
  *   lists what was already done, 01 §3.5, 02 §2).
  * - `delivered_event_ids`: the `<event id=…>` blocks of the newest delivering prompt: their number, their origins in
  *   order, or their exact ids.
+ * - `system_prompt_contains` / `system_prompt_lacks` (D206): the system prompt as the model gets it (the system
+ *   messages and their named sections, each rendered `<name>…</name>`): every string occurs / none occurs.
+ * - `tool_result_contains` (D206): each string occurs in the tool results that answer the newest assistant message
+ *   (what the model just got back from its previous calls), e.g. an `E_RESERVED` refusal.
  */
 export type ExpectPredicates = {
   prompt_contains?: string[];
   prompt_lists_completed_calls?: string[];
+  prompt_lacks?: string[];
+  system_prompt_contains?: string[];
+  system_prompt_lacks?: string[];
+  tool_result_contains?: string[];
   delivered_event_ids?: { count?: number; origins?: string[]; equals?: string[] };
 };
 
@@ -160,6 +169,10 @@ function checkExpect(p: unknown, at: string): void {
     switch (k) {
       case "prompt_contains":
       case "prompt_lists_completed_calls":
+      case "prompt_lacks":
+      case "system_prompt_contains":
+      case "system_prompt_lacks":
+      case "tool_result_contains":
         if (!isStrings(v) || v.length === 0) throw new Error(`${at}: ${k} needs a non-empty string array`);
         break;
       case "delivered_event_ids":
