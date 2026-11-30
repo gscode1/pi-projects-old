@@ -10,7 +10,7 @@
 // seam (`RunEndPolicy`, M4-4). The watchdog rungs R2-R8, in-place resumes, `stop_run` steps 2-3 and startup
 // recovery are M5 (D97).
 
-import { existsSync, readFileSync } from "node:fs";
+import { type InstructionsEnv, pinnedInstructions } from "../instructions/pin.ts";
 import { parseDuration, type Payload, TOOLS } from "@pp/protocol";
 import type { AttachHub } from "../attach/hub.ts";
 import { createProjectdCard } from "../cards/create.ts";
@@ -277,6 +277,12 @@ export class ThreadActor {
   }
 
   /** A run's tool calls are fenced off (`E_STALE_RUN`) once projectd owns the child or an action is stopping it. */
+  /** The pinned `instructions.md` (D202): a change on disk is observed here and stays unused until confirmed. */
+  private instructionsEnv(): InstructionsEnv {
+    const { db, txns, clock, ids, config, onOutbound } = this.d;
+    return { db, txns, clock, ids, push: config.boolean("channels.ntfy.enabled"), onOutbound };
+  }
+
   private toolRun(child: Child): Run | undefined {
     return child.owned || this.action !== undefined ? undefined : this.run;
   }
@@ -405,7 +411,7 @@ export class ThreadActor {
       run_gen: runGen,
       limits,
       sections: welcomeSections(a.type, {
-        instructions: existsSync(paths.instructions) ? readFileSync(paths.instructions, "utf8") : "",
+        instructions: pinnedInstructions(this.instructionsEnv(), paths.instructions).text,
         memory: loadMemory(db),
         repoContext: readRepoContext(a.cwd, a.cwd, config.sizeBytes("threads.repo_context_max")),
         nowMs: clock.wallMs(),

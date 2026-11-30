@@ -30,6 +30,11 @@ export function formatStatus(s: StatusView, running: boolean): string[] {
   ];
   if (s.push_failing) lines.push("push         failing");
   if (s.uncertain_ops > 0) lines.push(`uncertain    ${s.uncertain_ops} operation(s); see pp doctor`);
+  if (s.instructions_unconfirmed !== undefined) {
+    lines.push(
+      `instructions unconfirmed change ${s.instructions_unconfirmed.slice(0, 12)}; run pp instructions show, then confirm`,
+    );
+  }
   if (s.unkillable_runs > 0) lines.push(`unkillable   ${s.unkillable_runs} run(s)`);
   return lines;
 }
@@ -55,7 +60,9 @@ async function run(ctx: Ctx, argv: readonly string[]): Promise<Result> {
   const { value: status, running } = await readOnlyView(
     ctx,
     (client) => client.call("status", {}),
-    (project) => readStatusReadOnly(project.paths.projectDb, project.id) ?? NEVER_STARTED(project.id),
+    (project) =>
+      readStatusReadOnly(project.paths.projectDb, project.id, undefined, project.paths.instructions) ??
+      NEVER_STARTED(project.id),
   );
   if (p.bools.has("--unseen")) return { data: { unseen: status.unseen }, lines: [String(status.unseen)] };
   return { data: { ...status, running }, lines: formatStatus(status, running) };

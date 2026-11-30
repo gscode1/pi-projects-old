@@ -4,6 +4,7 @@
 import type Database from "better-sqlite3";
 import projectV1 from "../../migrations/0001-init.sql?raw";
 import projectV2 from "../../migrations/0002-actor.sql?raw";
+import projectV3 from "../../migrations/0003-instructions.sql?raw";
 import indexV1 from "../../migrations/index/0001-init.sql?raw";
 
 export interface Migration {
@@ -17,6 +18,7 @@ export interface Migration {
 export const PROJECT_MIGRATIONS: readonly Migration[] = [
   { version: 1, name: "init", sql: projectV1 },
   { version: 2, name: "actor", sql: projectV2 },
+  { version: 3, name: "instructions", sql: projectV3 },
 ];
 
 /** index.db (02 §6.1 registry), versioned the same way. */

@@ -7,6 +7,7 @@ import { addConfigMethods } from "./config.ts";
 import { addDeliverMethods } from "./deliver.ts";
 import type { EnvSource } from "./env.ts";
 import { addLogsMethod } from "./logs.ts";
+import { addInstructionsMethods } from "./instructions.ts";
 import { addMemoryMethods } from "./memory.ts";
 import { addOpResolveMethod } from "./op-resolve.ts";
 import { addRunMethods } from "./runs.ts";
@@ -18,6 +19,7 @@ export function addOperatorVerbMethods(table: MethodTable, source: EnvSource): M
   addDeliverMethods(table, source);
   addRunMethods(table, source);
   addOpResolveMethod(table, source);
+  addInstructionsMethods(table, source);
   addConfigMethods(table, source);
   addLogsMethod(table, source);
   addTraceMethod(table, source);

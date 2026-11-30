@@ -35,3 +35,4 @@ export * from "./opverbs/index.ts";
 export * from "./store/layout.ts";
 export * from "./startup.ts";
 export * from "./version.ts";
+export * from "./instructions/pin.ts";

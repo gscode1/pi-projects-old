@@ -164,5 +164,7 @@ export const StatusView = Type.Object({
   push_failing: Type.Boolean(),
   uncertain_ops: Count,
   unkillable_runs: Count,
+  /** Hash of an `instructions.md` change that is not in use until `pp instructions confirm` (D202); absent when none. */
+  instructions_unconfirmed: Type.Optional(Str(64)),
 });
 export type StatusView = Static<typeof StatusView>;

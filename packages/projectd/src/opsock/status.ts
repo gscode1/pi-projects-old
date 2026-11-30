@@ -4,11 +4,17 @@
 import type { StatusView } from "@pp/protocol";
 import Database from "better-sqlite3";
 import { type Clock, realClock } from "../clock/index.ts";
+import { unconfirmedInstructions } from "../instructions/pin.ts";
 import type { MethodDeps } from "./methods.ts";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
-export function readStatus(deps: Pick<MethodDeps, "db" | "clock" | "projectId" | "safeActive">): StatusView {
+export function readStatus(
+  deps: Pick<MethodDeps, "db" | "clock" | "projectId" | "safeActive"> & {
+    /** `instructions.md`: compared with the pinned hash too, so an edit projectd has not observed yet shows (D204). */
+    instructionsPath?: string;
+  },
+): StatusView {
   const { db, clock, projectId } = deps;
   return db.transaction((): StatusView => {
     const count = (sql: string, ...args: unknown[]): number => (db.prepare(sql).get(...args) as { n: number }).n;
@@ -44,6 +50,7 @@ export function readStatus(deps: Pick<MethodDeps, "db" | "clock" | "projectId" |
       safe: project?.safe === 1 || deps.safeActive?.() === true,
     };
     if (project?.fault_class != null) mode.fault_class = project.fault_class;
+    const unconfirmed = unconfirmedInstructions(db, deps.instructionsPath);
     return {
       project_id: projectId,
       mode,
@@ -60,6 +67,7 @@ export function readStatus(deps: Pick<MethodDeps, "db" | "clock" | "projectId" |
         ) > 0,
       uncertain_ops: count("SELECT count(*) AS n FROM operations WHERE status = 'uncertain'"),
       unkillable_runs: count("SELECT count(*) AS n FROM thread_runs WHERE proc_status = 'unkillable'"),
+      ...(unconfirmed === null ? {} : { instructions_unconfirmed: unconfirmed }),
     };
   })();
 }
@@ -72,6 +80,7 @@ export function readStatusReadOnly(
   projectDb: string,
   projectId: string,
   clock: Clock = realClock,
+  instructionsPath?: string,
 ): StatusView | undefined {
   let db: Database.Database;
   try {
@@ -80,7 +89,7 @@ export function readStatusReadOnly(
     return undefined;
   }
   try {
-    return readStatus({ db, clock, projectId });
+    return readStatus({ db, clock, projectId, ...(instructionsPath === undefined ? {} : { instructionsPath }) });
   } finally {
     db.close();
   }

@@ -601,7 +601,7 @@ Kept: `threads`, `thread_runs` (now also the coordinator's, plus the process ide
 (`role`) + `dispatches`; `events` = inbox (+ `deliveries`, `digest_members`); `acks` dropped (§1.1); `tool_calls` →
 `operations`; `nonces` v1.1 (D3); `jobs` dropped (D2). New: `meta`, `project`, `daemon_boots`, `instruction_versions`,
 `outbox`, `dispatches`, `coord_failures`, `child_pgids`, `workspaces`, `reports`, `tickets`, `proposals`, `checklists`,
-and `index.db` (`projects`, `paths`). `budget_reservations` was dropped in rev 3.1 (D7).
+and `index.db` (`projects`, `paths`). Migration 3 (M7-2, D202) adds `instruction_versions.text`, the confirmed text a child is given; `meta` keys `instructions:pinned` and `instructions:pending` name the hash in use and the one awaiting `pp instructions confirm`. `budget_reservations` was dropped in rev 3.1 (D7).
 
 ## 9. Assumptions about runtime (checked against final 01-runtime.md)
 
@@ -733,6 +733,9 @@ the same PR. † = no writer yet: the `detail` shown is the target shape, and th
 | `project_row` | — | `{project_id, root}` | first start of a registered project: the `project` row from the `index.db` registry (D93) |
 | `card_created` | thread id, or the card id for a non-blocking card | `{decision_id, blocking, tickets}` (`op_id` = `decision_request` or `projectd_card`; actor `coordinator` or `projectd`) | card created (§7.1, D65, D119) |
 | `card_answered` | thread id, or the card id | `{decision_id, option, action, message_id}`; a T20 resolution has `option: null`, `action: ticket_answer` (actor `coordinator`, D125) | T-decision winner (§7.1, 01 T19, T20, D66) |
+| `instructions_pinned` | the hash | `{hash, basis: first_seen}` (actor `projectd`) | the first `instructions.md` projectd sees is pinned without a confirm (D202) |
+| `instructions_changed` | the new hash | `{hash, pinned_hash}` (actor `projectd`) | a hash that is not the pinned one is seen for the first time; the operator gets a notice (D204) |
+| `instructions_confirmed` | the new hash | `{hash, previous_hash, message_id}` (actor `operator`, origin `cli`; `message_id` is the `kind='command'` row) | `pp instructions confirm` (`instructions.confirm`, D203) |
 | `card_reminded` | thread id, or the card id | `{decision_id, step}` (actor `projectd`) | a reminder post of an open card (`waits.reminders`, D190) |
 | `report_accepted` | thread id | `{report_id, kind, dispatch_id}` (`op_id`, `run_gen` columns) | T-report (§7.1, 01 T8, D122) |
 | `ticket_opened` | thread id | `{ticket_id}` (`op_id`, `run_gen` columns) | `ask_coordinator` (01 §1.5, D122) |

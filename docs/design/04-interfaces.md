@@ -167,7 +167,8 @@ MessageView    { message_id, dir: "in"|"out", author: "operator"|"coordinator"|"
 DecisionView   { decision_id, thread_id?, origin, question, options /* ≤ 5: a T18 card adds cancel, D119 */, recommended, reason, status, answer?,
                  resolved_by?, ticket_ids: string[], created_at }
 StatusView     { project_id, mode: { coord_mode, capped, safe, fault_class? }, coordinator: CoordState, threads: { [state]: number },
-                 open_cards, unseen, cost_24h_usd, reserve_24h_usd, push_failing, uncertain_ops, unkillable_runs }
+                 open_cards, unseen, cost_24h_usd, reserve_24h_usd, push_failing, uncertain_ops, unkillable_runs,
+                 instructions_unconfirmed? }
 ```
 
 `KeyPat = ^[a-z0-9][a-z0-9_./-]{0,63}$`. `RelPath` is relative, NFC, no `..`, no leading `/`, ≤ 200 chars; it resolves
@@ -240,7 +241,7 @@ authoritative; a remote host would add partition handling, D24).
 
 | Method | Params | Result | Gate |
 |---|---|---|---|
-| `status` | `{}` | `StatusView` (§1.3): project mode/state, coordinator state, threads by state, open cards, unseen count, cost 24 h, faults, failing push, `uncertain` ops, unkillable runs | — |
+| `status` | `{}` | `StatusView` (§1.3): project mode/state, coordinator state, threads by state, open cards, unseen count, cost 24 h, faults, failing push, `uncertain` ops, unkillable runs, an unconfirmed `instructions.md` change (D204) | — |
 | `message.send` | `{text ≤ 8000, client_msg_id}` | `{message_id, event_id, duplicate}`; stored as `messages(channel='cli', external_id=client_msg_id)` (02 §1.1 dedupe) | ancestry |
 | `replies.pull` | `{cursor?, limit? ≤ 200 (100), wait_ms? ≤ 25000 (0), mark_seen? (false)}` | `{items: MessageView[], cursor, unseen}` | ancestry (D90) |
 | `threads.list` / `thread.get` | `{states?, limit? ≤ 1000 (100)}` / `{thread_id, reports? ≤ 20 (3)}` | `{threads: ThreadView[]}` / `{thread: ThreadView, reports: ReportView[], obligations: ObligationView[], workspace: WorkspaceView}` | — |
@@ -249,7 +250,7 @@ authoritative; a remote host would add partition handling, D24).
 | `attach.input` | `{thread_id, text ≤ 8000}` | `{event_id, thread_state}` (`op.attach_input`, D12, D188); terminal thread → `E_STATE` | ancestry |
 | `decisions.list` / `decision.answer` | `{status?}` / `{decision_id, option: 0..4, text?}` (`text` for a re-brief or answer-by-text option, 01 §1.6) | `{decisions: DecisionView[]}` / `{status: resolved \| already_resolved \| cancelled, note}` ("already answered at T" etc., D121) | answer: ancestry |
 | `memory.get` / `.set` / `.delete` | `{keys?}` / `{key, value, expected_revision, expires_at?}` / `{key, expected_revision}` | `{rows: {key, value, provenance, revision, expires_at?}[]}` / `{key, revision}` / `{key, deleted}` (D198: the role tools' write path, `source_kind=operator_cli`; `E_SECRET`, `E_CAP`, `E_STALE_REVISION`) | set/delete: ancestry (any key; reserved prefixes only here, D3) |
-| `instructions.show` / `.confirm` | `{}` / `{hash}` | text + hashes / `{confirmed_at}` (`messages(kind='command')` row referenced by `instruction_versions`) | confirm: ancestry |
+| `instructions.show` / `.confirm` | `{}` / `{hash}` | `{hash, text, pinned_hash, pinned_text, pending_hash, versions}` / `{hash, confirmed_at, changed}` (`messages(kind='command')` row referenced by `instruction_versions`; audit `instructions_confirmed`; hash prefix ≥ 8; stale → `E_CONFLICT`; D202-D205) | confirm: ancestry |
 | `config.get` / `.set` / `.reload` | `{key?, defaults?}` / `{key, value, expected_revision}` / `{}` | `{entries: {key, value, source, reload, revision}[]}` / `{key, revision, reload}` / `{changed: string[], reload}` (`reload` = the strictest class among the keys, D196; invalid → `E_CONFIG`, old config kept) | set, reload: ancestry |
 | `op.resolve` | `{op_id, outcome: "done"\|"not_done"}` | `{status}` (02 §1.5) | ancestry |
 | `run.forget` | `{run_id, reason, dry_run?}` | `{run_id, run_state: "ended", thread_id?}`; a dry run answers `run_state: "ending", dry_run: true` and changes nothing (D40, D194, §5) | ancestry (`pp` checks with a dry run, then confirms interactively, D32) |
@@ -353,7 +354,7 @@ Grammar: `pp [global flags] <command> [args]`. Global flags: `--project <id|path
 | `pp thread` | `show <t> \| cancel <t> \| close <t> [--delete-branch] \| restart <t>` | `<t>` is `t3` or `3`; `restart` per T26, `failed` threads only (D195) |
 | `pp decide` | `[<card> <option>] [--text <t>]` | no args: list open cards; option = index, label or unique label prefix, card = id or unique prefix (D191); `--text` carries the re-brief text of a projectd card (01 §1.6, D66); never prompts (headless over `ssh` without `-t`); a call that loses the race prints the note and exits 5 (D192) |
 | `pp memory` | `get [<key>…] \| list \| set <key> <value> [--expires <dur>] \| delete <key>` | `expected_revision` fetched and sent by `pp`; never prompts, so `ssh host pp memory set …` works headless; the only path to reserved prefixes (D198-D200) |
-| `pp instructions` | `show \| edit \| confirm` | `edit` opens `$EDITOR` on a temp copy, then writes and confirms |
+| `pp instructions` | `show \| edit \| confirm [<hash>]` | `edit` opens `$EDITOR` on a temp copy, then writes and confirms; `confirm` needs no TTY and pins the pending hash (D205) |
 | `pp deliver` | `<thread> [--remote <r>] [--yes]` | D39, D194: prints the diff stat of `pp/<id>-<slug>` against its base, warns "snapshot skipped: N uncommitted files not included" when the cap skipped it, and asks before a plain push of a `done` code thread, or a `closed` one whose branch exists (the question is asked without a TTY too; `--yes` skips it; declined or no answer → exit 1 `E_DECLINED`); scope `sys:deliver:<tid>:<sha>`; already pushed at this sha → says so and asks nothing; the only retry path for a failed push (Fable FB25) |
 | `pp run forget` | `<run> --reason <text> [--yes]` | D40, D194: only `run_state=ending` + `proc_status=unkillable` (checked by a dry run before asking); asks to confirm (D32 as reversed; `--yes` skips); one txn: `run_state='ended'` (slot), audit `run_forget`; `child_pgids` rows stay `unkillable` for `pp doctor` |
 | `pp op resolve` | `<op> --done \| --not-done` | 02 §1.5 |
