@@ -38,3 +38,5 @@ export { processStartMs } from "./os/proc.ts";
 export { touchHeartbeat } from "./heartbeat.ts";
 export * from "./version.ts";
 export * from "./instructions/pin.ts";
+export * from "./observe/doctor-store.ts";
+export * from "./observe/stats.ts";
