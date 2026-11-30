@@ -1,7 +1,8 @@
 // `thread_start` (01 T1, 02 §7.1 `thread_start`, D68, D11, D52): the workspace is inspected before the transaction
 // (reads only: base sha and the dirty-base warning, D27/D100), then one transaction inserts the thread `queued`, its
-// brief, its `workspaces` row and, for a worktree, the `sys:worktree_create:<tid>` operation `pending`, and acks. The
-// tool returns at once; projectd adds the worktree afterwards (T31 `active`, or T30 `failed` + post + hint).
+// brief (with a follow-up's parent facts, D301), its `workspaces` row and, for a worktree, the
+// `sys:worktree_create:<tid>` operation `pending`, and acks. The tool returns at once; projectd adds the worktree
+// afterwards (T31 `active`, or T30 `failed` + post + hint).
 // Guards: model in `models.allowed.<type>`, `follows` is `done`/`failed`, fewer than `threads.starts_per_24h` starts in
 // the rolling 24 h (else `E_OVER_LIMIT` and one operator post per full window, D118).
 
@@ -14,6 +15,7 @@ import { digestOf } from "../../ops/canonical.ts";
 import { identityOf } from "../../ops/identity.ts";
 import type { Db } from "../../store/db.ts";
 import { markAdmissible } from "../../store/txn.ts";
+import { type BriefPayload, parentFacts } from "../../thread/brief.ts";
 import { getThread } from "../../thread/state.ts";
 import { auditStateChange } from "../../trace/schema.ts";
 import { workspaceRow } from "../../workspace/rows.ts";
@@ -194,7 +196,13 @@ export function threadStartHandler(env: ThreadToolsEnv) {
             dispatchId: run.dispatchId,
             outcomes: args.outcomes,
           });
-          enqueueEvent(ctx, { kind: "brief", target: `t${seq}`, payload: { text: args.brief } });
+          // D300/D301: the payload also carries what the pinned `brief` and `parent-thread` sections render.
+          const brief: BriefPayload = {
+            text: args.brief,
+            ...(args.outcomes === undefined ? {} : { outcomes: args.outcomes }),
+            ...(parent === undefined ? {} : { parent: parentFacts(db, parent.id) }),
+          };
+          enqueueEvent(ctx, { kind: "brief", target: `t${seq}`, payload: brief });
           env.workspace.register(db, threadId, plan);
           // D11: the parent's branch holds everything; its worktree is superseded and removed.
           if (parent !== undefined) {

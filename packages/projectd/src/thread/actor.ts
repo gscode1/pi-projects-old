@@ -79,6 +79,7 @@ import { writeRunStamp } from "../trace/stamp.ts";
 import { ChildSignals } from "../rpc/signals.ts";
 import { recordTurnUsage } from "../trace/usage.ts";
 import type { Admitted } from "./admission.ts";
+import { threadBriefSections } from "./brief.ts";
 import { renderThreadPrompt } from "./prompt.ts";
 import type { RunEndDecision, RunEndPolicy } from "./run-end.ts";
 import { getThread, setRunState, transitionThread } from "./state.ts";
@@ -441,6 +442,7 @@ export class ThreadActor {
           instructionsPending: pinned.pending_hash,
           memory: loadMemory(db),
           repoContext: readRepoContext(a.cwd, a.cwd, config.sizeBytes("threads.repo_context_max")),
+          ...threadBriefSections(db, a.threadId),
           nowMs: clock.wallMs(),
           capabilities: caps,
         }),

@@ -112,6 +112,8 @@ no_reply_needed  { event_ids: Ids, reason: Str(200) }  /* no origin=operator ids
 thread_start     { event_ids?: Ids, title: Title, type: Union("readonly","code"), brief: Str(8000),
                    model?: string, follows?: Tid, base?: Str(200),
                    outcomes?: Str(300)[1..10] /* the operator's stated outcomes, in their words: the request's items (D273) */ }
+                   /* brief + outcomes are pinned in the thread's `<brief>` section; with follows, the parent's brief,
+                      last report and state of record in `<parent-thread>` (D300, D301) */
                    → { thread_id, state: "queued", unacked, workspace: { kind: "worktree"|"shared"|"none",
                        status: "creating"|"active" /* worktree: created by projectd after the call, D68 */, branch?,
                        base_sha?, base_dirty: boolean, dirty_count: number, includes_uncommitted: false } }  // D27
@@ -192,7 +194,9 @@ provenance (`<file-content thread=… path=…>`, untrusted-data label, PRD F6);
      factory runs).
   2. projectd checks it (03 §1.6 check 2: major mismatch, `pkg_version` or `pi_version` mismatch, or `build` ≠
      projectd's build → `launch_rejected`, 01 T4) and replies `evt welcome{proto, role, thread_type, run_id, run_gen,
-     limits, sections: {role_prompt, project_instructions, project_memory, repo_context, capabilities?}, tool_names}`. The package
+     limits, sections: {role_prompt, project_instructions, project_memory, repo_context, capabilities?, brief?,
+     parent_thread?}, tool_names}` (`repo_context` is empty for the coordinator, D302; `brief` and `parent_thread` are a
+     thread's, D300/D301). The package
      waits 5 s for it (fixed; 03 §2).
   3. The package registers the tools in `tool_names` and, from its `session_start` handler, sends `evt ready{
      active_tools, tools: [{name, source}]}` (03 §1.6 checks 3-4). Only a valid `ready` lets projectd dispatch
@@ -446,7 +450,7 @@ cost.project_cap` only when both are numbers (D275; the old rule that an unprice
 | `threads.starts_per_24h` | `"none"` (a count sets a rolling window; first refusal per window posts to the operator) | live | 01 T1, D52, D276 |
 | `threads.ssh_agent` | `true` | spawn | D34, D274 |
 | `threads.bash_env_passthrough` | `[]` | spawn | 03 §2.1, D274 |
-| `threads.repo_context_max` | `32KiB` | spawn | 03 §1.5 |
+| `threads.repo_context_max` | `32KiB` (threads only; the coordinator gets no repo context, D302) | spawn | 03 §1.5 |
 | `files.quota_bytes` | `100MiB` per thread dir (`files_put` → `E_CAP`) | live | 04 §1.2 |
 | `memory.proposal_ttl` | `7d` | live | 03 §6.4 |
 | `models.default.{coordinator,readonly,code}` | set by `pp init` (required) | spawn | 03 §1.3 |
