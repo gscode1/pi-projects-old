@@ -386,7 +386,7 @@ describe("operator extension: chat mode (D129)", () => {
     const r = await rig({ p1: f });
     expect(r.status["pp"]).toBeUndefined();
     await r.pp("on");
-    expect(r.status["pp"]).toBe("pp chat: p1");
+    expect(r.status["pp"]).toBe("pp chat: p1 · connecting");
     expect(r.pi.notes()[0]).toMatch(/chat mode on.*\/model.*!cmd.*compaction/);
     await r.pp("off");
     expect(r.status["pp"]).toBeUndefined();
@@ -441,7 +441,7 @@ describe("operator extension: chat mode (D129)", () => {
       },
     );
     await none.pp("on");
-    expect(none.status["pp"]).toBe("pp chat: (no project)");
+    expect(none.status["pp"]).toBe("pp chat: (no project) · disconnected");
     expect(await none.input("no project")).toEqual({ action: "handled" });
     expect(none.pi.notes().some((n) => /^error: not sent: E_NOT_IN_PROJECT/.test(n))).toBe(true);
   });
@@ -486,11 +486,11 @@ describe("operator extension: chat mode (D129)", () => {
     });
     (pi.handlers.get("session_start") as (e: unknown, c: unknown) => void)({}, ctx);
     onTestFinished(() => (pi.handlers.get("session_shutdown") as (e: unknown, c: unknown) => void)({}, ctx));
-    expect(status["pp"]).toBe("pp chat: p1");
+    expect(status["pp"]).toBe("pp chat: p1 · connecting");
     const input = pi.handlers.get("input") as (e: unknown, c: unknown) => Promise<unknown>;
     const cmd = (n: string, a: string) => pi.commands.get(n)?.(a, ctx);
     await cmd("pp", "off");
-    expect(status["pp"]).toBe("pp chat: p1");
+    expect(status["pp"]).toBe("pp chat: p1 · connecting");
     expect(pi.notes().at(-1)).toMatch(/^error: pp chat always sends to the coordinator and cannot be turned off/);
     expect(await input({ text: "a typed line", source: "interactive" }, ctx)).toEqual({ action: "handled" });
     await cmd("pp", "a slash command line");
@@ -615,13 +615,11 @@ describe("operator extension: footer counts and /pp threads (D271)", () => {
     const t = await threadsFixture({ active: 0, cards: 0 });
     const r = await rig({ p1: t.f });
     await r.pp("on");
-    await eventually(() => expect(r.status["pp"]).toBe("pp chat: p1"));
+    await eventually(() => expect(r.status["pp"]).toBe("pp chat: p1 · coord idle"));
     t.st.active = 2;
-    await r.pp("");
-    await eventually(() => expect(r.status["pp"]).toBe("pp chat: p1 · 2 active"));
     t.st.cards = 1;
-    await r.pp("");
-    await eventually(() => expect(r.status["pp"]).toBe("pp chat: p1 · 2 active · 1 needs you"));
+    // No replies or commands are needed for an activity refresh.
+    await eventually(() => expect(r.status["pp"]).toBe("pp chat: p1 · 1 needs you · coord idle · 2 running"), 7_000);
     await r.pp("off");
     await r.pp("");
     await eventually(() => expect(r.status["pp"]).toBe("pp: 2 active · 1 needs you"));
@@ -697,14 +695,16 @@ describe("operator extension: the pp chat footer (D272)", () => {
     const t = await threadsFixture({ active: 2, cards: 1, model: "anthropic/claude-x" });
     const r = await rig({ p1: t.f }, { chat: true });
     expect(r.ui.footers).toBe(1);
-    expect(r.ui.footerText()).toBe(" p1");
+    expect(r.ui.footerText()).toBe(" pp chat: p1 · connecting");
     await eventually(() =>
-      expect(r.ui.footerText()).toBe(" p1 · coordinator anthropic/claude-x · 2 active · 1 needs you"),
+      expect(r.ui.footerText()).toBe(" pp chat: p1 · 1 needs you · coord idle · 2 running · model anthropic/claude-x"),
     );
     t.st.active = 0;
     t.st.cards = 0;
-    await r.pp("");
-    await eventually(() => expect(r.ui.footerText()).toBe(" p1 · coordinator anthropic/claude-x"));
+    await eventually(
+      () => expect(r.ui.footerText()).toBe(" pp chat: p1 · coord idle · model anthropic/claude-x"),
+      7_000,
+    );
   });
 
   it("/pp on in a normal pi leaves pi's footer alone", async () => {

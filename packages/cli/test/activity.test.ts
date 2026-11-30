@@ -42,6 +42,7 @@ describe("activity footer presentation", () => {
     expect(a).toEqual({
       freshness: "fresh",
       coordinator: "streaming",
+      model: undefined,
       running: 3,
       queued: 3,
       waiting: 3,

@@ -7,6 +7,7 @@ export type Activity =
   | {
       freshness: "fresh";
       coordinator: StatusView["coordinator"];
+      model: string | undefined;
       running: number;
       queued: number;
       waiting: number;
@@ -21,6 +22,7 @@ export function activityFromStatus(status: StatusView): Activity {
   return {
     freshness: "fresh",
     coordinator: status.coordinator,
+    model: status.coordinator_model,
     running: t.running ?? 0,
     queued: (t.queued ?? 0) + (t.ready ?? 0),
     waiting: (t.waiting_timer ?? 0) + (t.waiting_coordinator ?? 0),
@@ -47,6 +49,8 @@ export function formatActivity(project: string, activity: Activity, width: numbe
     if (activity.running) parts.push(`${activity.running} running`);
     if (activity.queued) parts.push(`${activity.queued} queued`);
     if (activity.waiting) parts.push(`${activity.waiting} waiting`);
+    // eslint-disable-next-line no-control-regex -- model names are untrusted terminal text
+    if (activity.model) parts.push(`model ${activity.model.replace(/[\x00-\x1f\x7f-\x9f]/g, "")}`);
   }
   return truncateToWidth(parts.join(" · "), width);
 }
