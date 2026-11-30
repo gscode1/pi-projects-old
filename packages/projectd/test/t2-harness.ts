@@ -20,6 +20,7 @@ import { tempDir } from "./helpers.ts";
 
 export interface T2Child {
   project: TestProject;
+  runId: string;
   res: SpawnResult;
   backend: RpcBackend;
   signals: ChildSignals;
@@ -34,7 +35,13 @@ let runSeq = 0;
 const exempt = new Set<string>([...ROLE_TOOLS.coordinator, ...ROLE_TOOLS.readonly, ...ROLE_TOOLS.code]);
 
 /** A `code` thread `t1` with `script`, in a fresh test project (or `project`, for a respawn). */
-export async function startChild(script: Script | undefined, opts: { project?: TestProject } = {}): Promise<T2Child> {
+export async function startChild(
+  script: Script | undefined,
+  opts: {
+    project?: TestProject;
+    /** `<provider>/<id>`; default pp-faux's (a test that brings its own `models.json`). */ model?: string;
+  } = {},
+): Promise<T2Child> {
   const project = opts.project ?? createTestProject(tempDir("pp-t2-"));
   if (script !== undefined) project.writeScript("t1", script);
   const pkg = join(project.dir, "pkg.mjs");
@@ -51,7 +58,7 @@ export async function startChild(script: Script | undefined, opts: { project?: T
       paths: project.paths,
       piAgentDir: project.piAgentDir,
       ppPackage: pkg,
-      model: FAUX_MODEL,
+      model: opts.model ?? FAUX_MODEL,
       processEnv: project.env,
       auth: { authSource: "auth.json" },
     },
@@ -86,6 +93,7 @@ export async function startChild(script: Script | undefined, opts: { project?: T
   onTestFinished(kill);
   return {
     project,
+    runId,
     res,
     backend,
     signals,

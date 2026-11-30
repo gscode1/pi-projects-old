@@ -9,6 +9,7 @@
   },
   "dependencies": {
     "@pp/cli": "workspace:*",
+    "@pp/chaos": "workspace:*",
     "@pp/faux": "workspace:*",
     "@pp/projectd": "workspace:*",
     "better-sqlite3": "13.2.0",

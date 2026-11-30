@@ -75,6 +75,7 @@ export const TEST_HOOK_ENV = [
   "PP_FAULT",
   "PP_TEST_EXTENSIONS",
   "PP_TEST_FAUX_DIR",
+  "PP_TEST_CHAOS_DIR",
   "PP_BOOT_ID",
   "PP_TEST_FETCH_LOOPBACK",
 ] as const;
@@ -146,7 +147,7 @@ export async function main(argv: readonly string[], env: Env): Promise<number> {
         const { FaultDriver } = await import("./fault/driver.ts");
         installFaultDriver(new FaultDriver(hooks.faultRules));
       }
-      testSpawn = { testExtensions: hooks.testExtensions, fauxDir: hooks.fauxDir };
+      testSpawn = { testExtensions: hooks.testExtensions, fauxDir: hooks.fauxDir, chaosDir: hooks.chaosDir };
       // D110: the policy is a constructor dependency; only this test-build hook widens it, and only to 127.0.0.1.
       if (hooks.fetchLoopback) fetchPolicy = (a) => a === "127.0.0.1" || publicAddressesOnly(a);
       if (hooks.clockFile !== undefined) {

@@ -43,26 +43,31 @@ describe("PP_CLOCK lines (04 §8.1)", () => {
     expect(() => parseClockLine('{"mono_ms":1}', 30_000)).toThrow(ClockFileError);
   });
 
-  it("test hooks parse PP_CLOCK, PP_TEST_EXTENSIONS and PP_TEST_FAUX_DIR", () => {
+  it("test hooks parse PP_CLOCK, PP_TEST_EXTENSIONS, PP_TEST_FAUX_DIR and PP_TEST_CHAOS_DIR", () => {
     const h = readTestHooks({
       PP_CLOCK: "file:/tmp/c.jsonl",
-      PP_TEST_EXTENSIONS: "pp-faux, /abs/ext.ts",
+      PP_TEST_EXTENSIONS: "pp-faux, /abs/ext.ts, pp-chaos",
       PP_TEST_FAUX_DIR: "/tmp/faux",
+      PP_TEST_CHAOS_DIR: "/tmp/chaos",
     });
     expect(h.clockFile).toBe("/tmp/c.jsonl");
     expect(h.testExtensions[0]).toMatch(/pp-faux\/src\/index\.ts$/);
     expect(h.testExtensions[1]).toBe("/abs/ext.ts");
+    expect(h.testExtensions[2]).toMatch(/pp-chaos\/src\/index\.ts$/);
     expect(h.fauxDir).toBe("/tmp/faux");
+    expect(h.chaosDir).toBe("/tmp/chaos");
     expect(readTestHooks({})).toEqual({
       bootId: undefined,
       faultRules: [],
       clockFile: undefined,
       testExtensions: [],
       fauxDir: undefined,
+      chaosDir: undefined,
       fetchLoopback: false,
     });
     expect(() => readTestHooks({ PP_CLOCK: "real" })).toThrow(TestHookError);
-    expect(() => readTestHooks({ PP_TEST_EXTENSIONS: "pp-chaos" })).toThrow(TestHookError);
+    expect(() => readTestHooks({ PP_TEST_EXTENSIONS: "pp-nope" })).toThrow(TestHookError);
+    expect(() => readTestHooks({ PP_TEST_CHAOS_DIR: "rel/dir" })).toThrow(TestHookError);
     expect(() => readTestHooks({ PP_TEST_FAUX_DIR: "rel/dir" })).toThrow(TestHookError);
   });
 });

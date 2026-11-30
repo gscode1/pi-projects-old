@@ -37,6 +37,8 @@ export interface SpawnInput {
 export interface TestSpawnHooks {
   testExtensions: readonly string[];
   fauxDir: string | undefined;
+  /** `PP_TEST_CHAOS_DIR`: one pp-chaos plan per owner (D232). */
+  chaosDir?: string | undefined;
 }
 
 export function sessionDirOf(i: Pick<SpawnInput, "role" | "threadId" | "coordinatorGen" | "paths">): string {
@@ -59,10 +61,14 @@ export async function prepareSpawn(i: SpawnInput, test?: TestSpawnHooks): Promis
   if (__PP_TEST__) {
     if (test !== undefined) {
       testExtensions = test.testExtensions;
+      const owner = i.role === "coordinator" ? "coordinator" : (`t${i.threadSeq ?? 0}` as const);
       if (test.fauxDir !== undefined) {
         const { stageFauxScript } = await import("@pp/faux/placement");
-        const owner = i.role === "coordinator" ? "coordinator" : (`t${i.threadSeq ?? 0}` as const);
         stageFauxScript({ fauxDir: test.fauxDir, stateDir: i.paths.stateDir, owner, agentDir });
+      }
+      if (test.chaosDir !== undefined) {
+        const { stageChaosPlan } = await import("@pp/chaos/placement");
+        stageChaosPlan({ chaosDir: test.chaosDir, stateDir: i.paths.stateDir, owner, agentDir });
       }
     }
   }

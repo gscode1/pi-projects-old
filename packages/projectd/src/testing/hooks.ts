@@ -17,6 +17,8 @@ export interface TestHooks {
   testExtensions: string[];
   /** `PP_TEST_FAUX_DIR`: one pp-faux script per owner, staged into each agent dir before spawn (D78). */
   fauxDir: string | undefined;
+  /** `PP_TEST_CHAOS_DIR`: one pp-chaos plan per owner, staged into each agent dir before spawn (D232). */
+  chaosDir: string | undefined;
   /** `PP_TEST_FETCH_LOOPBACK=1`: `web_fetch` may also connect to 127.0.0.1, so an eval serves its page locally (D207). */
   fetchLoopback: boolean;
 }
@@ -31,6 +33,7 @@ export class TestHookError extends Error {
 /** Extensions a test build knows by name; anything else must be an absolute path (a test fixture). */
 const KNOWN_EXTENSIONS: Record<string, () => string> = {
   "pp-faux": () => fileURLToPath(import.meta.resolve("@pp/faux")),
+  "pp-chaos": () => fileURLToPath(import.meta.resolve("@pp/chaos")),
 };
 
 function nonEmpty(v: string | undefined): string | undefined {
@@ -55,10 +58,14 @@ export function readTestHooks(env: Readonly<Record<string, string | undefined>>)
       const known = KNOWN_EXTENSIONS[name];
       if (known !== undefined) return known();
       if (isAbsolute(name)) return name;
-      throw new TestHookError(`PP_TEST_EXTENSIONS: unknown extension ${JSON.stringify(name)} (pp-faux or a path)`);
+      throw new TestHookError(
+        `PP_TEST_EXTENSIONS: unknown extension ${JSON.stringify(name)} (pp-faux, pp-chaos or a path)`,
+      );
     });
   const fauxDir = nonEmpty(env["PP_TEST_FAUX_DIR"]);
   if (fauxDir !== undefined && !isAbsolute(fauxDir)) throw new TestHookError("PP_TEST_FAUX_DIR must be absolute");
+  const chaosDir = nonEmpty(env["PP_TEST_CHAOS_DIR"]);
+  if (chaosDir !== undefined && !isAbsolute(chaosDir)) throw new TestHookError("PP_TEST_CHAOS_DIR must be absolute");
   let faultRules: FaultRule[];
   try {
     faultRules = parseFaultSpec(env["PP_FAULT"] ?? "");
@@ -73,6 +80,7 @@ export function readTestHooks(env: Readonly<Record<string, string | undefined>>)
     clockFile,
     testExtensions,
     fauxDir,
+    chaosDir,
     faultRules,
     fetchLoopback: loopback === "1",
   };
