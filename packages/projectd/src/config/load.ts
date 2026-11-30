@@ -289,8 +289,4 @@ function crossField(values: ReadonlyMap<string, ConfigValue>, issues: ConfigIssu
   if (!(ms("coordinator.degraded_window") > 2 * ms("limits.coordinator.run_deadline"))) {
     add("coordinator.degraded_window", "must be greater than 2 × limits.coordinator.run_deadline");
   }
-  // Only `code` threads run bash (03 §2.3), so the bound is the code per-tool limit minus a minute (D44).
-  if (ms("bash.default_timeout") > ms("limits.code.per_tool") - 60_000) {
-    add("bash.default_timeout", "must be at most limits.code.per_tool − 1m");
-  }
 }

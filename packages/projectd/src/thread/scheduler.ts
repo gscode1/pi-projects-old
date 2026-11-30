@@ -12,6 +12,7 @@ import { admissionLimits, admitNext } from "./admission.ts";
 import type { Operations } from "../ops/operations.ts";
 import type { WebFetchDeps } from "../webfetch/fetch.ts";
 import { ActiveTime } from "../watchdog/active.ts";
+import { stuckLimits } from "../watchdog/limits.ts";
 import { ThreadActor, type ThreadActorDeps } from "./actor.ts";
 import { threadToolHandlers } from "./handlers.ts";
 import { ThreadTools } from "./tools.ts";
@@ -76,10 +77,22 @@ export class ThreadScheduler {
    * live actor's rungs, then admission.
    */
   tick(): void {
-    this.d.shells.poll().catch((err: unknown) => this.d.log.error("shells.poll_failed", {}, err));
+    this.d.shells
+      .poll()
+      .then(() => this.stopStuckShells())
+      .catch((err: unknown) => this.d.log.error("shells.poll_failed", {}, err));
     this.active.tick();
     for (const a of this.actors.values()) a.tick();
     this.kick();
+  }
+
+  /** D278: one `sampleGroups` call for every open bash shell; each shell found quiet is stopped by its actor. */
+  private async stopStuckShells(): Promise<void> {
+    const { stuck, error } = await this.d.shells.detectStuck(stuckLimits(this.d.config));
+    if (error !== undefined) this.d.log.warn("shells.sample_failed", {}, error);
+    for (const s of stuck) {
+      for (const a of this.actors.values()) if (a.runId === s.runId && !a.ended) void a.stopShell(s.pgid, s.quietS);
+    }
   }
 
   /** `int.gap` (01 §6): every live actor opens its grace window. */

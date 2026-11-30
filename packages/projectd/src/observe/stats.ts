@@ -171,7 +171,7 @@ export function computeStats(db: Database.Database, since: number, until: number
   const rungs: Record<string, number> = {};
   for (const r of db
     .prepare(
-      `SELECT substr(action, 4) AS rung, count(*) AS n FROM audit WHERE action LIKE 'wd.%' AND at >= ? AND at < ? GROUP BY action ORDER BY action`,
+      `SELECT substr(action, 4) AS rung, count(*) AS n FROM audit WHERE action LIKE 'wd.%' AND action <> 'wd.shell_stuck' AND at >= ? AND at < ? GROUP BY action ORDER BY action`,
     )
     .all(...w) as { rung: string; n: number }[]) {
     rungs[r.rung] = r.n;

@@ -65,6 +65,10 @@ export const REMOVED_KEYS: Readonly<Record<string, { decision: string; why: stri
     decision: "D280",
     why: "projectd no longer pushes on done; the thread that was asked pushes, or the operator runs `pp deliver <thread>`",
   },
+  "bash.default_timeout": {
+    decision: "D278",
+    why: "bash has no default timeout; a command is stopped only when it shows no output, no CPU and no process change for bash.stuck_after",
+  },
 };
 
 export const CONFIG_KEYS: Readonly<Record<string, ConfigKey>> = {
@@ -176,18 +180,6 @@ export const CONFIG_KEYS: Readonly<Record<string, ConfigKey>> = {
   "log.failed_agent_dir_days": key(Count(1), 7, "live"),
   "watchdog.interval": key(Duration, "60s", "restart"),
   "watchdog.hang_after": key(Duration, "3m", "restart"),
-};
-
-/**
- * Keys that were removed (D281). A project file, a global file or a `settings` row that still carries one loads with a
- * warning that names the decision (never exit 78); `pp doctor` lists them and `pp config set` refuses them. Drop an
- * entry one release after it was added.
- */
-export const REMOVED_KEYS: Readonly<Record<string, { decision: string; why: string }>> = {
-  "bash.default_timeout": {
-    decision: "D278",
-    why: "bash has no default timeout; a command is stopped only when it shows no output, no CPU and no process change for bash.stuck_after",
-  },
 };
 
 const UNIT_MS: Record<string, number> = { ms: 1, s: 1000, m: 60_000, h: 3_600_000, d: 86_400_000 };

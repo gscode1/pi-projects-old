@@ -222,3 +222,75 @@ export function commandOf(pid: number): string | undefined {
     return undefined;
   }
 }
+
+/** What the stuck detector reads of one process group (D278): its members and their summed CPU time. */
+export interface GroupSample {
+  /** Ascending, zombies excluded. */
+  pids: number[];
+  /** user + system CPU of the members, in ms. Children already reaped are not included. */
+  cpuMs: number;
+}
+
+/**
+ * `ps -o time` to ms: `[[dd-]hh:]mm:ss[.cc]`. macOS prints `m:ss.cc`, procps `[dd-]hh:mm:ss`. Undefined when it is
+ * neither, which fails the whole sample (a wrong CPU figure would read as quiet).
+ */
+export function parsePsTime(text: string): number | undefined {
+  const m = /^(?:(\d+)-)?(?:(\d+):)?(\d+):(\d+)(?:\.(\d+))?$/.exec(text.trim());
+  if (m === null) return undefined;
+  const [, d, h, min, sec, frac] = m;
+  const seconds = Number(d ?? 0) * 86400 + Number(h ?? 0) * 3600 + Number(min) * 60 + Number(sec);
+  const fraction = frac === undefined ? 0 : Number(`0.${frac}`);
+  return Math.round((seconds + fraction) * 1000);
+}
+
+/**
+ * One pass over the process table for every shell group at once (D278: one call per tick). Linux reads
+ * `/proc/<pid>/stat` (pgrp, utime, stime at CLK_TCK); macOS runs one `ps -A -o pid=,pgid=,time=`. Throws when the table
+ * cannot be read or a row cannot be parsed: the caller treats that as "not quiet".
+ */
+export function sampleProcessGroups(pgids: readonly number[]): Map<number, GroupSample> {
+  const want = new Set(pgids);
+  const out = new Map<number, GroupSample>();
+  const add = (pgid: number, pid: number, cpuMs: number) => {
+    if (!want.has(pgid)) return;
+    const g = out.get(pgid) ?? { pids: [], cpuMs: 0 };
+    g.pids.push(pid);
+    g.cpuMs += cpuMs;
+    out.set(pgid, g);
+  };
+  if (process.platform === "linux") {
+    const tick = 1000 / linuxClockTicks();
+    for (const name of readdirSync("/proc")) {
+      if (!/^\d+$/.test(name)) continue;
+      let stat: string;
+      try {
+        stat = readFileSync(`/proc/${name}/stat`, "utf8");
+      } catch {
+        continue; // exited since the listing
+      }
+      const rest = stat.slice(stat.lastIndexOf(")") + 2).split(" ");
+      const pgrp = Number(rest[2]);
+      const ticks = Number(rest[11]) + Number(rest[12]);
+      if (!Number.isFinite(pgrp) || !Number.isFinite(ticks)) throw new Error(`cannot parse /proc/${name}/stat`);
+      if (rest[0] === "Z" || rest[0] === "X") continue;
+      add(pgrp, Number(name), Math.round(ticks * tick));
+    }
+  } else {
+    const text = execFileSync("ps", ["-A", "-o", "pid=,pgid=,stat=,time="], {
+      encoding: "utf8",
+      maxBuffer: 64 * 1024 * 1024,
+      env: { ...process.env, LC_ALL: "C" },
+    });
+    for (const line of text.split("\n")) {
+      if (line.trim() === "") continue;
+      const m = /^\s*(\d+)\s+(\d+)\s+(\S+)\s+(\S+)\s*$/.exec(line);
+      const cpu = m === null ? undefined : parsePsTime(m[4] ?? "");
+      if (m === null || cpu === undefined) throw new Error(`cannot parse ps row ${JSON.stringify(line)}`);
+      if ((m[3] ?? "").startsWith("Z")) continue;
+      add(Number(m[2]), Number(m[1]), cpu);
+    }
+  }
+  for (const g of out.values()) g.pids.sort((a, b) => a - b);
+  return out;
+}
