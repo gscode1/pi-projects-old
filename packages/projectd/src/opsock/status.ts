@@ -11,7 +11,7 @@ import type { MethodDeps } from "./methods.ts";
 const DAY_MS = 24 * 60 * 60 * 1000;
 
 export function readStatus(
-  deps: Pick<MethodDeps, "db" | "clock" | "projectId" | "safeActive"> & {
+  deps: Pick<MethodDeps, "db" | "clock" | "projectId" | "safeActive" | "coordinatorModel"> & {
     /** `instructions.md`: compared with the pinned hash too, so an edit projectd has not observed yet shows (D204). */
     instructionsPath?: string;
   },
@@ -57,6 +57,7 @@ export function readStatus(
       project_id: projectId,
       mode,
       coordinator: project?.coord_state ?? "down",
+      ...(deps.coordinatorModel === undefined ? {} : { coordinator_model: deps.coordinatorModel() }),
       threads,
       open_cards: count("SELECT count(*) AS n FROM decisions WHERE status = 'open'"),
       unseen: count("SELECT count(*) AS n FROM messages WHERE dir = 'out' AND seen_at IS NULL"),

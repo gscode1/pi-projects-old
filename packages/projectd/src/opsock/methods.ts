@@ -19,6 +19,8 @@ export interface MethodDeps {
   safeActive?: () => boolean;
   /** `catch_up.silence` in ms (live config, 04 §6); unset: no catch-up summary (D214). */
   catchUpSilenceMs?: () => number;
+  /** `models.default.coordinator`, shown by the `pp chat` footer (D272). */
+  coordinatorModel?: () => string;
 }
 
 export interface MethodContext {
