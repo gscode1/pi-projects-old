@@ -192,10 +192,9 @@ Behind `WorkspaceProvider` (D24), semantics in [02 §5](design/02-store.md):
 - On every terminal state projectd snapshot-commits the worktree, capped at 1000 files and 50 MiB (over the cap: no
   commit, a notice). Branches are never deleted automatically.
 - **No auto-push (D39).** A `done` code thread leaves a local `pp/*` branch. projectd pushes it (plain push, never
-  force, from its own environment) only on `pp deliver <thread>`, which shows the diff stat and asks first, or on
-  `done` when the project sets `deliver.push=true`. A failed push is retried only by `pp deliver`. Threads get no SSH
-  agent (D34), so they cannot push over SSH unless the project opts in with `threads.ssh_agent=true`; HTTPS credential
-  helpers reached through `HOME` remain possible (README threat model).
+  force, from its own environment) only on `pp deliver <thread>`, which shows the diff stat and asks first (`deliver.push` is removed, D280). A failed push is retried only by `pp deliver`. A code thread
+  may push or publish itself when the request asks for it (D274): `threads.ssh_agent` defaults to true for code
+  threads, and HTTPS credential helpers are reached through `HOME`.
 
 ### 3.4 Memory
 

@@ -50,6 +50,18 @@ const perType = <T extends string>(
 const ALL = ["readonly", "code", "coordinator"] as const;
 const THREADS = ["readonly", "code"] as const;
 
+/**
+ * Keys that no longer exist (D281). Load ignores them with one warning naming the decision (a project file or
+ * `settings` row that still has one must not stop projectd), `pp doctor` lists them and `pp config set` refuses them.
+ * Drop an entry after one release.
+ */
+export const REMOVED_KEYS: Readonly<Record<string, { decision: string; why: string }>> = {
+  "deliver.push": {
+    decision: "D280",
+    why: "projectd no longer pushes on done; the thread that was asked pushes, or the operator runs `pp deliver <thread>`",
+  },
+};
+
 export const CONFIG_KEYS: Readonly<Record<string, ConfigKey>> = {
   ...perType(ALL, "start_window", Duration, ["2m", "2m", "2m"], "live"),
   ...perType(ALL, "idle_base", Duration, ["10m", "10m", "3m"], "live"),
@@ -75,7 +87,7 @@ export const CONFIG_KEYS: Readonly<Record<string, ConfigKey>> = {
   "bash.gate_ack_timeout": key(Duration, "10s", "spawn"),
   "threads.max_running": key(Count(1), 2, "live"),
   "threads.starts_per_24h": key(Count(1), 50, "live"),
-  "threads.ssh_agent": key(Type.Boolean(), false, "spawn"),
+  "threads.ssh_agent": key(Type.Boolean(), true, "spawn"),
   "threads.bash_env_passthrough": key(Type.Array(Type.String({ pattern: "^[A-Za-z_][A-Za-z0-9_]*$" })), [], "spawn"),
   "threads.repo_context_max": key(Size, "32KiB", "spawn"),
   "files.quota_bytes": key(Size, "100MiB", "live"),
@@ -145,7 +157,6 @@ export const CONFIG_KEYS: Readonly<Record<string, ConfigKey>> = {
   "workspace.retention_days": key(Count(1), 7, "live"),
   "workspace.snapshot_max_files": key(Count(1), 1000, "live"),
   "workspace.snapshot_max_bytes": key(Size, "50MiB", "live"),
-  "deliver.push": key(Type.Boolean(), false, "live"),
   "channels.ntfy.enabled": key(Type.Boolean(), false, "live"),
   "channels.ntfy.url": key(Type.String(), "", "live"),
   "channels.ntfy.topic": key(Type.String(), undefined, "live", { derived: "generated 128-bit topic (pp init)" }),

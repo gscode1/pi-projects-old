@@ -66,8 +66,8 @@ C = coordinator, R = thread `readonly`, K = thread `code`. Identity fields are 0
 
 | Tool | Roles | Term. | Identity fields | Txn (02 §7.1) | Tool-specific errors |
 |---|---|---|---|---|---|
-| `reply` | C | yes | all args | `reply` | `E_NOT_DELIVERED`, `E_TOO_LARGE` |
-| `no_reply_needed` | C | yes | none (one per scope) | DB tool call | `E_NEEDS_REPLY`, `E_NOT_DELIVERED` |
+| `reply` | C | yes | all args | `reply` | `E_NOT_DELIVERED`, `E_TOO_LARGE`, `E_UNSETTLED`, `E_SCHEMA` (a bad `outcomes` mark) |
+| `no_reply_needed` | C | yes | none (one per scope) | DB tool call | `E_NEEDS_REPLY`, `E_NOT_DELIVERED`, `E_UNSETTLED` |
 | `decision_request` | C | yes | `question` | Card created (+ T22/T23 obligation when `thread_id` is set; ticket link, D65) | `E_NOT_FOUND` (thread), `E_STATE` (terminal thread), `E_SCHEMA` (option bounds), `E_NO_TICKET` (`ticket_id` not an open ticket of that thread), `E_NOT_DELIVERED` |
 | `decision_close` | C | no | `decision_id` | T-decision | `E_NOT_ALLOWED` (projectd card), `E_INVALID_SOURCE`, `E_STATE` (not open) |
 | `thread_start` | C | no | normalised `title` | `thread_start` (DB; the worktree is created by projectd afterwards, D68) | `E_NEEDS_REPLY`, `E_OVER_LIMIT` (`starts_per_24h`), `E_NOT_ALLOWED` (model), `E_STATE` (`follows` not `done`/`failed`) |
@@ -103,7 +103,9 @@ const Title = T.String({ minLength: 3, maxLength: 60 });           // 3-6 words 
 // ---- coordinator visible actions (terminal) ----
 // every ack-taking result below also carries unacked: string[] (§1.1)
 reply            { event_ids: Ids, text: Str(4000), kind: Union("outcome","info","question","ack"),
-                   refs?: { thread_ids?: Tid[], decision_ids?: string[] } }            → { message_id, unacked }
+                   refs?: { thread_ids?: Tid[], decision_ids?: string[] },
+                   outcomes?: { item: Int(1..10), state: "done"|"not_done"|"dropped"|"open", note?: Str(300) }[1..10]  /* D273 */ }
+                                                                                       → { message_id, unacked }
 no_reply_needed  { event_ids: Ids, reason: Str(200) }  /* no origin=operator ids */    → { acked: string[], unacked }
 decision_request { event_ids: Ids, question: Str(500), options: Str(120)[2..4], recommended: Int(0..3),
                    reason: Str(200), thread_id?: Tid /* set: blocks that thread; absent: blocks nothing (D10) */,
@@ -113,7 +115,8 @@ decision_request { event_ids: Ids, question: Str(500), options: Str(120)[2..4], 
 decision_close   { decision_id, option: Int(0..3), operator_message_id }               → { decision_id, status: "resolved" }
 // thread_* event_ids: thread/projectd/timer ids only; an origin=operator id → E_NEEDS_REPLY (§1.1)
 thread_start     { event_ids?: Ids, title: Title, type: Union("readonly","code"), brief: Str(8000),
-                   model?: string, follows?: Tid, base?: Str(200) }
+                   model?: string, follows?: Tid, base?: Str(200),
+                   outcomes?: Str(300)[1..10] /* the operator's stated outcomes, in their words: the request's items (D273) */ }
                    → { thread_id, state: "queued", unacked, workspace: { kind: "worktree"|"shared"|"none",
                        status: "creating"|"active" /* worktree: created by projectd after the call, D68 */, branch?,
                        base_sha?, base_dirty: boolean, dirty_count: number, includes_uncommitted: false } }  // D27
@@ -168,7 +171,7 @@ DecisionView   { decision_id, thread_id?, origin, question, options /* ≤ 5: a 
                  resolved_by?, ticket_ids: string[], created_at }
 StatusView     { project_id, mode: { coord_mode, capped, safe, fault_class? }, coordinator: CoordState, threads: { [state]: number },
                  open_cards, unseen, cost_24h_usd, reserve_24h_usd, push_failing, uncertain_ops, unkillable_runs,
-                 instructions_unconfirmed? }
+                 instructions_unconfirmed?, open_requests?: { event_id, said, since, blocked_card?, items: { n, text, state, note? }[] }[] /* D273 */ }
 ```
 
 `KeyPat = ^[a-z0-9][a-z0-9_./-]{0,63}$`. `RelPath` is relative, NFC, no `..`, no leading `/`, ≤ 200 chars; it resolves
@@ -194,7 +197,7 @@ provenance (`<file-content thread=… path=…>`, untrusted-data label, PRD F6);
      factory runs).
   2. projectd checks it (03 §1.6 check 2: major mismatch, `pkg_version` or `pi_version` mismatch, or `build` ≠
      projectd's build → `launch_rejected`, 01 T4) and replies `evt welcome{proto, role, thread_type, run_id, run_gen,
-     limits, sections: {role_prompt, project_instructions, project_memory, repo_context}, tool_names}`. The package
+     limits, sections: {role_prompt, project_instructions, project_memory, repo_context, capabilities?}, tool_names}`. The package
      waits 5 s for it (fixed; 03 §2).
   3. The package registers the tools in `tool_names` and, from its `session_start` handler, sends `evt ready{
      active_tools, tools: [{name, source}]}` (03 §1.6 checks 3-4). Only a valid `ready` lets projectd dispatch
@@ -328,7 +331,7 @@ Local semantics (binding, by reference): `LocalChildHost` = 03 §1.1-§1.4, §3.
 every signal; historical leaderless groups never signalled; EOF on `agent` raises `rpc.exit` after `isAlive`).
 `LocalWorkspaceProvider` = 02 §5: every git call with `core.hooksPath=/dev/null` and no inherited `GIT_*` variable;
 deterministic names (path, branch, `PP-Op:` trailer) make each method idempotent per `opId`; never force-push; `push` is requested only when D39 allows
-it (`deliver.push=true` on `done`, or `pp deliver`). Both are called outside transactions, bracketed by 02 §1.4
+it (`pp deliver`). Both are called outside transactions, bracketed by 02 §1.4
 operation rows. `ChildBackend` is the RPC-level interface over a `SpawnResult` (`prompt`, `abort`, `clear_queue`,
 `get_state`, `get_session_stats`, event stream); `RpcBackend` implements it for pi, `FakeBackend` for T1 (P66 naming).
 
@@ -344,7 +347,7 @@ Grammar: `pp [global flags] <command> [args]`. Global flags: `--project <id|path
 
 | Command | Args / flags | Notes |
 |---|---|---|
-| `pp init` | `[path] [--model-map type=model …] [--token-cap project=N,thread=N] [--push-remote <r>] [--no-watchdog]` | registers in `index.db`, creates state dir, `instructions.md`, `config.toml`, ntfy topic; runs `pi auth check` per provider (03 §1.3); requires the token caps when a mapped model has no price (D7); warns: non-git, threat model (03 §5), no irreversible gate (D3); installs the watchdog unless `--no-watchdog` |
+| `pp init` | `[path] [--model-map type=model …] [--token-cap project=N,thread=N] [--push-remote <r>] [--no-watchdog]` | registers in `index.db`, creates state dir, `instructions.md`, `config.toml`, ntfy topic; runs `pi auth check` per provider (03 §1.3); requires the token caps when a mapped model has no price (D7); warns: non-git, threat model (03 §5), no irreversible gate (D3), threads can push and publish with your credentials when asked (D274); installs the watchdog unless `--no-watchdog` |
 | `pp chat` | (none) | launcher only, no UI of its own: runs pi with the chat-mode extension (D129, below); returns pi's exit code; no `pi` on PATH → `pp: pi not found on PATH`, exit 4, `E_TOOL_NOT_FOUND` (D170) |
 | `pp send` | `<text…> [--wait <dur>]` | one message; `--wait` blocks until the first `MessageView` with `dir='out'` whose `acks` contains the message's event, or whose `event_id` is it (a degraded, capped or dead template, D61, D63) |
 | `pp inbox` | `[--all] [--no-mark]` | pull unseen posts once |
@@ -437,8 +440,8 @@ cost.project_cap`; `bash.default_timeout ≤ limits.code.per_tool − 1m` (only 
 | `bash.gate_ack_timeout` | `10s` | spawn | D35, 03 §2.1 |
 | `threads.max_running` | `2` | live | 01 §0 |
 | `threads.starts_per_24h` | `50` (rolling window; first refusal per window posts to the operator) | live | 01 T1, D52 |
-| `threads.ssh_agent` | `false` | spawn | D34 |
-| `threads.bash_env_passthrough` | `[]` | spawn | 03 §2.1 |
+| `threads.ssh_agent` | `true` | spawn | D34, D274 |
+| `threads.bash_env_passthrough` | `[]` | spawn | 03 §2.1, D274 |
 | `threads.repo_context_max` | `32KiB` | spawn | 03 §1.5 |
 | `files.quota_bytes` | `100MiB` per thread dir (`files_put` → `E_CAP`) | live | 04 §1.2 |
 | `memory.proposal_ttl` | `7d` | live | 03 §6.4 |
@@ -468,10 +471,9 @@ cost.project_cap`; `bash.default_timeout ≤ limits.code.per_tool − 1m` (only 
 | `safe.retry` | `30s` | restart | 02 §4 store-failure write retry (D154) |
 | `stop.clear_queue` / `.abort` / `.term_grace` / `.reap_confirm` / `.unkillable_after` / `.stdin_close` | `5s` / `30s` / `10s` / `5s` / `60s` / `10s` | live | 01 §3.5, D38 |
 | `clock.gap_threshold` / `clock.tick` | `30s` / `30s` | restart | 01 §6 |
-| `workspace.push_remote` | `"origin"` if present, else `"none"`; used only by `pp deliver` or `deliver.push=true` (D39) | live | 02 §5 |
+| `workspace.push_remote` | `"origin"` if present, else `"none"`; used by `pp deliver` and the read-only `ls-remote` at `done` (D39, D274, D280) | live | 02 §5 |
 | `workspace.retention_days` | `7` (terminal thread auto-closes after this, 01 T27) | live | 02 §5 |
 | `workspace.snapshot_max_files` / `.snapshot_max_bytes` | `1000` / `50MiB` | live | 02 §5 |
-| `deliver.push` | `false` | live | D39 |
 | `channels.ntfy.enabled` / `.url` / `.topic` / `.token_file` | `false` / `""` / generated 128-bit / `""` | live | D2, 03 §5 |
 | `log.level` / `log.max_bytes` / `log.keep` / `log.child_max_bytes` / `log.rpc_retention_days` | `info` / `10MiB` / `5` / `1MiB` / `7` | live | §7.2 |
 | `log.failed_agent_dir_days` | `7` (agent dir of a `failed` run kept for `pp doctor`) | live | 03 §1.3 |
@@ -497,6 +499,7 @@ Shape everywhere: `{code, message, retryable, details?}`. "Retry" = may the same
 | `E_FETCH_TO_SHELL` | no | prefix of the package's hook block reason for a `bash` command that pipes fetched text into a shell; projectd sees it only as `run_label{fetch_to_shell}` (03 §2.2, D74) |
 | `E_PROTECTED_PATH` | no | prefix of the package's best-effort path guard block reason: `read`/`edit`/`write` of the state dir or `~/.pi`, or `bash` text naming `pp`, `op.sock` or the state dir (03 §2.2, D91) |
 | `E_NOT_DELIVERED` / `E_NEEDS_REPLY` | no | ack outside this dispatch / an `origin=operator` id listed by a tool other than `reply` or `decision_request` (01 §4, D17) |
+| `E_UNSETTLED` | no | an operator request is open with no live thread and no open card, or a `reply(kind=outcome)` left an item unmarked or a `not_done` item with nothing following it up; the message quotes the request and lists the ways to settle it (01 §4, D273) |
 | `E_NO_OBLIGATION` / `E_NO_TICKET` | no | `report(waiting)` without obligation / bad `ticket_id` (01 §1.4-1.5) |
 | `E_STATE` | no | transition not allowed in the current state (D11, T28, terminal) |
 | `E_OVER_LIMIT` | no | deadline/thread-cost wait (T29), `threads.starts_per_24h` reached |

@@ -1,0 +1,97 @@
+{
+  "steps": [
+    {
+      "kind": "expect",
+      "predicates": {
+        "prompt_contains": ["team chat"],
+        "delivered_event_ids": {
+          "origins": ["operator"]
+        }
+      }
+    },
+    {
+      "kind": "tools",
+      "calls": [
+        {
+          "name": "thread_start",
+          "id": "c-start",
+          "args": {
+            "title": "Write a.md and b.md",
+            "type": "readonly",
+            "brief": "Goal: write a.md about the notes command and b.md about the storage format with files_put. Done: both files exist and you reported done naming them.",
+            "outcomes": [
+              "a.md about the notes command is written",
+              "b.md about the storage format is written",
+              "both are posted to the team chat"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "kind": "tools",
+      "calls": [
+        {
+          "name": "reply",
+          "id": "c-started",
+          "args": {
+            "event_ids": "$delivered",
+            "text": "Started t1 for the two files. Posting to the team chat is outside what t1 or I can do; I will say what you need to do.",
+            "kind": "info"
+          }
+        }
+      ]
+    },
+    {
+      "kind": "expect",
+      "predicates": {
+        "prompt_contains": ["state_of_record"]
+      }
+    },
+    {
+      "kind": "tools",
+      "calls": [
+        {
+          "name": "decision_request",
+          "id": "c-card",
+          "args": {
+            "event_ids": "$delivered",
+            "question": "a.md and b.md are saved in t1's files. Post them to the team chat yourself, then answer here.",
+            "options": ["Posted", "Drop it"],
+            "recommended": 0,
+            "reason": "nobody here can post to the chat"
+          }
+        },
+        {
+          "name": "reply",
+          "id": "c-outcome",
+          "args": {
+            "event_ids": "$delivered",
+            "text": "2 of 3 done: a.md and b.md are saved by t1. Not done: posting to the team chat; that needs you.",
+            "kind": "outcome",
+            "refs": {
+              "thread_ids": ["t1"]
+            },
+            "outcomes": [
+              {
+                "item": 1,
+                "state": "done",
+                "note": "a.md saved by t1"
+              },
+              {
+                "item": 2,
+                "state": "done",
+                "note": "b.md saved by t1"
+              },
+              {
+                "item": 3,
+                "state": "not_done",
+                "note": "nobody here can post to the chat"
+              }
+            ]
+          }
+        }
+      ]
+    }
+  ]
+}

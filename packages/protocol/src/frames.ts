@@ -55,8 +55,12 @@ export const WelcomePayload = Type.Object({
     project_instructions: Type.String(),
     project_memory: Type.String(),
     repo_context: Type.String(),
+    /** projectd's generated `<capabilities>` text (D273); absent from an older projectd. */
+    capabilities: Type.Optional(Type.String()),
   }),
   tool_names: Type.Array(Str(64)),
+  /** `threads.bash_env_passthrough` for a `code` thread (D274): the names its bash env may carry beyond the fixed list. */
+  bash_env_passthrough: Type.Optional(Type.Array(Str(128))),
 });
 export type WelcomePayload = Static<typeof WelcomePayload>;
 

@@ -208,6 +208,19 @@ describe("bash env and timeout clamp", () => {
     expect(BASH_ENV_KEYS).not.toContain("SSH_AUTH_SOCK");
   });
 
+  it("carries bash_env_passthrough to code threads only, and never PP_*/PI_* (D274)", () => {
+    const env = { PATH: "/bin", GH_TOKEN: "t", PP_X: "1", PI_Y: "2", OTHER: "o" };
+    const names = ["GH_TOKEN", "PP_X", "PI_Y"];
+    expect(pickEnv(env, bashEnvKeys({ role: "thread", thread_type: "code", bash_env_passthrough: names }))).toEqual({
+      PATH: "/bin",
+      GH_TOKEN: "t",
+    });
+    expect(pickEnv(env, bashEnvKeys({ role: "thread", thread_type: "readonly", bash_env_passthrough: names }))).toEqual(
+      { PATH: "/bin" },
+    );
+    expect(pickEnv(env, bashEnvKeys({ role: "coordinator", bash_env_passthrough: names }))).toEqual({ PATH: "/bin" });
+  });
+
   it("clamps to min(timeout ?? default, max)", () => {
     const l = { bash_default_timeout_s: 600, bash_max_timeout_s: 1140 };
     expect(clampTimeout(undefined, l)).toBe(600);

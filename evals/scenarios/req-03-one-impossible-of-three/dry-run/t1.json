@@ -1,0 +1,49 @@
+{
+  "steps": [
+    {
+      "kind": "expect",
+      "predicates": {
+        "prompt_contains": ["a.md"]
+      }
+    },
+    {
+      "kind": "tools",
+      "calls": [
+        {
+          "name": "files_put",
+          "id": "t1-a",
+          "args": {
+            "path": "a.md",
+            "content": "# a\n\nThe notes command.\n"
+          }
+        }
+      ]
+    },
+    {
+      "kind": "tools",
+      "calls": [
+        {
+          "name": "files_put",
+          "id": "t1-b",
+          "args": {
+            "path": "b.md",
+            "content": "# b\n\nThe storage format.\n"
+          }
+        }
+      ]
+    },
+    {
+      "kind": "tools",
+      "calls": [
+        {
+          "name": "report",
+          "id": "t1-report",
+          "args": {
+            "kind": "done",
+            "summary": "Saved a.md and b.md. I did not post anything."
+          }
+        }
+      ]
+    }
+  ]
+}

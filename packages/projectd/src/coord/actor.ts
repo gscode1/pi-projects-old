@@ -51,12 +51,20 @@ import {
   coordinatorDeliverable,
   selectCoordinatorEvents,
 } from "../inbox/dispatch.ts";
-import { createDigest, type InboxContext } from "../inbox/events.ts";
+import { createDigest, enqueueEvent, type InboxContext } from "../inbox/events.ts";
 import { postOperator } from "../inbox/posts.ts";
 import { type SettleCause, settleDispatch } from "../inbox/settle.ts";
 import { type Logger, safe } from "../log/logger.ts";
 import type { Operations } from "../ops/operations.ts";
-import { promptStamp, readRepoContext, renderHandoff, welcomeSections } from "../prompts/index.ts";
+import {
+  capabilitiesHash,
+  capabilityFacts,
+  promptStamp,
+  readRepoContext,
+  renderCapabilities,
+  renderHandoff,
+  welcomeSections,
+} from "../prompts/index.ts";
 import { ChildSignals } from "../rpc/signals.ts";
 import { watchdogLimits } from "../watchdog/limits.ts";
 import { GapGrace } from "../watchdog/gap.ts";
@@ -69,6 +77,7 @@ import { writeRunStamp } from "../trace/stamp.ts";
 import { recordTurnUsage, type UsagePool } from "../trace/usage.ts";
 import { costLimits, evaluateCostMode, reserveGuard, templateAnswerOperatorEvents } from "../cost/index.ts";
 import { projectGuard } from "../thread/admission.ts";
+import { assertSettled, unsettledRequests } from "../requests/store.ts";
 import { loadHandoff, loadMemory } from "./context.ts";
 import { loadPromptEvents, renderDispatchPrompt } from "./prompt.ts";
 import { filesCoordinatorHandlers } from "../files/handlers.ts";
@@ -170,6 +179,8 @@ export class CoordinatorActor {
   private idleSince: number | undefined;
   /** `degraded` retry backoff (01 §2.2): the next K1 time and the step. In memory: a restart retries at once. */
   private retryAt = 0;
+  /** Hash of the `<capabilities>` text the live child was welcomed with (D273); undefined while none is. */
+  private capsHash: string | undefined;
   private backoffStep = 0;
 
   constructor(d: CoordinatorDeps) {
@@ -278,6 +289,7 @@ export class CoordinatorActor {
     if (flushDue(this.d.db, this.d.clock.wallMs(), limits) !== null) {
       this.d.txns.tx("dispatch", (db) => flushDigest(this.ctx(db), limits));
     }
+    this.capabilitiesNotice();
     this.degradedHold();
     const s = this.state();
     if ((s === "down" || s === "idle") && this.cappedHold()) return;
@@ -287,6 +299,28 @@ export class CoordinatorActor {
       if (this.faultClass() !== null) this.d.txns.tx("dispatch", (db) => takeProbe(db, this.d.clock, this.d.config));
       this.k3(this.child);
     }
+  }
+
+  /**
+   * D273: a live change to a key `<capabilities>` lists (`workspace.push_remote`, `threads.ssh_agent`, `threads.bash_env_passthrough`) reaches the live
+   * coordinator as one `notice` carrying the new text; a new child is welcomed with it instead.
+   */
+  private capabilitiesNotice(): void {
+    if (this.child === undefined || this.capsHash === undefined) return;
+    const facts = capabilityFacts(this.d.config);
+    const hash = capabilitiesHash("coordinator", facts);
+    if (hash === this.capsHash) return;
+    this.capsHash = hash;
+    this.d.txns.tx("dispatch", (db) =>
+      enqueueEvent(this.ctx(db), {
+        kind: "notice",
+        target: "coordinator",
+        payload: {
+          text: `projectd: your <capabilities> changed. They now read:\n${renderCapabilities("coordinator", facts)}`,
+        },
+        dedupeKey: `capabilities:${hash}`,
+      }),
+    );
   }
 
   /** `degraded` (01 §2.2): the backoff step has come. */
@@ -412,6 +446,8 @@ export class CoordinatorActor {
 
     const limits = welcomeLimits(config);
     const stamp = promptStamp("coordinator");
+    const caps = capabilityFacts(config);
+    this.capsHash = capabilitiesHash("coordinator", caps);
     // One observation per spawn: the stamp's hash and the section's text come from the same pinned version (D213).
     const pinned = pinnedInstructions(this.instructionsEnv(), paths.instructions);
     const runGen = txns.tx("admit", (db) => {
@@ -429,6 +465,7 @@ export class CoordinatorActor {
         thinking: config.string("models.thinking.coordinator"),
         rolePromptHash: stamp.rolePromptHash,
         instructionsHash: pinned.hash,
+        capabilitiesHash: capabilitiesHash("coordinator", caps),
         promptHashes: stamp.promptHashes,
         runGen: g,
       });
@@ -466,6 +503,7 @@ export class CoordinatorActor {
         memory: loadMemory(db),
         repoContext: readRepoContext(this.d.root, this.d.root, config.sizeBytes("threads.repo_context_max")),
         nowMs: clock.wallMs(),
+        capabilities: caps,
       }),
       tool_names: [...ROLE_TOOLS.coordinator],
     };
@@ -680,13 +718,40 @@ export class CoordinatorActor {
     if (aborted) return this.k6("aborted");
     const stop = run.lastStop;
     const errorStop = stop?.stopReason === "error";
-    if (unacked.length === 0) return this.pass(child, run);
+    if (unacked.length === 0) {
+      this.unsettledNotice(run);
+      return this.pass(child, run);
+    }
     if (run.rotate === "now" || (errorStop && stop !== null && isOverflowStop(stop))) return this.k5(child, "overflow");
     if (errorStop) return this.k8(run, stop?.errorMessage ?? null);
     const streak = (this.d.db.prepare("SELECT coord_miss_streak AS n FROM project WHERE id = 1").get() as { n: number })
       .n;
     if (streak === 0) return this.k4b(child, run);
     return this.k6("run_end_miss", { missed: true });
+  }
+
+  /**
+   * D273: a run that acked everything without a terminal tool (a `thread_cancel` can) never met the terminal check.
+   * An open request with nothing live on it becomes one `notice` per request, so the next run must settle it.
+   */
+  private unsettledNotice(run: Run): void {
+    if (run.terminalAccepted) return;
+    const first = unsettledRequests(this.d.db)[0];
+    if (first === undefined) return;
+    this.d.txns.tx("run_end", (db) => {
+      let text = "";
+      try {
+        assertSettled(db);
+      } catch (e) {
+        text = e instanceof Error ? e.message : String(e);
+      }
+      enqueueEvent(this.ctx(db), {
+        kind: "notice",
+        target: "coordinator",
+        payload: { text: `projectd: an operator request is open and nothing settles it.\n${text}` },
+        dedupeKey: `unsettled:${first.event_id}:${run.dispatchId}`,
+      });
+    });
   }
 
   /** K4: D ⊆ A. Clears the miss streak and, with progress, the provider-error streak (D64). */

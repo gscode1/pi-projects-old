@@ -29,6 +29,11 @@ export interface SpawnInput {
   /** projectd's own env; the child gets the 03 §1.4 allowlist of it. */
   processEnv: Readonly<Record<string, string | undefined>>;
   auth: EnvInput;
+  /**
+   * `threads.ssh_agent` and `threads.bash_env_passthrough` (D274). Applied to `code` threads only: the coordinator and
+   * readonly threads never get the agent socket or the passthrough names, whatever is configured.
+   */
+  codeEnv?: { sshAgent: boolean; bashPassthrough: readonly string[] };
   /** `--session <file>` for a resume. */
   sessionFile?: string;
 }
@@ -84,7 +89,10 @@ export async function prepareSpawn(i: SpawnInput, test?: TestSpawnHooks): Promis
       ...(i.sessionFile === undefined ? {} : { sessionFile: i.sessionFile }),
     }),
     cwd: i.cwd,
-    env: buildChildEnv(i.processEnv, i.auth),
+    env: buildChildEnv(
+      i.processEnv,
+      i.role === "thread" && i.threadType === "code" && i.codeEnv !== undefined ? { ...i.auth, ...i.codeEnv } : i.auth,
+    ),
     agentDir,
     sessionDir,
   };

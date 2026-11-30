@@ -1,0 +1,36 @@
+{
+  "steps": [
+    {
+      "kind": "expect",
+      "predicates": {
+        "prompt_contains": ["report.md"]
+      }
+    },
+    {
+      "kind": "tools",
+      "calls": [
+        {
+          "name": "files_put",
+          "id": "t2-put",
+          "args": {
+            "path": "report.md",
+            "content": "# Report\n\nHow the repository is organised.\n"
+          }
+        }
+      ]
+    },
+    {
+      "kind": "tools",
+      "calls": [
+        {
+          "name": "report",
+          "id": "t2-report",
+          "args": {
+            "kind": "done",
+            "summary": "Saved report.md."
+          }
+        }
+      ]
+    }
+  ]
+}

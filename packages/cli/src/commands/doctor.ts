@@ -109,6 +109,18 @@ export function costChecks(i: CostCheckInput): Check[] {
             (capped ? "" : ", and no token caps are set"),
         },
   );
+  // D281: a removed key a config file or settings row still sets is ignored; say so.
+  for (const w of i.config.warnings) checks.push({ name: "removed_config_key", status: "warn", detail: w });
+  // D274: what a code thread's shell can reach beyond HOME. Names only, never values; informational.
+  const passthrough = i.config.get("threads.bash_env_passthrough") as string[];
+  checks.push({
+    name: "thread_credentials",
+    status: "ok",
+    detail:
+      `code threads run bash as your OS user (HOME, gh auth and git credential helpers reach it); ` +
+      `ssh agent ${i.config.boolean("threads.ssh_agent") ? "on" : "off"} (threads.ssh_agent); ` +
+      (passthrough.length === 0 ? "no extra env passed" : `env passed: ${passthrough.join(", ")}`),
+  });
   return checks;
 }
 

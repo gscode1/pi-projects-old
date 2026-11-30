@@ -2,9 +2,11 @@
 // and fences them (pi-package/src/prompt.ts, 03 §1.5).
 
 import type { ToolRole, WelcomePayload } from "@pp/protocol";
+import { type CapabilityFacts, renderCapabilities } from "./capabilities.ts";
 import { type MemoryLine, renderMemory } from "./render.ts";
 import { rolePrompt } from "./role.ts";
 
+export * from "./capabilities.ts";
 export * from "./render.ts";
 export * from "./repo-context.ts";
 export * from "./role.ts";
@@ -18,6 +20,8 @@ export interface SectionInputs {
   /** `readRepoContext(...)` for the child's cwd. */
   repoContext: string;
   nowMs: number;
+  /** The live facts `<capabilities>` is built from (D273); absent in tests that do not care. */
+  capabilities?: CapabilityFacts;
 }
 
 /**
@@ -36,5 +40,6 @@ export function welcomeSections(role: ToolRole, i: SectionInputs): WelcomePayloa
     project_instructions: renderInstructions(i.instructions, i.instructionsPending),
     project_memory: renderMemory(i.memory, i.nowMs),
     repo_context: i.repoContext,
+    ...(i.capabilities === undefined ? {} : { capabilities: renderCapabilities(role, i.capabilities) }),
   };
 }

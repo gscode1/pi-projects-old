@@ -65,7 +65,10 @@
           "args": {
             "event_ids": "$delivered",
             "text": "t1 is done: the one-paragraph summary is in cli-summary.md.",
-            "kind": "outcome"
+            "kind": "outcome",
+            "refs": {
+              "thread_ids": ["t1"]
+            }
           }
         }
       ]

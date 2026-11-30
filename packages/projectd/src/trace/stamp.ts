@@ -25,6 +25,8 @@ export interface RunStamp {
   /** Per prompt file (`packages/projectd/prompts/<name>`) sha256, so a grader can tell which part changed. */
   prompt_hashes: Record<string, string>;
   instructions_hash: string | null;
+  /** sha256 of the generated `<capabilities>` text (D273). */
+  capabilities_hash: string | null;
   /** `<provider>/<model id>`: each child has one model. */
   model: string;
   thinking: string | null;
@@ -40,6 +42,7 @@ export interface RunStampInput {
   configRevision: number;
   thinking?: string | null;
   instructionsHash?: string | null;
+  capabilitiesHash?: string | null;
   rolePromptHash?: string | null;
   promptHashes?: Record<string, string>;
   pkgSha?: string | null;
@@ -59,6 +62,7 @@ export function writeRunStamp(db: Db, clock: Clock, i: RunStampInput): RunStamp 
     role_prompt_hash: i.rolePromptHash ?? null,
     prompt_hashes: { ...i.promptHashes },
     instructions_hash: i.instructionsHash ?? null,
+    capabilities_hash: i.capabilitiesHash ?? null,
     model: i.model,
     thinking: i.thinking ?? null,
     limits_snapshot_hash: limitsHash,

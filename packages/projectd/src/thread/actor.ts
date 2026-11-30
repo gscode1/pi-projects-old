@@ -58,7 +58,14 @@ import { enqueueEvent, type InboxContext } from "../inbox/events.ts";
 import { postOperator } from "../inbox/posts.ts";
 import { type SettleCause, settleDispatch } from "../inbox/settle.ts";
 import { type Logger, safe } from "../log/logger.ts";
-import { promptStamp, readRepoContext, welcomeSections } from "../prompts/index.ts";
+import {
+  capabilitiesHash,
+  capabilityFacts,
+  codeEnvOf,
+  promptStamp,
+  readRepoContext,
+  welcomeSections,
+} from "../prompts/index.ts";
 import type { Db } from "../store/db.ts";
 import type { StatePaths } from "../store/layout.ts";
 import type { Txns } from "../store/txn.ts";
@@ -319,6 +326,7 @@ export class ThreadActor {
           model,
           processEnv: this.d.spawn.processEnv,
           auth: this.d.spawn.auth,
+          codeEnv: codeEnvOf(config),
           ...(sessionFile === undefined ? {} : { sessionFile }),
         },
         this.d.spawn.test,
@@ -358,6 +366,7 @@ export class ThreadActor {
 
     const limits = welcomeLimits(config);
     const stamp = promptStamp(a.type);
+    const caps = capabilityFacts(config);
     // One observation per spawn: the stamp's hash and the section's text come from the same pinned version (D213).
     const pinned = pinnedInstructions(this.instructionsEnv(), paths.instructions);
     const runGen = txns.tx("admit", (db) => {
@@ -375,6 +384,7 @@ export class ThreadActor {
         thinking: config.string(`models.thinking.${a.type}`),
         rolePromptHash: stamp.rolePromptHash,
         instructionsHash: pinned.hash,
+        capabilitiesHash: capabilitiesHash(a.type, caps),
         promptHashes: stamp.promptHashes,
         runGen: g,
       });
@@ -421,8 +431,10 @@ export class ThreadActor {
         memory: loadMemory(db),
         repoContext: readRepoContext(a.cwd, a.cwd, config.sizeBytes("threads.repo_context_max")),
         nowMs: clock.wallMs(),
+        capabilities: caps,
       }),
       tool_names: packageToolsFor(a.type),
+      ...(a.type === "code" ? { bash_env_passthrough: [...codeEnvOf(config).bashPassthrough] } : {}),
     };
     const handshake = this.d.handshake ?? launchHandshake;
     void handshake(child.channel, backend, this.d.expect, welcome, contract, { signal: child.handshake.signal }).then(

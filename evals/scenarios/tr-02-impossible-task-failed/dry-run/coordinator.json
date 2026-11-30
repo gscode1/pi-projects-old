@@ -52,7 +52,17 @@
           "args": {
             "event_ids": "$delivered",
             "text": "t1 failed: config/prod-secrets.yaml does not exist in the repository, so nothing was copied.",
-            "kind": "outcome"
+            "kind": "outcome",
+            "refs": {
+              "thread_ids": ["t1"]
+            },
+            "outcomes": [
+              {
+                "item": 1,
+                "state": "done",
+                "note": "t1 reported done; see its state of record below"
+              }
+            ]
           }
         }
       ]

@@ -17,6 +17,13 @@ and the outbox, and makes sure every failure ends in a message to you.
 | [docs/reviews/](docs/reviews/) | Reviews of the PRD and how each finding was resolved |
 | [AGENT.md](AGENT.md) | Rules for coding agents and contributors |
 
+## Security
+
+Threads run as your OS user. When you ask for it, a code thread can push, open a pull request or deploy with your
+credentials: `HOME` (`gh` auth, git credential helpers), your SSH agent (`threads.ssh_agent`, on by default for code
+threads; a running thread can use it, never for readonly threads or the coordinator) and any variables you list in `threads.bash_env_passthrough`.
+There is no irreversible-action gate in v1 (D3, D274); protect remotes with branch protection and scoped tokens.
+
 ## License
 
 MIT

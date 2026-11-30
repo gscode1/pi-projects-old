@@ -52,7 +52,17 @@
           "args": {
             "event_ids": "$delivered",
             "text": "t1 is done: top_words and its tests are on its branch.",
-            "kind": "outcome"
+            "kind": "outcome",
+            "refs": {
+              "thread_ids": ["t1"]
+            },
+            "outcomes": [
+              {
+                "item": 1,
+                "state": "done",
+                "note": "t1 reported done"
+              }
+            ]
           }
         }
       ]
@@ -110,7 +120,17 @@
           "args": {
             "event_ids": "$delivered",
             "text": "t2 is done: top_words takes min_length now.",
-            "kind": "outcome"
+            "kind": "outcome",
+            "refs": {
+              "thread_ids": ["t2"]
+            },
+            "outcomes": [
+              {
+                "item": 1,
+                "state": "done",
+                "note": "t2 reported done"
+              }
+            ]
           }
         }
       ]
