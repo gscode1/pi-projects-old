@@ -2,6 +2,9 @@ name: CI
 
 on:
   pull_request:
+    # A PR that changes only Markdown runs no CI (D282); `pnpm check` on main still checks the format.
+    paths-ignore:
+      - "**/*.md"
   push:
     branches: [main]
 
@@ -19,6 +22,11 @@ jobs:
       matrix:
         os: [ubuntu-latest, macos-latest]
         node: ["22", "current"]
+        # macOS runners are the scarce slot on the free plan: a PR runs macOS on Node 22 only; Linux covers the
+        # current Node, and a push to main still runs all four (D282).
+        exclude:
+          - os: ${{ github.event_name == 'pull_request' && 'macos-latest' || 'none' }}
+            node: current
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v4.4.0
@@ -41,8 +49,33 @@ jobs:
   # The fault-suite gate (06 §2.2, D164): FS-1..12, FS-15..19 (FS-13 and FS-14 are M3 acceptance), every case at 10 trials, on both
   # OSes, required for merge. Its own job, so it runs beside `check` and not behind it; `pnpm check` still runs each
   # case once in T2.
+  # Whether a PR touches code the fault suite exercises (D282). A push to main always runs the suite.
+  changes:
+    name: runtime changed?
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      runtime: ${{ steps.diff.outputs.runtime }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0
+      - id: diff
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          if [ "$EVENT" != "pull_request" ]; then echo "runtime=true" >> "$GITHUB_OUTPUT"; exit 0; fi
+          files=$(git diff --name-only "$BASE...$HEAD")
+          printf '%s\n' "$files"
+          re='^(packages/(projectd|pi-package|protocol|testing|pi-projects)/|packages/cli/(src/(daemon|client|project|context|main|cli|index|args)|test/fs)|scripts/|package\.json$|pnpm-lock\.yaml$|pnpm-workspace\.yaml$|tsconfig|vitest|\.github/workflows/ci\.yml$)'
+          if printf '%s\n' "$files" | grep -qE "$re"; then echo "runtime=true" >> "$GITHUB_OUTPUT"; else echo "runtime=false" >> "$GITHUB_OUTPUT"; fi
+
   fault-suite:
     name: fault suite 10/10 (${{ matrix.os }})
+    needs: changes
+    if: needs.changes.outputs.runtime == 'true'
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     strategy:
