@@ -597,32 +597,38 @@ async function threadsFixture(init: { active: number; cards: number; model?: str
   });
   return { f, st, live, calls, streams, thread };
 }
-const settle = () => new Promise((r) => setTimeout(r, 150));
+/** Polls (no fixed sleep) until the extension's background reads have drawn what the test expects. */
+async function eventually(check: () => void, ms = 5_000): Promise<void> {
+  const end = Date.now() + ms;
+  for (;;) {
+    try {
+      return check();
+    } catch (e) {
+      if (Date.now() > end) throw e;
+      await new Promise((r) => setTimeout(r, 25));
+    }
+  }
+}
 
 describe("operator extension: footer counts and /pp threads (D271)", () => {
   it("the footer shows active threads and cards, drops zero parts, and clears when idle and off", async () => {
     const t = await threadsFixture({ active: 0, cards: 0 });
     const r = await rig({ p1: t.f });
     await r.pp("on");
-    await settle();
-    expect(r.status["pp"]).toBe("pp chat: p1");
+    await eventually(() => expect(r.status["pp"]).toBe("pp chat: p1"));
     t.st.active = 2;
     await r.pp("");
-    await settle();
-    expect(r.status["pp"]).toBe("pp chat: p1 · 2 active");
+    await eventually(() => expect(r.status["pp"]).toBe("pp chat: p1 · 2 active"));
     t.st.cards = 1;
     await r.pp("");
-    await settle();
-    expect(r.status["pp"]).toBe("pp chat: p1 · 2 active · 1 needs you");
+    await eventually(() => expect(r.status["pp"]).toBe("pp chat: p1 · 2 active · 1 needs you"));
     await r.pp("off");
     await r.pp("");
-    await settle();
-    expect(r.status["pp"]).toBe("pp: 2 active · 1 needs you");
+    await eventually(() => expect(r.status["pp"]).toBe("pp: 2 active · 1 needs you"));
     t.st.active = 0;
     t.st.cards = 0;
     await r.pp("");
-    await settle();
-    expect(r.status["pp"]).toBeUndefined();
+    await eventually(() => expect(r.status["pp"]).toBeUndefined());
   });
 
   it("/pp threads lists live threads, a pick shows the last 8 lines in a widget, and it never writes", async () => {
@@ -634,25 +640,25 @@ describe("operator extension: footer counts and /pp threads (D271)", () => {
     expect(r.ui.selected).toEqual([
       { title: "Threads", options: ["t1 · running · fix the parser", "t2 · running · write docs"] },
     ]);
-    await settle();
+    await eventually(() => expect(t.streams.has("t1")).toBe(true));
     t.streams.get("t1")?.emit(Array.from({ length: 12 }, (_, i) => `line ${i}\n`).join(""));
-    await settle();
-    const w = r.ui.widgets["pp-watch"] ?? [];
-    expect(w[0]).toBe("watching t1 · running · fix the parser");
-    expect(w.slice(1)).toEqual(Array.from({ length: 8 }, (_, i) => `line ${i + 4}`));
+    await eventually(() =>
+      expect(r.ui.widgets["pp-watch"]).toEqual([
+        "watching t1 · running · fix the parser",
+        ...Array.from({ length: 8 }, (_, i) => `line ${i + 4}`),
+      ]),
+    );
     expect(r.pi.entries.filter((e) => e.customType !== ENTRY.note)).toEqual([]);
 
     // Switch: the first watch is replaced, and "Stop watching" is the first row while watching.
     r.ui.pick = (o) => o.find((x) => x.startsWith("t2"));
     await r.pp("threads");
     expect(r.ui.selected[1]?.options[0]).toBe("Stop watching");
-    await settle();
-    expect(r.ui.widgets["pp-watch"]?.[0]).toBe("watching t2 · running · write docs");
+    await eventually(() => expect(r.ui.widgets["pp-watch"]?.[0]).toBe("watching t2 · running · write docs"));
 
     // Thread end: the widget is cleared and one note says so.
     t.streams.get("t2")?.end("done");
-    await settle();
-    expect(r.ui.widgets["pp-watch"]).toBeUndefined();
+    await eventually(() => expect(r.ui.widgets["pp-watch"]).toBeUndefined());
     expect(r.pi.notes()).toEqual(["info: t2 done: watch ended"]);
     expect(t.calls.filter((c) => !c.startsWith("attach.open"))).toEqual([]);
   });
@@ -663,20 +669,17 @@ describe("operator extension: footer counts and /pp threads (D271)", () => {
     const r = await rig({ p1: t.f });
     r.ui.pick = (o) => o.find((x) => x.startsWith("t1"));
     await r.pp("threads");
-    await settle();
-    expect(r.ui.widgets["pp-watch"]).toBeDefined();
+    await eventually(() => expect(r.ui.widgets["pp-watch"]).toBeDefined());
     r.ui.pick = (o) => o.find((x) => x === "Stop watching");
     await r.pp("threads");
     expect(r.ui.widgets["pp-watch"]).toBeUndefined();
 
     r.ui.pick = (o) => o.find((x) => x.startsWith("t1"));
     await r.pp("threads");
-    await settle();
-    const watching = r.clients.length;
-    expect(watching).toBe(3); // the session's connection, and one per watch
+    await eventually(() => expect(r.ui.widgets["pp-watch"]).toBeDefined());
+    expect(r.clients).toHaveLength(3); // the session's connection, and one per watch
     r.shutdown();
-    await settle();
-    expect(r.ui.widgets["pp-watch"]).toBeUndefined();
+    await eventually(() => expect(r.ui.widgets["pp-watch"]).toBeUndefined());
     await Promise.all(r.clients.slice(1).map((c) => c.closed));
   });
 
@@ -695,21 +698,20 @@ describe("operator extension: the pp chat footer (D272)", () => {
     const r = await rig({ p1: t.f }, { chat: true });
     expect(r.ui.footers).toBe(1);
     expect(r.ui.footerText()).toBe(" p1");
-    await settle();
-    expect(r.ui.footerText()).toBe(" p1 · coordinator anthropic/claude-x · 2 active · 1 needs you");
+    await eventually(() =>
+      expect(r.ui.footerText()).toBe(" p1 · coordinator anthropic/claude-x · 2 active · 1 needs you"),
+    );
     t.st.active = 0;
     t.st.cards = 0;
     await r.pp("");
-    await settle();
-    expect(r.ui.footerText()).toBe(" p1 · coordinator anthropic/claude-x");
+    await eventually(() => expect(r.ui.footerText()).toBe(" p1 · coordinator anthropic/claude-x"));
   });
 
   it("/pp on in a normal pi leaves pi's footer alone", async () => {
     const t = await threadsFixture({ active: 1, cards: 0, model: "m/x" });
     const r = await rig({ p1: t.f });
     await r.pp("on");
-    await settle();
-    expect(r.ui.footers).toBe(0);
+    await eventually(() => expect(r.ui.footers).toBe(0));
     expect(r.ui.used.has("setFooter")).toBe(false);
   });
 });
