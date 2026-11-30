@@ -443,8 +443,8 @@ describe("projectd card options (01 §1.6, D66)", () => {
     const x = setup();
     const before = x.thread(x.t1).deadline_ms;
     answerDecision(x.env, { decision_id: projectdCard(x, "deadline"), option: 0 });
-    // code: 4 h × 50 %.
-    expect(x.thread(x.t1)).toMatchObject({ state: "ready", deadline_ms: before + 120 * MIN, extensions: 1 });
+    // code: 8 h × 50 %.
+    expect(x.thread(x.t1)).toMatchObject({ state: "ready", deadline_ms: before + 240 * MIN, extensions: 1 });
     answerDecision(x.env, { decision_id: projectdCard(x, "thread_cost"), option: 0 });
     expect(x.thread(x.t1)).toMatchObject({ state: "ready", cap_raises: 1 });
   });

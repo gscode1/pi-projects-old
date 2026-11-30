@@ -69,7 +69,7 @@ describe("degraded entry and exit (01 §2.2)", () => {
   it("failures older than the window do not count", () => {
     const s = inboxStore();
     fail(s);
-    s.clock.advance(11 * MIN);
+    s.clock.advance(46 * MIN);
     fail(s);
     expect(enterDegradedIfDue(s.ctx, cfg())).toBe(false);
     expect(mode(s)).toBe("normal");

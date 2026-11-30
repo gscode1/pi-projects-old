@@ -126,18 +126,12 @@ describe("config (04 §6)", () => {
     ]);
   });
 
-  it("rejects an unpriced or $0 model without token caps, against the stub price table (D7)", () => {
-    expect(() => loadConfig({ settings: settingsOf(MODELS), prices: PRICED })).not.toThrow();
+  it("loads an unpriced or $0 model with no token caps (D275), and derives the reserve from a set token cap", () => {
     for (const model of ["unknown/model", "free/zero"]) {
       const settings = settingsOf({ ...MODELS, "models.default.code": model });
-      const issues = issuesOf(() => loadConfig({ settings, prices: PRICED }));
-      expect(issues.map((i) => i.key)).toEqual(["cost.project_token_cap", "cost.thread_token_cap"]);
-      expect(issues[0]?.reason).toContain(model);
+      expect(() => loadConfig({ settings, prices: PRICED })).not.toThrow();
     }
-    // An allowed (override) model counts too.
-    const allowed = settingsOf({ ...MODELS, "models.allowed.code": ["anthropic/model-a", "unknown/x"] });
-    expect(issuesOf(() => loadConfig({ settings: allowed, prices: PRICED }))).toHaveLength(2);
-    // With token caps set it loads, and the operator reserve defaults to 5 % of the project cap (D72).
+    // With token caps set, the operator reserve defaults to 5 % of the project token cap (D72).
     const capped = settingsOf({
       ...MODELS,
       "models.default.code": "unknown/model",
@@ -148,13 +142,45 @@ describe("config (04 §6)", () => {
     expect(cfg.number("cost.operator_reserve_tokens")).toBe(100_000);
   });
 
+  it("takes the literal none for every cap and for the starts budget, and defaults to it (D275, D276)", () => {
+    const cfg = loadConfig({ settings: settingsOf(MODELS), prices: PRICED });
+    for (const k of [
+      "cost.project_cap",
+      "cost.thread_cap",
+      "cost.project_token_cap",
+      "cost.thread_token_cap",
+      "threads.starts_per_24h",
+    ]) {
+      expect(cfg.get(k)).toBe("none");
+    }
+    expect(cfg.get("cost.operator_reserve_tokens")).toBeUndefined();
+    expect(cfg.number("threads.max_running")).toBe(10);
+    const set = loadConfig({
+      settings: settingsOf({ ...MODELS, "cost.project_cap": 3, "threads.starts_per_24h": 7 }),
+      prices: PRICED,
+    });
+    expect(set.number("cost.project_cap")).toBe(3);
+    expect(set.number("threads.starts_per_24h")).toBe(7);
+    for (const bad of ["unlimited", "None", -1]) {
+      expect(
+        issuesOf(() => loadConfig({ settings: settingsOf({ ...MODELS, "cost.thread_cap": bad }), prices: PRICED })),
+      ).toHaveLength(1);
+    }
+    // The schema minimum of max_running stays 1 (D276).
+    expect(
+      issuesOf(() => loadConfig({ settings: settingsOf({ ...MODELS, "threads.max_running": 0 }), prices: PRICED })),
+    ).toHaveLength(1);
+  });
+
   it("checks the cross-field rules", () => {
     const issues = issuesOf(() =>
       loadConfig({
         settings: settingsOf({
           ...MODELS,
-          "limits.readonly.checkpoint_lead": "2h",
+          "limits.readonly.checkpoint_lead": "5h",
+          "cost.project_cap": 10,
           "cost.thread_cap": 30,
+          "coordinator.degraded_window": "40m",
           "bash.default_timeout": "20m",
         }),
         prices: PRICED,
@@ -163,8 +189,17 @@ describe("config (04 §6)", () => {
     expect(issues.map((i) => i.key)).toEqual([
       "limits.readonly.checkpoint_lead",
       "cost.thread_cap",
+      "coordinator.degraded_window",
       "bash.default_timeout",
     ]);
+    // D279: the degraded window must exceed two run deadlines (default 20m), so 41m passes and 40m does not.
+    expect(() =>
+      loadConfig({ settings: settingsOf({ ...MODELS, "coordinator.degraded_window": "41m" }), prices: PRICED }),
+    ).not.toThrow();
+    // D275: with no project cap the thread cap has nothing to be compared with.
+    expect(() =>
+      loadConfig({ settings: settingsOf({ ...MODELS, "cost.thread_cap": 30 }), prices: PRICED }),
+    ).not.toThrow();
     expect(() =>
       loadConfig({ settings: settingsOf({ ...MODELS, "bash.default_timeout": "19m" }), prices: PRICED }),
     ).not.toThrow();

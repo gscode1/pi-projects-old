@@ -79,7 +79,7 @@ describe("deadline (01 §1.6)", () => {
     await send(r, { type: "activity", piType: "message_update" });
     await tick(r, MIN);
     const t = thread(r);
-    expect(t).toMatchObject({ state: "running", extensions: 1, deadline_ms: before + 60 * MIN });
+    expect(t).toMatchObject({ state: "running", extensions: 1, deadline_ms: before + 120 * MIN });
     expect(b.trace.filter((x) => x.kind === "call" && ["abort", "clear_queue"].includes(x.method))).toHaveLength(0);
     const audit = r.s.db.prepare("SELECT detail FROM audit WHERE action = 'wd.R8'").all();
     expect(audit).toHaveLength(1);

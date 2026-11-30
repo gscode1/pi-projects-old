@@ -603,7 +603,7 @@ describe("pp config", () => {
 
   it("get, set and show agree with the daemon; set is revisioned, audited and effective at once", async () => {
     const { d, pp } = await harness();
-    expect((await pp(["config", "get", "threads.max_running"])).out).toEqual(["2"]);
+    expect((await pp(["config", "get", "threads.max_running"])).out).toEqual(["10"]);
     const set = await pp(["config", "set", "threads.max_running", "3"]);
     expect(set.out).toEqual(["threads.max_running set (revision 1); in effect now"]);
     expect(d.config.get("threads.max_running")).toBe(3);
@@ -644,10 +644,14 @@ describe("pp config", () => {
     const bad = await pp(["--json", "config", "set", "threads.max_running", "many"]);
     expect(bad.code).toBe(1);
     expect(errorCode(bad)).toBe("E_CONFIG");
-    expect(d.config.get("threads.max_running")).toBe(2);
-    // Cross-field rules hold: the thread cap may not exceed the project cap.
+    expect(d.config.get("threads.max_running")).toBe(10);
+    // Cross-field rules hold: the thread cap may not exceed the project cap, once both are numbers (D275).
+    expect((await pp(["config", "set", "cost.thread_cap", "500"])).code).toBe(0);
+    expect((await pp(["config", "set", "cost.project_cap", "20"])).code).toBe(1);
+    expect((await pp(["config", "set", "cost.thread_cap", "none"])).code).toBe(0);
+    expect((await pp(["config", "set", "cost.project_cap", "20"])).code).toBe(0);
     expect((await pp(["config", "set", "cost.thread_cap", "500"])).code).toBe(1);
-    expect(d.db.prepare("SELECT count(*) AS n FROM settings").get()).toEqual({ n: 0 });
+    expect(d.db.prepare("SELECT count(*) AS n FROM settings").get()).toEqual({ n: 2 });
     expect((await pp(["config", "set", "threads.max_running"])).code).toBe(2);
     expect((await pp(["config", "frob"])).code).toBe(2);
   });
@@ -702,7 +706,7 @@ describe("pp config", () => {
     const get = await pp(["--json", "config", "get", "cost.project_cap"]);
     expect(get.json?.data).toEqual({
       key: "cost.project_cap",
-      value: 20,
+      value: "none",
       source: "default",
       reload: "live",
       revision: 0,
