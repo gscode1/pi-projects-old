@@ -79,7 +79,7 @@ function merge(base: Record<string, unknown>, over: Record<string, unknown>): Re
   return out;
 }
 
-/** Unpriced models need both token caps (D7); pp-faux's model is unpriced. */
+/** The token caps keep pp-faux's unpriced model bounded in tests; dollar caps are off unless a test sets them (D275). */
 function configToml(c: TestProjectConfig): string {
   const model = c.model ?? FAUX_MODEL;
   const roles = ["coordinator", "readonly", "code"] as const;

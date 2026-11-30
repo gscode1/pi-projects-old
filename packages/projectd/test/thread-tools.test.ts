@@ -396,6 +396,16 @@ describe("rolling start budget (D52, D118)", () => {
   });
 });
 
+describe("start budget default (D276)", () => {
+  it("is none: 60 starts in a row are all accepted and nothing is posted", async () => {
+    const r = rig();
+    expect(r.s.config.get("threads.starts_per_24h")).toBe("none");
+    for (let i = 1; i <= 60; i++) await ok(r.call("thread_start", start(`Thread number ${i}`)));
+    expect(r.posts().filter((p) => p.startsWith("Thread starts paused"))).toEqual([]);
+    expect(r.s.db.prepare("SELECT count(*) AS n FROM audit WHERE action LIKE 'start_budget%'").get()).toEqual({ n: 0 });
+  });
+});
+
 describe("thread_send", () => {
   it("wakes waiting threads (T17, T21), queues for others (T21b), refuses terminal ones (T28)", async () => {
     const r = rig();

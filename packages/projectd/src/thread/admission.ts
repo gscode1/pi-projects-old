@@ -15,11 +15,14 @@ export interface AdmissionLimits {
   maxRunning: number;
   /** `cost.window` (rolling, default 24 h). */
   windowMs: number;
-  projectCapMicros: number;
+  /** Each cap is undefined when its key is `"none"` (D275): that dimension is skipped by every guard. */
+  projectCapMicros: number | undefined;
   projectTokenCap: number | undefined;
-  threadCapMicros: number;
+  threadCapMicros: number | undefined;
   threadTokenCap: number | undefined;
 }
+
+const micros = (usd: number | undefined) => (usd === undefined ? undefined : Math.round(usd * 1e6));
 
 export function admissionLimits(config: EffectiveConfig): AdmissionLimits {
   const optional = (k: string) => {
@@ -29,9 +32,9 @@ export function admissionLimits(config: EffectiveConfig): AdmissionLimits {
   return {
     maxRunning: config.number("threads.max_running"),
     windowMs: config.durationMs("cost.window"),
-    projectCapMicros: Math.round(config.number("cost.project_cap") * 1e6),
+    projectCapMicros: micros(optional("cost.project_cap")),
     projectTokenCap: optional("cost.project_token_cap"),
-    threadCapMicros: Math.round(config.number("cost.thread_cap") * 1e6),
+    threadCapMicros: micros(optional("cost.thread_cap")),
     threadTokenCap: optional("cost.thread_token_cap"),
   };
 }
@@ -168,17 +171,22 @@ function placement(
  * operator reserve pool is outside the cap (01 §7), so only `normal` rows count.
  */
 export function projectGuard(db: Db, now: number, l: AdmissionLimits): boolean {
+  if (l.projectCapMicros === undefined && l.projectTokenCap === undefined) return true;
   const u = db
     .prepare(
       `SELECT coalesce(sum(cost_micros), 0) AS micros, coalesce(sum(input_tokens + output_tokens), 0) AS tokens
        FROM usage WHERE at > ? AND pool = 'normal'`,
     )
     .get(now - l.windowMs) as { micros: number; tokens: number };
-  return u.micros < l.projectCapMicros && (l.projectTokenCap === undefined || u.tokens < l.projectTokenCap);
+  return (
+    (l.projectCapMicros === undefined || u.micros < l.projectCapMicros) &&
+    (l.projectTokenCap === undefined || u.tokens < l.projectTokenCap)
+  );
 }
 
 /** Thread part: lifetime spend below `cost.thread_cap` × (1 + `cap_raises`) (D66), tokens likewise. */
 export function threadGuard(db: Db, c: Pick<Candidate, "id" | "cap_raises">, l: AdmissionLimits): boolean {
+  if (l.threadCapMicros === undefined && l.threadTokenCap === undefined) return true;
   const u = db
     .prepare(
       `SELECT coalesce(sum(cost_micros), 0) AS micros, coalesce(sum(input_tokens + output_tokens), 0) AS tokens
@@ -186,5 +194,8 @@ export function threadGuard(db: Db, c: Pick<Candidate, "id" | "cap_raises">, l: 
     )
     .get(c.id) as { micros: number; tokens: number };
   const k = 1 + c.cap_raises;
-  return u.micros < l.threadCapMicros * k && (l.threadTokenCap === undefined || u.tokens < l.threadTokenCap * k);
+  return (
+    (l.threadCapMicros === undefined || u.micros < l.threadCapMicros * k) &&
+    (l.threadTokenCap === undefined || u.tokens < l.threadTokenCap * k)
+  );
 }

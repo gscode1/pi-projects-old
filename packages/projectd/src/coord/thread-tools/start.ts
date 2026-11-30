@@ -138,10 +138,11 @@ export function threadStartHandler(env: ThreadToolsEnv) {
         fence(env, run);
         const ctx = inboxCtx(env, db);
         const call = opCall("thread_start", raw, run);
-        if (!known()) {
-          const limit = env.config.number("threads.starts_per_24h");
+        // D276: `"none"` (the default) skips the starts guard and its first-refusal post.
+        const startsLimit = env.config.get("threads.starts_per_24h");
+        if (!known() && typeof startsLimit === "number") {
           const w = startsInWindow(db, env.clock.wallMs());
-          if (w.count >= limit) return { refused: refuseStart(env, db, limit, w) };
+          if (w.count >= startsLimit) return { refused: refuseStart(env, db, startsLimit, w) };
         }
         const r = env.ops.runDb(db, call, (opId) => {
           if (getThread(db, threadId) !== undefined) {
