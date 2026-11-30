@@ -1,5 +1,5 @@
 // `FakeWorkspaceProvider`: the second `WorkspaceProvider` (D24), an in-memory model of a git project with worktrees,
-// branches and remotes. The contract suite (test/workspace-contract.test.ts) runs against it and the local provider;
+// branches and remotes. The contract suite (test/workspace-contract.ts) runs against it and the local provider;
 // T1 tests of the workspace operations and the thread runtime use it with fault switches.
 
 import { PpError } from "@pp/protocol";
