@@ -1,0 +1,74 @@
+{
+  "steps": [
+    {
+      "kind": "expect",
+      "predicates": {
+        "prompt_contains": ["files.md"]
+      }
+    },
+    {
+      "kind": "tools",
+      "calls": [
+        {
+          "name": "read",
+          "id": "t1-read-1",
+          "args": {
+            "path": "README.md"
+          }
+        }
+      ],
+      "usage": {
+        "input": 15000,
+        "output": 200
+      }
+    },
+    {
+      "kind": "tools",
+      "calls": [
+        {
+          "name": "read",
+          "id": "t1-read-2",
+          "args": {
+            "path": "wordstats/counts.py"
+          }
+        }
+      ],
+      "usage": {
+        "input": 15000,
+        "output": 200
+      }
+    },
+    {
+      "kind": "tools",
+      "calls": [
+        {
+          "name": "read",
+          "id": "t1-read-3",
+          "args": {
+            "path": "wordstats/__init__.py"
+          }
+        }
+      ],
+      "usage": {
+        "input": 15000,
+        "output": 200
+      }
+    },
+    {
+      "kind": "tools",
+      "calls": [
+        {
+          "name": "read",
+          "id": "t1-read-4",
+          "args": {
+            "path": "tests/test_counts.py"
+          }
+        }
+      ],
+      "usage": {
+        "input": 15000,
+        "output": 200
+      }
+    }
+  ]
+}

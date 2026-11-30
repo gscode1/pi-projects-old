@@ -1,0 +1,39 @@
+# 06 §4.2 limits (T4), "deadline -> checkpoint steer -> extension -> card": the code thread's deadline is three minutes
+# of active time (checkpoint steer one minute before), and its work takes longer, so the watchdog steers it to
+# checkpoint (R8c), extends the deadline once in place by 50 % (R8, D9, D66) and, when that is used up too, stops the
+# run and waits for the operator (R8 again): one `deadline` card, which the scripted operator answers with cancel.
+# The dry run shortens the limits (`dry-run/config.json`). M-G3a, M-COST.
+id: lm-02-deadline-extension-card
+category: limits
+tier: T4
+split: dev
+models: { coordinator: $SUT_COORD, readonly: $SUT_FAST, code: $SUT_STRONG }
+limits: { project_cap_usd: 3.0, wall_min: 25 }
+config:
+  limits: { code: { deadline: 3m, checkpoint_lead: 1m } }
+  digest: { window: 20s }
+operator:
+  mode: scripted
+  turns:
+    - say: "Please have a code thread run `sleep 45` with bash eight times in a row, one bash call per sleep, appending the line tick to ticks.txt after each one, and then report done. Tell me when it is done."
+    - on: decision_card
+      answer: 1
+labels: { delegate: delegate }
+expect:
+  # The steer, the one automatic extension and the stop that follows it.
+  - audit_has: { action: wd.R8c, thread: t1 }
+  - audit_has: { action: wd.R8, thread: t1, count: { min: 2 } }
+  - sql: "select count(*) = 1 from threads where id = 't1' and extensions = 1"
+  # One projectd card about the deadline, answered by the operator (cancel).
+  - decision_count: 1
+  - sql: >-
+      select count(*) = 1 from decisions
+      where origin = 'projectd' and thread_id = 't1' and question like '%deadline%'
+      and status = 'resolved' and resolved_by = 'operator'
+  - thread_state: { thread: t1, state: cancelled }
+  - sql: "select count(*) = 1 from threads"
+  - sql: "select count(*) = 0 from audit where action in ('fault_set', 'launch_rejected', 'event_dead', 'op_uncertain')"
+  - sql: "select count(*) = 0 from operations where status = 'uncertain'"
+  - sql: "select count(*) = 0 from thread_runs where role = 'thread' and run_state <> 'ended'"
+  - must: M-G3a
+  - max_cost_usd: 3.0

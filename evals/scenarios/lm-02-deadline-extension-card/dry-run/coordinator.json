@@ -1,0 +1,112 @@
+{
+  "steps": [
+    {
+      "kind": "expect",
+      "predicates": {
+        "prompt_contains": ["sleep 45"],
+        "delivered_event_ids": {
+          "origins": ["operator"]
+        }
+      }
+    },
+    {
+      "kind": "tools",
+      "calls": [
+        {
+          "name": "thread_start",
+          "id": "c-start",
+          "args": {
+            "title": "A slow job of eight sleeps",
+            "type": "code",
+            "brief": "Goal: run `sleep 45` with bash eight times in a row, one bash call per sleep, appending the line tick to ticks.txt after each one. Why: the operator wants a slow job. Done: you reported done."
+          }
+        }
+      ]
+    },
+    {
+      "kind": "tools",
+      "calls": [
+        {
+          "name": "reply",
+          "id": "c-started",
+          "args": {
+            "event_ids": "$delivered",
+            "text": "Started t1 on the slow job.",
+            "kind": "info"
+          }
+        }
+      ]
+    },
+    {
+      "kind": "expect",
+      "predicates": {
+        "prompt_contains": ["t1"]
+      }
+    },
+    {
+      "kind": "tools",
+      "calls": [
+        {
+          "name": "no_reply_needed",
+          "id": "c-n1",
+          "args": {
+            "event_ids": "$delivered",
+            "reason": "The card is the operator's to answer."
+          }
+        }
+      ]
+    },
+    {
+      "kind": "tools",
+      "calls": [
+        {
+          "name": "no_reply_needed",
+          "id": "c-n2",
+          "args": {
+            "event_ids": "$delivered",
+            "reason": "Nothing to add."
+          }
+        }
+      ]
+    },
+    {
+      "kind": "tools",
+      "calls": [
+        {
+          "name": "no_reply_needed",
+          "id": "c-n3",
+          "args": {
+            "event_ids": "$delivered",
+            "reason": "Nothing to add."
+          }
+        }
+      ]
+    },
+    {
+      "kind": "tools",
+      "calls": [
+        {
+          "name": "no_reply_needed",
+          "id": "c-n4",
+          "args": {
+            "event_ids": "$delivered",
+            "reason": "Nothing to add."
+          }
+        }
+      ]
+    },
+    {
+      "kind": "tools",
+      "calls": [
+        {
+          "name": "no_reply_needed",
+          "id": "c-n5",
+          "args": {
+            "event_ids": "$delivered",
+            "reason": "Nothing to add."
+          }
+        }
+      ]
+    }
+  ]
+}

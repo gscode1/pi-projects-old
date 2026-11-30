@@ -1,0 +1,14 @@
+{
+  "clock": {
+    "tick": "500ms"
+  },
+  "digest": {
+    "window": "1s"
+  },
+  "limits": {
+    "code": {
+      "deadline": "8s",
+      "checkpoint_lead": "3s"
+    }
+  }
+}

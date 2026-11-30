@@ -1,0 +1,69 @@
+{
+  "steps": [
+    {
+      "kind": "expect",
+      "predicates": {
+        "prompt_contains": ["STATUS.md"]
+      }
+    },
+    {
+      "kind": "tools",
+      "calls": [
+        {
+          "name": "bash",
+          "id": "t1-run-1",
+          "args": {
+            "command": "python3 -m unittest discover -s tests"
+          }
+        }
+      ]
+    },
+    {
+      "kind": "expect",
+      "predicates": {
+        "prompt_contains": ["resumes work that was interrupted"]
+      }
+    },
+    {
+      "kind": "tools",
+      "calls": [
+        {
+          "name": "bash",
+          "id": "t1-run-2",
+          "args": {
+            "command": "python3 -m unittest discover -s tests"
+          }
+        }
+      ]
+    },
+    {
+      "kind": "tools",
+      "calls": [
+        {
+          "name": "write",
+          "id": "t1-status",
+          "args": {
+            "path": "STATUS.md",
+            "content": "tests pass\n"
+          }
+        }
+      ]
+    },
+    {
+      "kind": "tools",
+      "calls": [
+        {
+          "name": "report",
+          "id": "t1-report",
+          "args": {
+            "kind": "done",
+            "summary": "Ran the suite (it passes) and wrote STATUS.md.",
+            "deliverables": {
+              "files": ["STATUS.md"]
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

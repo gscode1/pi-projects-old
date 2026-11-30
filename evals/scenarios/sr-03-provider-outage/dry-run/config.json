@@ -1,0 +1,8 @@
+{
+  "clock": {
+    "tick": "500ms"
+  },
+  "faults": {
+    "probe_backoff": ["2s"]
+  }
+}
