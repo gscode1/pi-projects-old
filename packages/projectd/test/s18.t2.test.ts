@@ -152,6 +152,7 @@ describe("S18: coordinator + 2 threads", () => {
         reap: (i, s, o) => local.reap(i, s, o),
         isAlive: (i) => local.isAlive(i),
         pollGroup: (g) => local.pollGroup(g),
+        sampleGroups: (p) => local.sampleGroups(p),
         forgetObservations: () => local.forgetObservations(),
         describeGroup: (p) => local.describeGroup(p),
         scanOrphans: (d) => local.scanOrphans(d),

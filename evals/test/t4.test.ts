@@ -63,7 +63,7 @@ describe("the T4 suite", () => {
       expect(existsSync(join(s?.dir ?? "", "tests")), id).toBe(true);
     }
     expect(dryRunConfig(t4.find((s) => s.id === "sr-01-hung-tool-resume") as never)).toMatchObject({
-      limits: { code: { per_tool: "62s" } },
+      limits: { code: { per_tool: "20s" } },
     });
     expect(dryRunConfig(t4.find((s) => s.id === "cd-01-add-function") as never)).toBeUndefined();
   });

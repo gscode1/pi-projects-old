@@ -232,12 +232,12 @@ describe("price check from pi's catalog (D7)", () => {
     expect(isPriced(PI_CATALOG_PRICES, "pp-faux/faux-1")).toBe(false);
   });
 
-  it("config accepts a priced model map without token caps and requires caps for an unpriced one", () => {
+  it("config accepts a model map without token caps, priced or not (D275)", () => {
     const models = (m: string) =>
       ["coordinator", "readonly", "code"].map((r) => ({ key: `models.default.${r}`, value: JSON.stringify(m) }));
     expect(() =>
       loadConfig({ settings: models("openai-codex/gpt-6.1-terra"), prices: PI_CATALOG_PRICES }),
     ).not.toThrow();
-    expect(() => loadConfig({ settings: models("pp-faux/faux-1"), prices: PI_CATALOG_PRICES })).toThrow(/no price/);
+    expect(() => loadConfig({ settings: models("pp-faux/faux-1"), prices: PI_CATALOG_PRICES })).not.toThrow();
   });
 });

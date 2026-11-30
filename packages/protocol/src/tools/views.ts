@@ -155,6 +155,8 @@ export const StatusView = Type.Object({
     fault_class: Type.Optional(Type.String()),
   }),
   coordinator: CoordState,
+  /** `models.default.coordinator`; absent when the status is read without projectd (`pp status` read-only). */
+  coordinator_model: Type.Optional(Str(200)),
   /** Thread count per state; states with no thread may be absent. */
   threads: Type.Partial(Type.Object(Object.fromEntries(THREAD_STATES.map((s) => [s, Count])))),
   open_cards: Count,

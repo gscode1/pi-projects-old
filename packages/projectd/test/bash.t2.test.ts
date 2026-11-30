@@ -1,6 +1,6 @@
 // M3-4 (T2): the bash override (03 §2.1) in a real pi 1.7.0 `code` thread over pp-faux, with projectd's agent channel
 // and shell registry (`child_pgids`) on the other end. Spike probes as regressions (plan §2):
-//   S7:   the hook-set timeout kills a `sleep 3600` without a timeout at the clamp ± 2 s (first test of M3-4);
+//   S7:   the hook-set clamp kills a `sleep 3600` whose explicit timeout exceeds the cap, at the cap ± 2 s (D278);
 //   S8:   after `kill -9` of pi, projectd's registry kill takes down foreground and `&` shells;
 //   S8c:  a supervisor that never acks `shell_start` → the command never runs and the group is killed;
 //   S15b: fd 3 in the override's shell is not the agent socket (closed before the command runs);
@@ -29,7 +29,7 @@ const LIMITS: WelcomeLimits = {
   req_timeout_ms: 30_000,
   req_timeout_ms_by_method: {},
   gate_ack_timeout_ms: 10_000,
-  bash_default_timeout_s: 600,
+
   bash_max_timeout_s: 1140,
   shell_kill_grace_ms: 2000,
   log_max_per_run: 64,
@@ -111,22 +111,26 @@ const endOf = (pc: PiChild, id: string) =>
     Extract<BackendEvent, { type: "tool_end" }> | undefined;
 
 describe("bash override with a real pi child", () => {
-  it("S7: a bash call without a timeout is killed at the hook-set clamp ± 2 s", { timeout: 30_000 }, async () => {
-    const CLAMP_S = 4;
-    const r = await rig(
-      { steps: [tool("bash", { command: "sleep 3600" }, "s7"), text("done")] },
-      {
-        limits: { bash_max_timeout_s: CLAMP_S },
-      },
-    );
-    const startAt = await waitEvent(r.pc, toolStart("s7"), 10_000);
-    const endAt = await waitEvent(r.pc, toolEnd("s7"), 15_000);
-    expect(endOf(r.pc, "s7")?.isError).toBe(true);
-    expect(Math.abs(endAt - startAt - CLAMP_S * 1000)).toBeLessThan(2000);
-    expect(r.started).toHaveLength(1);
-    await until(() => groupGone(r.started[0] ?? 0), 3000);
-    await waitEvent(r.pc, (e) => e.type === "agent_settled", 10_000);
-  });
+  it(
+    "S7: an explicit timeout above the cap is killed at the clamp ± 2 s (no default timeout, D278)",
+    { timeout: 30_000 },
+    async () => {
+      const CLAMP_S = 4;
+      const r = await rig(
+        { steps: [tool("bash", { command: "sleep 3600", timeout: 3000 }, "s7"), text("done")] },
+        {
+          limits: { bash_max_timeout_s: CLAMP_S },
+        },
+      );
+      const startAt = await waitEvent(r.pc, toolStart("s7"), 10_000);
+      const endAt = await waitEvent(r.pc, toolEnd("s7"), 15_000);
+      expect(endOf(r.pc, "s7")?.isError).toBe(true);
+      expect(Math.abs(endAt - startAt - CLAMP_S * 1000)).toBeLessThan(2000);
+      expect(r.started).toHaveLength(1);
+      await until(() => groupGone(r.started[0] ?? 0), 3000);
+      await waitEvent(r.pc, (e) => e.type === "agent_settled", 10_000);
+    },
+  );
 
   it("S8: after kill -9 of pi, the registry kill takes down a foreground shell", { timeout: 40_000 }, async () => {
     const r = await rig({ steps: [tool("bash", { command: "sleep 3600" }, "fg")] });

@@ -27,7 +27,7 @@ const LIMITS: WelcomeLimits = {
   req_timeout_ms: 30_000,
   req_timeout_ms_by_method: {},
   gate_ack_timeout_ms: 10_000,
-  bash_default_timeout_s: 60,
+
   bash_max_timeout_s: 120,
   shell_kill_grace_ms: 2000,
   log_max_per_run: 64,

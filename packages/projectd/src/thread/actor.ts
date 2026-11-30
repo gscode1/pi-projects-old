@@ -72,7 +72,7 @@ import type { Txns } from "../store/txn.ts";
 import { auditRung, auditStateChange } from "../trace/schema.ts";
 import { costLimits, evaluateCostMode } from "../cost/index.ts";
 import { capFailure } from "../watchdog/caps.ts";
-import { extensionMs, watchdogLimits } from "../watchdog/limits.ts";
+import { extensionMs, stuckLimits, watchdogLimits } from "../watchdog/limits.ts";
 import { GapGrace } from "../watchdog/gap.ts";
 import { type CapFailure, type Rung, selectRung } from "../watchdog/rungs.ts";
 import { writeRunStamp } from "../trace/stamp.ts";
@@ -766,6 +766,7 @@ export class ThreadActor {
 
   private onAgentEvent(child: Child, m: string, p: Payload): Promise<void> | void {
     if (m === "shell_exit") return this.d.shells.shellExit(this.runId, p);
+    if (m === "shell_output") return this.d.shells.shellOutput(this.runId, p);
     if (child !== this.child || child.owned) return;
     if (m === "run_label" || m === "compaction_blocked") {
       recordLabel(
@@ -930,6 +931,29 @@ export class ThreadActor {
     await this.evaluate(alive, at);
   }
 
+  /**
+   * D278: the detector found the shell quiet. Audit `wd.shell_stuck` and tell the package to stop that group (its
+   * TERM, grace, KILL) and fail the tool. The run continues; no restart is counted. If the package does not act, R2
+   * fires a minute past the shell's `due_at`.
+   */
+  stopShell(pgid: number, quietS: number): Promise<void> {
+    return this.enqueue("shell_stop", async () => {
+      const child = this.child;
+      if (child === undefined || child.owned || this.action !== undefined) return;
+      // One DB-only audit row: the 02 §7.1 "DB tool call" shape, so `PP_FAULT` brackets it like any such write.
+      this.d.txns.tx("tool_call", (db) => {
+        auditRung(db, this.d.clock, {
+          rung: "shell_stuck",
+          subject: this.threadId,
+          runGen: this.run?.runGen ?? 0,
+          successor: "shell_stop",
+          detail: { pgid, quiet_s: quietS },
+        });
+      });
+      await child.channel.sendEvent("shell_stop", { pgid, reason: "stuck", quiet_s: quietS }).catch(() => undefined);
+    });
+  }
+
   /** `int.gap` (01 §6): baselines restart and one idle window of grace opens; active time adds only `dm` (D73). */
   gap(): void {
     const at = this.d.clock.monotonicMs();
@@ -955,6 +979,9 @@ export class ThreadActor {
     };
     const runState =
       this.phase === "launching" ? "launching" : run === undefined ? "idle" : run.started ? "streaming" : "dispatching";
+    // D278: an open `bash` call with a registered shell is judged by its own `due_at`, not by the per-tool wall clock.
+    const bashDue = this.d.shells.bashDue(this.runId, stuckLimits(config));
+    const openBash = [...bashDue].filter(([id]) => run?.signals.openTools.has(id) === true).map(([, due]) => due);
     const rung = selectRung({
       now,
       limits: watchdogLimits(config, this.a.type),
@@ -967,6 +994,8 @@ export class ThreadActor {
       steer: { extensions: t.extensions, sentPeriod: t.steer_sent_period },
       cap: run?.cap ?? null,
       oldestToolAt: run?.signals.oldestOpenTool()?.startedAt ?? null,
+      perToolAt: run?.signals.oldestOpenTool((id) => bashDue.has(id))?.startedAt ?? null,
+      bashDueAt: openBash.length === 0 ? null : Math.min(...openBash),
       spanAt: run?.signals.openSpan?.startedAt ?? null,
       lastEventAt: run?.signals.lastEventAt ?? now,
     });

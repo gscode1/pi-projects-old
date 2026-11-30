@@ -16,7 +16,7 @@ This file **owns** every state enum and event name below; `design/02-store.md` o
 | **ChildHost** | D24 seam for every process effect: `spawn` → {rpc stream, agent stream, identity}, `signal`, `killTree`, `reap`, `isAlive(identity)`. v1 has one local implementation (03 §4.0) |
 | **WorkspaceProvider** | D24 seam for every workspace effect: `inspect`, `prepare`, `collect` (= `snapshot`, then `push` by projectd, D34, D100), `cleanup`, `probe`. v1: worktree/shared/none (02 §5) |
 | **run_gen** | Per-thread (and per-coordinator) integer, incremented by every `dispatch`. Fences every event and action (§3.4) |
-| **slot** | A `max_running` unit (default 2). Held by a thread while it has a `thread_runs` row with `run_state ≠ ended` |
+| **slot** | A `max_running` unit (default 10, D276). Held by a thread while it has a `thread_runs` row with `run_state ≠ ended` |
 | **obligation** | A durable wait item owned by a thread: `ticket` (from `ask_coordinator`), `timer` (from `wake_me`), `decision` (blocking card for the thread). Status `open → satisfied → delivered`, or `expired`/`cancelled` |
 | **inbox event** | An `events` row (02 §1.1) addressed to a child; kinds, origin, trust and priority in §5.4 (D75). Every prompt to any child is built from inbox events with ids. "Outbox" means only push-channel rows (02 §1.3) |
 | **terminal tool** | Thread: `report`. Coordinator: `reply`, `decision_request`, `no_reply_needed`. Returns `terminate: true` |
@@ -82,7 +82,7 @@ the slot is released only by `int.reaped`.
 
 | # | From | Event | Guard | Action | To | Owner |
 |---|---|---|---|---|---|---|
-| T1 | — | `cmd.thread_start(…, follows?)` | type and model allowed; fewer than `threads.starts_per_24h` starts in the rolling 24 h (else `E_OVER_LIMIT` + one operator post per window, D52); `follows` (D11) is `done`/`failed` | insert thread + brief inbox event + `workspaces` row (`none`: `active`; `worktree`: `creating`, and projectd starts its own `worktree_create` operation, D68, 02 §5; `follows` → branch from that thread's branch tip; a dirty base never refuses: result `base_dirty: true` + count, read before the transaction, D27); the tool returns at once | `queued` | co |
+| T1 | — | `cmd.thread_start(…, follows?)` | type and model allowed; fewer than `threads.starts_per_24h` starts in the rolling 24 h (when set; default `none` skips the guard, D276) (else `E_OVER_LIMIT` + one operator post per window, D52); `follows` (D11) is `done`/`failed` | insert thread + brief inbox event + `workspaces` row (`none`: `active`; `worktree`: `creating`, and projectd starts its own `worktree_create` operation, D68, 02 §5; `follows` → branch from that thread's branch tip; a dirty base never refuses: result `base_dirty: true` + count, read before the transaction, D27); the tool returns at once | `queued` | co |
 | T2 | `queued`/`ready` | `int.slot_free` / tick | slot free; no project fault; mode ≠ `capped`; FIFO head (`ready` first) among threads with `ready_at ≤ now` (D64); a `worktree` workspace is `active` (else stays `queued(workspace_creating)`, D68); a `shared` workspace takes its lease here (busy → stays `queued(workspace_busy)`, 02 §5) | `admit` (slot + cost guard, one tx, §7); `ChildHost.spawn` | `running/launching` | pd |
 | T3 | `running/launching` | `rpc.ready` (after `rpc.hello` passed) | tool set == expected for role/type; bash override present (03 §1.6) | `dispatch` next prompt (coalesced inbox) | `running/dispatching` | pd |
 | T4 | `running/launching` | `rpc.hello` or `rpc.ready` mismatch, spawn ENOENT/EACCES | — | kill; `int.fault_set(config)` | `ready` (no budget used) | pd |
@@ -176,10 +176,15 @@ cap; no progress heuristic exists (D1).
 - Deadline = active time (§6). At `deadline − checkpoint_lead` the watchdog sends **one** `checkpoint_steer` per
   deadline period ("finish the current tool, end the run with `report(checkpoint)`, start no new work"); the period is
   `threads.extensions`, recorded in `threads.steer_sent_period` when the steer is sent (D76).
-- At the deadline (`wd.R8`): if the automatic extension is unused, `deadline_ms += 50 %` of the type deadline **in
+- At the deadline (`wd.R8`): if the automatic extension is unused, `deadline_ms += 50 %` of the type deadline (2 h readonly, 4 h code with the D277 defaults) **in
   place**: no action, no abort, audited, operator-visible in the catch-up summary; a new steer period starts (D66).
   Otherwise successor `wait:waiting_operator(deadline)` with a projectd card "extend by 50 % / cancel"
   (operator-only; the coordinator gets a hint, T29 applies).
+- The checkpoint lead, the span limit and the per-tool limit measure single steps, not the whole job, so D277 left
+  them as they were. The two coordinator run caps (`run_deadline`, `turns`) are the only runaway bound on the
+  coordinator once D275 and D276 remove the cost cap and the start budget (D279); `coordinator.degraded_window` must
+  exceed twice `run_deadline` (04 §6), or two run-deadline failures could never land inside it.
+- **A long bash command and R8c (D278).** pi delivers nothing to the model while a tool is open, so the checkpoint steer cannot reach it during a long command: a multi-hour command meets R8 directly (the automatic extension, then the `deadline` card), and the time counts as active.
 - Threads have no turn cap (D1, Fable FB15); runs are bounded by the deadline, the cost caps and the no-progress
   count (O4). Thread cost or token cap (`wd.R7`) → `wait:waiting_operator(thread_cost)` card "raise by $N / cancel".
   Expiry for any cause is measured from the **first** entry for that cause (P5).
@@ -256,6 +261,7 @@ clear; no thread restart budget is consumed; the probe is a coordinator (or thre
 | `run_state` | §1.2 | Rungs branch on it |
 | `last_event_at` | any `rpc.*` event | monotonic |
 | `open_tools` | map `toolCallId → {name, started_at}` from `rpc.tool_start/end` | Concurrent tools (A4). **Exempt:** every role tool (04 §1.1, D81): projectd runs and bounds them itself (`web_fetch.timeout`, the package request timeout of `welcome.limits`) |
+| `shell` (per open `bash` call with an `alive` shell row, D278) | `shell_start`, `shell_output{pgid, bytes}` (package, at most every 15 s, only when changed), and once per tick one `ChildHost.sampleGroups(pgids)` for all shells: the pids of the shell's process group and their summed user+sys CPU (Linux `/proc/*/stat`, macOS one `ps -A -o pid=,pgid=,time=`, the fake table in T1). A failed sample counts as "not quiet" and is logged | In memory per boot (shells never outlive projectd; no DDL). Feeds the stuck detector and the shell's `due_at` (§3.3) |
 | `open_span` | `rpc.span_start/end` | retry or compaction |
 | `turns`, `usage` | `rpc.turn_end` | per run / per thread / per project |
 | `active_ms`, `pgid_alive` | §6; `rpc.exit` or `ChildHost.isAlive(identity)` each tick (local: identity check + `kill(-pgid,0)`; also every `alive` shell row of this boot, storing `child_pgids.last_seen_at`, D70) | deadline; crash |
@@ -280,10 +286,11 @@ clear; no thread restart budget is consumed; the probe is a coordinator (or thre
 | Start window (spawn → `agent_start`) | 2 min | 2 min | 2 min |
 | Idle base (no `rpc.*` event, no non-exempt open tool, no span) | 10 min | 10 min | 3 min |
 | Idle factor by thinking level | off/minimal/low/medium ×1, high ×1.5, xhigh ×2 | same | same |
-| Per-tool (oldest non-exempt open tool); in-child bash timeout `min(input ?? 10 min, L)`, L = per-tool − 1 min (`code`: 19 min; 03 §2.1) | 5 min | 20 min | 2 min |
+| Per-tool (oldest non-exempt open tool). **`bash` has no default timeout (D278):** a `bash` call with a registered shell is judged by the stuck detector below and by its `due_at` (R2), not by this limit; an explicit `timeout` is capped at `bash.max_timeout` (2 h) | 5 min | 20 min | 2 min |
+| Bash stuck detector (D278; `code` threads) | n/a | `bash.stuck_after` 10 min, `bash.stuck_cpu` 3 s | n/a |
 | Span (retry/compaction) | 10 min | 10 min | 10 min |
-| Deadline (active time) / checkpoint lead | 2 h / 10 min | 4 h / 15 min | 10 min per run (gap-adjusted monotonic, D73) / none |
-| Turns per run | none (D1) | none (D1) | 30 |
+| Deadline (active time, D277) / checkpoint lead | 4 h / 10 min | 8 h / 15 min | 20 min per run (gap-adjusted monotonic, D73; D279) / none |
+| Turns per run | none (D1) | none (D1) | 60 (D279) |
 | Restart budget (counted) / free resumes between valid reports | 2 / 3 | 2 / 3 | n/a (failure counter, §2.2) |
 
 ### 3.3 Rungs (first match wins, in this order)
@@ -295,9 +302,11 @@ clear; no thread restart budget is consumed; the probe is a coordinator (or thre
 | R8 | `active_ms ≥ deadline` | §1.6: extension unused → `deadline_ms` raised in place, no action (D66); else `wait:waiting_operator(deadline)` | run deadline → K6 |
 | R8c | `active_ms ≥ deadline − lead`, `streaming`, `steer_sent_period ≠ extensions` (D76) | `checkpoint_steer` only; does not hold the child | — |
 | R7 | coordinator turn cap, or a cost/token cap failing at a `turn_end` check (§7) | thread cap → `wait:waiting_operator(thread_cost)`; project cap → `wait:ready(capped)` | turn cap → K6; project cap: run with a delivered operator event continues on the reserve, else K9 (§7, D72); reserve guard fails → K9 |
-| R2 | oldest non-exempt open tool > per-tool | `resume` (counted) | K6 |
+| R2 | oldest non-exempt open tool > per-tool; **for a `bash` call with a registered shell (D278) instead: the call is still open at `due_at` + 1 min**, i.e. the package did not act on the stop or the timeout | `resume` (counted) | K6 |
 | R6 | `open_span` > span limit | `resume` (free if eligible, §3.6) | K6 |
 | R4 | `streaming`, idle > base × factor | `resume` (free if eligible) | K6 |
+
+**The bash stuck detector (D278).** Once per tick, for each open `bash` call whose shell row is `alive` and whose call carries no explicit `timeout`, projectd compares the shell's signals over a sliding window of `bash.stuck_after` (default 10 min, 20 samples at the 30 s tick). The shell is **quiet** when the output delta is 0, the process-group pid set is unchanged and the group CPU delta is below `bash.stuck_cpu` (default 3 s, about 0.5 % of a core; a rate, so an idle foreground server or `tail -f` does not reset the clock for ever). Quiet on two consecutive ticks (the package reports bytes at most every 15 s, so late output must not be missed) writes audit `wd.shell_stuck{pgid, quiet_s}` and sends the `shell_stop{pgid, reason: "stuck"}` frame. The package then does its TERM, 2 s, KILL on the group and fails the tool with "stopped by the supervisor: no output, no CPU use and no process change for 10 min. Partial output is above. To wait on purpose use `wake_me`, poll in a loop, or rerun with an explicit `timeout`." The run continues and no restart is counted; ending the tool is the only way to tell the thread, because pi delivers nothing to the model while a tool is open. An explicit `timeout` (seconds) from the model is a declared wait: the detector is off for that call and the package kills at the timeout as before, capped at `bash.max_timeout`; `shell_start` carries `timeout_s` so projectd knows. projectd keeps one `due_at` per shell: `last_activity + stuck_after`, the time the stop was sent, or `start + timeout`. A `bash` call with no registered shell (hung before the gate) keeps the plain wall-clock `per_tool`; `limits.code.per_tool` still bounds every other tool; the 1 min margin is fixed in code. **Not caught:** a busy loop (CPU grows; bound: the thread deadline); `setsid` escapees are not sampled (D4). **Caught on purpose:** silent work outside the group (`ssh host job`, a quiet `docker run`, `kubectl wait`) and `sleep 1800` are stopped at 10 min; a wait belongs in `wake_me`, which does not hold a running slot. The deadline counts bash time as active; R8c's checkpoint steer cannot reach the model during a long command, so a multi-hour command meets R8 directly (extension, then the card), see §1.6. `no_progress_checkpoints` and R4 idle are unaffected.
 
 "R9" (budget exhausted) is the guard of T12, not a rung; `settled` without a report is O7, not a rung.
 
@@ -442,7 +451,7 @@ Documented gaps (P43): total channel failure, and projectd itself down (dead-man
 | Thread keeps failing on a provider error (D64 repeat rule) | projectd card "t<n> keeps failing on a provider error: <class, status>" (resume / restart / cancel, §1.6) | at once |
 | Event superseded at `done`/`failed` (D71) | coordinator hint; operator post for an `operator_attached` event | at once |
 | No report twice (O7) / wake escalation (T16) / checkpoint loop (O4 `no_progress`) | coordinator hint; then T18 card after 30 min | chained |
-| Thread-start budget refused (T1, `starts_per_24h`) | "Thread starts paused until T: N started in 24 h; raise `threads.starts_per_24h`" | first refusal per window |
+| Thread-start budget refused (T1, `starts_per_24h`, only when set) | "Thread starts paused until T: N started in 24 h; raise `threads.starts_per_24h`" | first refusal per window |
 | `waiting_coordinator` expiry (T18) | projectd card | 30 min after delivery, or after entry while `capped` or under a project fault (D72) |
 | Deadline after extension / thread cost cap | projectd card | at once |
 | Deadline auto-extension granted | catch-up summary line | next summary |
@@ -525,7 +534,16 @@ nudges are redeliveries of existing events (02 §1.1), not kinds. `trigger` (v1.
   ≤ `clock.tick`, equal mono and wall deltas), so long test jumps are harness loops and never look like a gap; a
   line with unequal deltas simulates a suspend (04 §8.1).
 
-## 7. Cost cap (D7)
+## 7. Cost cap (D7, D275)
+
+- **No cap by default (D275).** `cost.project_cap`, `cost.thread_cap`, `cost.project_token_cap` and
+  `cost.thread_token_cap` take a number or the literal `"none"` (the default). A dimension set to `none` is skipped in
+  the admission and `turn_end` guards below. With no project cap in either dimension, `capped` mode is unreachable,
+  there is no warning or exit post, no reserve pool (all coordinator usage is `pool='normal'`), and K9 and R7-project
+  never fire. With no thread cap, R7-thread, the `thread_cost` card and `cap_raises` are inert. `cost.operator_reserve`,
+  `warn_pct`, `exit_pct` and the derived `operator_reserve_tokens` keep their defaults and apply once a project cap is
+  set. Usage rows, `pp status` `cost_24h_usd` and `pp stats` are unchanged. Everything below describes a project with
+  the caps set.
 
 - **Accounting:** one `usage` row per `rpc.turn_end` (tokens, $, child, run_gen, wall ts), coordinator included.
   Retries are runs and count. Source per S14: the `turn_end` usage (Σ equals `get_session_stats` at settle; mid-run
@@ -542,10 +560,12 @@ nudges are redeliveries of existing events (02 §1.1), not kinds. `trigger` (v1.
   admission and every `turn_end` of such a run; any other coordinator run is stopped after the current turn (K9). A
   failing reserve guard stops the run the same way, and its operator events get the template "capped until T or raise
   the cap".
-- **Unpriced models:** a mapped model with no price in pi's table reports $0, so `pp init` requires the token caps
-  when any mapped model has no price; `pp doctor` warns that dollars are notional under a subscription login.
-- **Defaults:** project $20 / rolling 24 h; thread $5 cumulative over the thread's life (D7 "per thread run" read as per
-  thread, see §10); token caps unset unless required; operator reserve $1 / 24 h outside the cap; warning at 80 %.
+- **Unpriced models:** a mapped model with no price in pi's table reports $0, so a dollar cap does not bind it; the
+  token caps are its bound. `pp init` and `pp doctor` say so (D275) but no longer require them; `pp doctor` also warns
+  that dollars are notional under a subscription login.
+- **Defaults (D275):** no cap in any dimension. Suggested starting values the notice names: a project cap per
+  rolling 24 h (`cost.window`) and a thread cap cumulative over the thread's life (D7 "per thread run" read as per
+  thread, see §10). Operator reserve $1 / 24 h outside the cap and warning at 80 % apply once a project cap is set.
 - **Mechanics (D220-D222):** `evaluateCostMode` runs in every `turn_end` transaction and on the tick; the warning, `capped` and its exit are posted once per change. The project guard sums the `normal` pool only. A coordinator run is charged to the reserve from dispatch under `capped`, or after the turn that hit the cap when it holds an operator event; K9 aborts once and requeues. With the reserve exhausted, no coordinator run starts and each queued operator event gets one template (`auto_answered_at`, event stays `queued`). `cost.operator_reserve_tokens` applies only where `cost.project_token_cap` is set.
 - **`capped` mode** at 100 %: post + push once; no thread admission (running runs end at their next failed `turn_end`
   check, successor `wait:ready(capped)`, not counted); coordinator dispatch only for `origin=operator` events from the

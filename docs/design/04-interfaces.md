@@ -169,7 +169,7 @@ MessageView    { message_id, dir: "in"|"out", author: "operator"|"coordinator"|"
                  in_reply_to_message_ids: string[] /* the operator messages of those events */ }
 DecisionView   { decision_id, thread_id?, origin, question, options /* ≤ 5: a T18 card adds cancel, D119 */, recommended, reason, status, answer?,
                  resolved_by?, ticket_ids: string[], created_at }
-StatusView     { project_id, mode: { coord_mode, capped, safe, fault_class? }, coordinator: CoordState, threads: { [state]: number },
+StatusView     { project_id, mode: { coord_mode, capped, safe, fault_class? }, coordinator: CoordState, coordinator_model? /* D272 */, threads: { [state]: number },
                  open_cards, unseen, cost_24h_usd, reserve_24h_usd, push_failing, uncertain_ops, unkillable_runs,
                  instructions_unconfirmed?, open_requests?: { event_id, said, since, blocked_card?, items: { n, text, state, note? }[] }[] /* D273 */ }
 ```
@@ -204,8 +204,7 @@ provenance (`<file-content thread=… path=…>`, untrusted-data label, PRD F6);
      (01 T3/K2).
 
   `welcome.limits` keys (from §6, so tests can shorten them): `req_timeout_ms` (30 000), `req_timeout_ms_by_method`
-  (`{web_fetch: web_fetch.timeout + 10 s}`), `gate_ack_timeout_ms` (`bash.gate_ack_timeout`), `bash_default_timeout_s`
-  and `bash_max_timeout_s` (03 §2.1), `shell_kill_grace_ms` (2 000), `log_max_per_run` (64), `log_max_bytes` (4096),
+  (`{web_fetch: web_fetch.timeout + 10 s}`), `gate_ack_timeout_ms` (`bash.gate_ack_timeout`), and `bash_max_timeout_s` (`bash.max_timeout`; bash has no default timeout, D278, 03 §2.1), `shell_kill_grace_ms` (2 000), `log_max_per_run` (64), `log_max_bytes` (4096),
   `repo_context_max_bytes` (`threads.repo_context_max`), `summary_max_bytes` (1024). Minor versions are additive
   (unknown fields ignored, unknown `evt` ignored with a log line).
 
@@ -214,8 +213,10 @@ provenance (`<file-content thread=… path=…>`, untrusted-data label, PRD F6);
 | `hello`, `welcome`, `ready` | c→p, p→c, c→p | evt | above | once each, in this order |
 | `run_start` | p→c | evt | `{run_gen, delivered: [{event_id, origin}]}` | coordinator only, before every stdin prompt write (01 §4): projectd writes the prompt only after the transport accepted the frame (`promptCoordinator`); the package tracks unacked ids from it and the `unacked` results |
 | role tool `m=<tool>` | c→p | req | `{tool_call_id, args, raw_args?}` (`raw_args` from the cached `message_end`, S21 fallback; terminal tools only, D89) | `res` with §1 result; package timeout `welcome.limits.req_timeout_ms` (30 s; `web_fetch` 40 s) → `E_UNAVAILABLE` (retryable; identity makes the retry safe) |
-| `shell_start` | c→p | req | `{tool_call_id, pgid}` | `res ok` after the `child_pgids` commit; `E_STATE` while the run's `pending_action` is set (D70); none within `bash.gate_ack_timeout` (10 s) → the package SIGKILLs the group (03 §2.1, D35) |
+| `shell_start` | c→p | req | `{tool_call_id, pgid, timeout_s?}` (`timeout_s`: the model's explicit timeout, already clamped to `bash.max_timeout`; its presence disarms the stuck detector for the call, D278) | `res ok` after the `child_pgids` commit; `E_STATE` while the run's `pending_action` is set (D70); none within `bash.gate_ack_timeout` (10 s) → the package SIGKILLs the group (03 §2.1, D35) |
 | `shell_exit` | c→p | evt | `{pgid, code, signal?}` | no reply; row ends only on `ESRCH` (02 §3) |
+| `shell_output` | c→p | evt | `{pgid, bytes}` | cumulative stdout+stderr bytes of the shell, sent at most every 15 s and only when changed (D278); no reply |
+| `shell_stop` | p→c | evt | `{pgid, reason: "stuck", quiet_s?}` | the stuck detector fired (01 §3.3, D278): the package TERMs the group, 2 s, KILLs it, and fails the `bash` call with the stuck message; a frame for a group with no running call is ignored |
 | `compaction_blocked` | c→p | evt | `{reason}` | 01 K5 |
 | `run_label` | c→p | evt | `{kind: "nudge_fired"\|"terminal_reject"\|"fetch_to_shell", tool_call_id?, command_hash?, host?}` (`command_hash`, `host`: `fetch_to_shell` only) | audit (R-E11); the first `fetch_to_shell` of a thread also posts to the operator (D74); `host` is child text, so projectd posts it only if it is a plain host name, else "an unknown host" |
 | `log` | c→p | evt | `{level, msg, attrs}` | ≤ 64 per run_gen, ≤ 4 KiB each; excess dropped with one count line |
@@ -297,6 +298,7 @@ interface ChildHost {
     survivors: number[] }>;                                // resolves confirmed only per 02 §3 "confirmed reap"
   isAlive(id: ChildIdentity): Promise<boolean>;            // each tick; on macOS also a D70 (c-mac) poll
   pollGroup(group: ShellGroup): Promise<boolean>;         // tick poll of an alive shell row: non-empty; (c-mac) record
+  sampleGroups(pgids: number[]): Promise<Map<number, { pids: number[]; cpuMs: number }>>;  // D278: once per tick, all open bash shells; Linux /proc, macOS one `ps`; rejects when unreadable
   forgetObservations(): void;                             // int.gap: drop every D70 (c-mac) trusted member
   describeGroup(pid: number): Promise<ShellGroup | null>; // leader start + boot id, used at shell_start
   scanOrphans(agentsDir: string): Promise<{ runId: string; identity: ChildIdentity }[]>;  // best effort, 03 §1.1
@@ -376,7 +378,7 @@ registers two slash commands, one flag and one `input` handler, and nothing else
 unseen posts once) and `/pp-decide <card> <option> [text]` sends `decision.answer`. It registers no tool and never
 calls `sendMessage` or `sendUserMessage`, so the model cannot message the coordinator. Posts (replies, notices, cards)
 arrive by a `replies.pull` long-poll that starts on the session's first `/pp` and ends on `session_shutdown`; each is
-written with `pi.appendEntry` and drawn by `registerEntryRenderer`, so it stays out of the model context. The project
+written with `pi.appendEntry` and drawn by `registerEntryRenderer`, so it stays out of the model context. The drawing is native-looking (D270): no timestamp, no speaker label, no arrow; the operator's line is styled as a pi user message, a coordinator reply as an assistant message, a projectd notice dim, a card as a distinct notice block; the footer status is the only chat-mode marker. The footer status also counts active threads and open cards (D271), `/pp threads` picks a live thread to watch read-only in a widget on a second connection (D271), and under `pp chat` pi's footer is replaced by `<project> · coordinator <model> · N active · M needs you` (D272). The project
 is resolved from pi's cwd by the D115 rule; `/pp @<project>` rebinds the session. It shares `pp`'s cursor file and
 on-demand start (`pp/client`), says `pp-pi/<ver>` and pi's pid in `hello`, and is never loaded into children (03 §3.3).
 `pp send --wait` and `pp inbox` are the headless path. `/pp-decide` takes a card by id or unique prefix and an option by number or label; the session keeps one connection and one poller, and the cursor is `pp inbox`'s (D183).
@@ -416,10 +418,12 @@ Test-only env (`PP_CLOCK`, `PP_FAULT`) is §8.
 
 **Validation:** one TypeBox schema with these defaults, checked at projectd start (invalid → exit 78 naming file, key and
 reason), on `reload` (invalid → keep the old config, `E_CONFIG`), and by `pp config validate`. Unknown keys are errors
-(with a did-you-mean). Cross-field rules: a mapped or allowed model (`models.default.*`,
-`models.allowed.*`) with no price or a $0 price requires `cost.project_token_cap` and `cost.thread_token_cap` (D7); `cost.operator_reserve_tokens` is required whenever `cost.project_token_cap` is set (D72), and
+(with a did-you-mean). The four cost caps and `threads.starts_per_24h` take a number or the literal `"none"`
+(default, D275, D276): TOML has no null, and a project file must be able to undo a global cap. Cross-field rules:
+`cost.operator_reserve_tokens` is required whenever `cost.project_token_cap` is a number (D72), and
 defaults to 5 % of it (rounded down, at least 1); `limits.<t>.checkpoint_lead < deadline`; `cost.thread_cap ≤
-cost.project_cap`; `bash.default_timeout ≤ limits.code.per_tool − 1m` (only `code` threads run bash, 03 §2.3). A
+cost.project_cap` only when both are numbers (D275; the old rule that an unpriced model requires token caps is gone);
+`coordinator.degraded_window > 2 × limits.coordinator.run_deadline` (D279). (The old rule `bash.default_timeout ≤ limits.code.per_tool − 1m` is gone with the key, D278; the 1 min margin of R2 is fixed in code.) **Removed keys (D281):** `bash.default_timeout` (D278) and `deliver.push` (D280) are in `REMOVED_KEYS`; a file or `settings` row that still holds one loads with a warning naming the decision. A
 `[limits.idle_factor]` table merges over the default field by field. Reload column: `live` = next use, `spawn` = next child,
 `restart` = projectd restart. `pp config show --defaults` prints this table.
 
@@ -430,16 +434,18 @@ cost.project_cap`; `bash.default_timeout ≤ limits.code.per_tool − 1m` (only 
 | `limits.idle_factor` | `{off=1, minimal=1, low=1, medium=1, high=1.5, xhigh=2}` | live | 01 §3.2 |
 | `limits.{readonly,code,coordinator}.per_tool` | `5m` / `20m` / `2m` | live | 01 §3.2 |
 | `limits.{readonly,code,coordinator}.span` | `10m` each | live | 01 §3.2 |
-| `limits.{readonly,code}.deadline` / `.checkpoint_lead` | `2h`/`10m`, `4h`/`15m` | live | 01 §3.2, D9 |
-| `limits.coordinator.run_deadline` | `10m` | live | 01 §3.2 |
-| `limits.coordinator.turns` | `30` (threads have no turn cap, D1) | live | 01 §3.2 |
+| `limits.{readonly,code}.deadline` / `.checkpoint_lead` | `4h`/`10m`, `8h`/`15m` | live | 01 §3.2, D9, D277 |
+| `limits.coordinator.run_deadline` | `20m` | live | 01 §3.2, D279 |
+| `limits.coordinator.turns` | `60` (threads have no turn cap, D1) | live | 01 §3.2, D279 |
 | `limits.no_progress_checkpoints` | `3` (consecutive `checkpoint` runs with no built-in tool call → `waiting_coordinator(no_progress)`) | live | 01 O4, D1 |
 | `limits.{readonly,code}.restart_budget` / `.free_resumes` | `2` / `3` | live | 01 §3.6 |
 | `limits.deadline_extension_pct` | `50` (one automatic) | live | D9 |
-| `bash.default_timeout` | `10m` (max derived: per_tool − 1m = `19m` for code, D44) | spawn | 03 §2.1 |
+| `bash.stuck_after` | `10m` (sliding window; a shell with no output, no process change and little CPU for this long is stopped) | live | 01 §3.3, D278 |
+| `bash.stuck_cpu` | `3s` (group CPU allowed over `stuck_after` while still quiet; to calibrate with a probe on both OSes) | live | 01 §3.3, D278 |
+| `bash.max_timeout` | `2h` (cap on an explicit `timeout`; there is no default timeout) | spawn | 03 §2.1, D278 |
 | `bash.gate_ack_timeout` | `10s` | spawn | D35, 03 §2.1 |
-| `threads.max_running` | `2` | live | 01 §0 |
-| `threads.starts_per_24h` | `50` (rolling window; first refusal per window posts to the operator) | live | 01 T1, D52 |
+| `threads.max_running` | `10` (minimum 1) | live | 01 §0, D276 |
+| `threads.starts_per_24h` | `"none"` (a count sets a rolling window; first refusal per window posts to the operator) | live | 01 T1, D52, D276 |
 | `threads.ssh_agent` | `true` | spawn | D34, D274 |
 | `threads.bash_env_passthrough` | `[]` | spawn | 03 §2.1, D274 |
 | `threads.repo_context_max` | `32KiB` | spawn | 03 §1.5 |
@@ -450,14 +456,14 @@ cost.project_cap`; `bash.default_timeout ≤ limits.code.per_tool − 1m` (only 
 | `models.thinking.{coordinator,readonly,code}` | `medium` | spawn | 01 §3.2 |
 | `web_fetch.max_bytes` / `.timeout` / `.max_redirects` | `256KiB` / `30s` / `5` | live | 03 §2.3, D58 |
 | `auth.source` / `auth.env_keys` | `"auth.json"` / `[]` | spawn | D33 |
-| `cost.project_cap` / `cost.window` | `20.0` / `24h` | live | D7 |
-| `cost.thread_cap` | `5.0` (whole thread life) | live | D18 |
-| `cost.project_token_cap` / `cost.thread_token_cap` | unset (required by `pp init` when a mapped model has no price) | live | D7, 01 §7 |
+| `cost.project_cap` / `cost.window` | `"none"` / `24h` (a number is USD per window) | live | D7, D275 |
+| `cost.thread_cap` | `"none"` (a number is USD over the whole thread life) | live | D18, D275 |
+| `cost.project_token_cap` / `cost.thread_token_cap` | `"none"` (optional, also for a model with no price; `pp init --token-cap` sets both) | live | D7, D275, 01 §7 |
 | `cost.operator_reserve` / `cost.warn_pct` / `cost.exit_pct` | `1.0` / `80` / `95` | live | 01 §7 |
-| `cost.operator_reserve_tokens` | 5 % of `cost.project_token_cap` (required whenever that cap is set) | live | D72, 01 §7 |
+| `cost.operator_reserve_tokens` | 5 % of `cost.project_token_cap` (derived whenever that cap is a number) | live | D72, 01 §7 |
 | `coordinator.rotate_context_pct` / `.handoff_messages` | `80` / `20` | live | 01 K5, K1 |
 | `coordinator.idle_stop` | `30m` | live | 01 K7, D8 |
-| `coordinator.degraded_failures` / `.degraded_window` / `.backoff` | `2` / `10m` / `["1m","2m","5m","10m"]` | live | 01 §2.2 |
+| `coordinator.degraded_failures` / `.degraded_window` / `.backoff` | `2` / `45m` / `["1m","2m","5m","10m"]` | live | 01 §2.2 |
 | `waits.coordinator_expiry` | `30m` (from delivery) | live | 01 T18 |
 | `waits.reminders` | `["1h","4h","24h"]` then daily | live | 01 §1.1, 03 §6.1 |
 | `waits.timer_max` / `.wake_backoff` / `.wake_escalate_after` | `24h` / `["5m","10m","20m","40m"]` per thread / `4` | live | 01 T15/T16, P46 |
@@ -593,7 +599,11 @@ model per usage row (R-E5) without a new column (each child has one model).
   package, pi and prompt versions; a change is audited and shown in the next catch-up summary. Children are never
   re-adopted (D29): threads resume with `--session` on the new pi; the coordinator rotates (D16). A pi pin change MUST
   be released only after S9 resume passes with sessions written by the previous pin; this runs as a CI job on every
-  pin change (Fable FB28), not only as a release rule.
+  pin change (Fable FB28), not only as a release rule. Test, order and bump procedure: D257-D260. The `install-smoke` job
+  runs the upgrade (`npm i -g` of the next version over a running install, then `pp daemon restart`) on both OSes;
+  `packages/projectd/test/migration-fixture.test.ts` migrates the checked-in v1 fixture DB to head in `pnpm check`, so
+  every new migration must keep that file migrating. Run `pp daemon restart` right after the install: children started
+  by the old projectd load the new package, and its `pkg_version` must match projectd's.
 - **Uninstall:** `pp watchdog uninstall --all`, `npm rm -g pi-projects`. State, worktrees and branches stay under
   `$XDG_DATA_HOME/pi-projects`; the README says how to delete them.
 
@@ -758,7 +768,7 @@ model needs (D7), and an `env` with `PP_TEST_FAUX_DIR`, `PP_TEST_EXTENSIONS=pp-f
 `thread_close` added as a coordinator tool (01 T27 needs it; 03 §2.3 lacked it). (3) `reply.kind = outcome | info |
 question | ack` fills `messages.kind`. (4) Operator socket reuses the agent-channel framing. (5) Watchdog: one heartbeat checker on both OSes (D50 as reversed by Fable FB18). (6) Version stamps as audit `run_stamp` (no DDL change).
 (7) No `ping`/`pong` on the agent stream in v1 (D24 as amended). (8) Test hooks gated by the compile-time `__PP_TEST__` flag with
-a tarball proof. (9) Node ≥ 22. (10) `threads.starts_per_24h = 50`, a rolling window (D52 as amended). (11) D41's
+a tarball proof. (9) Node ≥ 22. (10) `threads.starts_per_24h`, a rolling window, unset (`none`) by default (D52 as amended, D276). (11) D41's
 remote-pid branch is not built until D23 is accepted.
 
 **Inputs for other docs:** 02 should list the `messages.kind` values of §0 in its DDL comment and own the R-E4

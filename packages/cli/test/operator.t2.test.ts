@@ -217,7 +217,7 @@ describe("operator extension in a real pi (T2)", () => {
       await sleep(500);
       await type("idle line");
       await until("both lines at the coordinator", () => op.rows().length === 2);
-      await until("a coordinator reply on screen", () => /coordinator: hello operator/.test(plain()));
+      await until("a coordinator reply on screen", () => plain().includes("hello operator"));
       expect(op.rows().map((r) => [r.channel, r.text])).toEqual([
         ["cli", "typed while streaming"],
         ["cli", "idle line"],
@@ -258,11 +258,14 @@ describe("operator extension in a real pi (T2)", () => {
         await sleep(150);
         run.write("\r");
       };
-      await run.waitFor("pp chat: repo", 60_000);
+      // The pp chat footer replaces pi's (D272): project and coordinator model, not "no model" and a context meter.
+      await run.waitFor(/repo · coordinator \S+/, 60_000);
       await type("hello from pp chat");
       await until("the line at the coordinator", () => op.rows().length === 1);
       // Raw pty output: colour codes sit between the author and the text.
       await run.waitFor(/hello operator 0/);
+      await type("/pp threads");
+      await run.waitFor("no live threads");
       await type("/pp off");
       await run.waitFor("cannot be turned off");
       await type("still the coordinator");

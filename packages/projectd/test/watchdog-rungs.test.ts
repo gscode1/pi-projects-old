@@ -74,6 +74,9 @@ const rungs = (r: Rig) =>
 const steers = (b: { trace: readonly { kind: string; method?: string }[] }) =>
   b.trace.filter((t) => t.kind === "call" && t.method === "steer").length;
 
+// D275: no cost cap is the default, so the R7 tests set the dollar caps they test (the pre-D275 defaults).
+const CAPS = { config: { cost: { project_cap: 20, thread_cap: 5 } } };
+
 describe("selectRung: 01 §3.3 first match wins, in table order", () => {
   // The `readonly` defaults of 01 §3.2 (the config test below pins them against the loader).
   const limits = {
@@ -268,7 +271,7 @@ describe("rungs on a live thread actor (fake clock)", () => {
     }
     const extended = row(r);
     expect(extended.extensions).toBe(1);
-    expect(extended.deadline_ms).toBe(deadline + 60 * MIN); // 50 % of the readonly type deadline (2 h)
+    expect(extended.deadline_ms).toBe(deadline + 120 * MIN); // 50 % of the readonly type deadline (4 h, D277)
     expect(pending(r)).toBeNull();
     expect(rungs(r)).toEqual(["wd.R8>extend"]);
     expect(b.trace.filter((t) => t.kind === "call" && ["abort", "clear_queue"].includes(t.method)).length).toBe(0);
@@ -303,7 +306,7 @@ describe("rungs on a live thread actor (fake clock)", () => {
   });
 
   it("R7: a thread past its cost cap at a turn_end asks the operator, on that turn, not at the next tick", async () => {
-    const r = rig();
+    const r = rig(CAPS);
     const b = await live(r);
     await send(r, b, USAGE(1_000_000));
     await r.settle();
@@ -314,7 +317,7 @@ describe("rungs on a live thread actor (fake clock)", () => {
   });
 
   it("R7: a raised thread cap (cap_raises) moves the line; the project cap sends the thread to wait:ready(capped)", async () => {
-    const r = rig();
+    const r = rig(CAPS);
     r.s.thread(1, { capRaises: 1 });
     r.s.thread(2);
     r.brief("t1");
@@ -357,7 +360,7 @@ describe("rungs on a live thread actor (fake clock)", () => {
     r.s.db.prepare("UPDATE threads SET active_ms = deadline_ms WHERE id = 't1'").run();
     await tick(r, 3 * MIN);
     expect(pending(r)).toBe("stop_run:wait:waiting_operator:deadline");
-    const r2 = rig();
+    const r2 = rig(CAPS);
     const b2 = await live(r2);
     await send(r2, b2, { type: "tool_start", toolCallId: "c1", toolName: "bash" });
     // No tick while the tool ages past its limit, so R2 and R7 are both true at the turn_end that trips the cap.

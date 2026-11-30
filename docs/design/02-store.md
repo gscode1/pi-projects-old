@@ -557,9 +557,9 @@ CREATE TABLE paths (path TEXT PRIMARY KEY, project_id TEXT NOT NULL REFERENCES p
 ```
 
 **Cost guard (D7 as amended, D18, 01 §7), at admission and at every `turn_end`, guard read in the same
-transaction:** thread slots in use (`thread_runs_slots`, role `thread`) < `max_running` (admission only);
+transaction (a cap set to `"none"` skips its term, D275):** thread slots in use (`thread_runs_slots`, role `thread`) < `max_running` (admission only);
 `used_24h < project_cap`, where `used_24h` = `SUM(usage.cost_micros WHERE at > now − 24 h)`; for a thread also
-`SUM(usage WHERE thread_id = ?) < thread_cap` ($5 over the thread's life). Where `cost.project_token_cap` /
+`SUM(usage WHERE thread_id = ?) < thread_cap` (over the thread's life). Where `cost.project_token_cap` /
 `cost.thread_token_cap` are set, the same sums over `input_tokens + output_tokens` are checked too. A failing guard at
 `turn_end` fires R7. The thread caps are multiplied by (1 + `threads.cap_raises`) (D66). `capped` admits only
 coordinator runs for `origin=operator` events, charged to the operator reserve (`pool='operator_reserve'`); their guard
@@ -695,7 +695,7 @@ args, message text, event payloads, briefs or memory values. An operation error 
 | `outbox.pending` | an `outbox` row at `created_at` | — | `channel`, `outbox_id`, `message_id` |
 | `outbox.<status>` | the row's status once it left `pending` (`sending`, `sent`, `uncertain`, `dead`, `cancelled`), at `sent_at` (or `created_at`) | — | as `outbox.pending` + `attempts` |
 | `state.thread`, `state.run`, `state.coordinator` | audit `state.<machine>` (subject: thread id, run id, or `coordinator`), written in the transition's transaction (01 §1.3, §1.2, §2.1) | `thread_id` / `run_id`, `run_gen` | `from`, `to`, `cause` (`state_cause`, or `null`), `actor`, `subject` |
-| `wd.<rung>` | audit `wd.<rung>` (`R0`, `R1`, `R2`, `R4`, `R6`, `R7`, `R8`, `R8c`; 01 §3.3) when the rung fires | `thread_id` (or subject `coordinator`), `run_gen` | `successor` (the action chosen: `resume`, `wait:…`, `K6`, `K9`, …), rung inputs (e.g. `idle_ms`), `actor`, `subject` |
+| `wd.<rung>` | audit `wd.<rung>` (`R0`, `R1`, `R2`, `R4`, `R6`, `R7`, `R8`, `R8c`; 01 §3.3) when the rung fires, and `wd.shell_stuck` (D278: `{pgid, quiet_s, successor: "shell_stop"}`, not a stall: the run continues and `pp stats` does not count it as one) | `thread_id` (or subject `coordinator`), `run_gen` | `successor` (the action chosen: `resume`, `wait:…`, `K6`, `K9`, …), rung inputs (e.g. `idle_ms`), `actor`, `subject` |
 | `audit.<action>` | every other audit row at `audit.at` | `run_id`/`thread_id` when the subject is one, `run_gen`, `event_id`, `op_id` | the row's `detail` object, plus `actor`, `origin`, `subject` |
 
 **Audit actions** (`audit.action`; exported as `audit.<action>` unless named above). Writers add their row here in

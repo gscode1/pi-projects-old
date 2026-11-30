@@ -5,16 +5,18 @@
 // outlive their shell, so `shell_exit` alone never ends one). Groups reach projectd only through the agent stream,
 // so this module is host-neutral (03 §4.0).
 
-import { errorBody, type Payload, ShellExitPayload, ShellStartParams } from "@pp/protocol";
+import { errorBody, type Payload, ShellExitPayload, ShellOutputPayload, ShellStartParams } from "@pp/protocol";
 import { Value } from "typebox/value";
 import type { Clock } from "../clock/index.ts";
 import type { ChildHost, ShellGroup } from "../host/types.ts";
 import type { Db } from "../store/db.ts";
 import type { Txns } from "../store/txn.ts";
+import { StuckDetector, type StuckLimits, type StuckShell } from "../watchdog/shell-stuck.ts";
 import type { RequestOutcome } from "./channel.ts";
 
 interface ShellRow {
   id: number;
+  thread_run_id: string;
   pgid: number;
   leader_pid: number;
   leader_start: number;
@@ -40,6 +42,8 @@ export class ShellRegistry {
    * leaderless. In memory on purpose: a new boot or a gap starts with none.
    */
   private readonly observed = new Set<number>();
+  /** D278: what the open `bash` calls have shown, for the stuck detector and R2's `due_at`. */
+  private readonly stuck = new StuckDetector();
 
   constructor(d: ShellRegistryDeps) {
     this.db = d.db;
@@ -86,6 +90,7 @@ export class ShellRegistry {
           .run(runId, group.pgid, group.leaderPid, group.leaderStart, group.osBootId, now, now).lastInsertRowid,
       );
       this.observed.add(id);
+      this.stuck.register(runId, group.pgid, p.tool_call_id, p.timeout_s, this.clock.monotonicMs());
       return { ok: true, r: {} } satisfies RequestOutcome;
     });
   }
@@ -95,6 +100,38 @@ export class ShellRegistry {
     if (!Value.Check(ShellExitPayload, p)) return;
     const rows = this.alive("thread_run_id = ? AND pgid = ?", runId, p.pgid);
     for (const r of rows) await this.pollRow(r);
+  }
+
+  /** `evt shell_output` (D278): the shell's cumulative stdout+stderr bytes, the detector's output signal. */
+  shellOutput(runId: string, p: Payload): void {
+    if (!Value.Check(ShellOutputPayload, p)) return;
+    this.stuck.output(runId, p.pgid, p.bytes, this.clock.monotonicMs());
+  }
+
+  /**
+   * D278, once per tick: samples every armed shell's group with one `sampleGroups` call and returns the shells that
+   * just turned stuck. A failed sample restarts every window (never "quiet") and is returned as `error` for the
+   * caller to log.
+   */
+  async detectStuck(limits: StuckLimits): Promise<{ stuck: StuckShell[]; error?: Error }> {
+    const alive = new Set(this.alive("1 = 1").map((r) => StuckDetector.keyOf(r.thread_run_id, r.pgid)));
+    this.stuck.keepOnly(alive);
+    const armed = this.stuck.armed();
+    if (armed.length === 0) return { stuck: [] };
+    let samples: Awaited<ReturnType<ChildHost["sampleGroups"]>> | undefined;
+    let error: Error | undefined;
+    try {
+      samples = await this.host.sampleGroups([...new Set(armed.map((a) => a.pgid))]);
+    } catch (e) {
+      error = e instanceof Error ? e : new Error(String(e));
+    }
+    const stuck = this.stuck.observe(this.clock.monotonicMs(), samples, limits);
+    return error === undefined ? { stuck } : { stuck, error };
+  }
+
+  /** `due_at` (monotonic ms) of each open `bash` call of the run that has a registered shell (01 §3.3, R2). */
+  bashDue(runId: string, limits: StuckLimits): Map<string, number> {
+    return this.stuck.dueAt(runId, limits);
   }
 
   /** The tick poll (03 §4.4, D70): every `alive` shell row. An empty group's row becomes `exited`. */
@@ -125,7 +162,7 @@ export class ShellRegistry {
   private alive(where: string, ...args: (string | number)[]): ShellRow[] {
     return this.db
       .prepare(
-        `SELECT id, pgid, leader_pid, leader_start, os_boot_id, last_seen_at FROM child_pgids
+        `SELECT id, thread_run_id, pgid, leader_pid, leader_start, os_boot_id, last_seen_at FROM child_pgids
          WHERE kind = 'shell' AND status = 'alive' AND ${where} ORDER BY id`,
       )
       .all(...args) as ShellRow[];
@@ -142,6 +179,7 @@ export class ShellRegistry {
     const now = this.clock.wallMs();
     if (!nonEmpty) {
       this.observed.delete(r.id);
+      this.stuck.remove(r.thread_run_id, r.pgid);
       this.db
         .prepare("UPDATE child_pgids SET status = 'exited', ended_at = ? WHERE id = ? AND status = 'alive'")
         .run(now, r.id);

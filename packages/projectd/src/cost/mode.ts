@@ -21,7 +21,7 @@ const stamp = (ms: number) => `${new Date(ms).toISOString().slice(0, 16).replace
 const usd = (micros: number) => `$${(micros / 1e6).toFixed(2)}`;
 
 function usedText(micros: number, tokens: number, l: CostLimits): string {
-  const parts = [`${usd(micros)} of ${usd(l.projectCapMicros)}`];
+  const parts = [l.projectCapMicros === undefined ? usd(micros) : `${usd(micros)} of ${usd(l.projectCapMicros)}`];
   if (l.projectTokenCap !== undefined) parts.push(`${tokens} of ${l.projectTokenCap} tokens`);
   return parts.join(", ");
 }

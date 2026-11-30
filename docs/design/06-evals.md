@@ -29,7 +29,7 @@ issue-hunt choices D60-D81 (`reviews/09-hunt-*.md`), mainly D78 (test harness).
 
 | Tier | What it tests | Provider | Grading | When | Wall / cost |
 |---|---|---|---|---|---|
-| **T1 unit + trace** | projectd logic: transition table, watchdog rungs, acks, idempotency, caps, clocks | `FakeBackend` (no pi) + fake clock | Exact trace assertions | Every commit | < 2 min, $0 |
+| **T1 unit + trace** | projectd logic: transition table, watchdog rungs, acks, idempotency, caps, clocks | `FakeBackend` (no pi) + fake clock | Exact trace assertions | Every commit | < 2 min, $0 (kept under ~85 s: no real daemons, children or git, D283) |
 | **T2 faux e2e** | Real pi 1.7.0 children, launch contract, RPC, fault suite (§2.2), §14 loop | Faux provider extension (§2.1) + fake clock where possible | Event-type sequence + store invariants | Every commit (Linux), nightly (macOS) | < 10 min, $0 |
 | **T3 behavioural** | Coordinator and thread *prompts* against real models: delegate-or-do, G4 acks, decisions once, briefs, reports | Pinned real model(s) | Store metrics + calibrated judge (§3.2) | Smoke per PR touching prompts/tools/model; full nightly | Smoke ≤ 15 min, ≤ $5 |
 | **T4 scenario e2e** | Whole tasks: code thread delivers a branch, decision flow, stall recovery with real models | Pinned real model(s) | Checkable outcomes (tests pass on branch, rows exist) | Nightly subset, full pre-release and per experiment | ≤ 2 h, ≤ $60 per full run |
@@ -94,7 +94,7 @@ invariants):
 10. hung provider on every request → restart budget reached → `failed` + operator post (01 §3.6, T12).
 
 **Gate and mapping (M5-6, D164-D167).** `pnpm test:fs` runs the FS cases below with each case at 10 trials and fails on
-any miss; CI runs it as the required job `fault suite 10/10` on Linux and macOS, beside `pnpm check` (on a PR only when it touches code the suite exercises; always on main, D282). It reads vitest's
+any miss; CI runs it as the required job `fault suite 10/10` on Linux, beside `pnpm check` (macOS runs it locally at landing, D286) (on a PR only when it touches code the suite exercises; always on main, D282). It reads vitest's
 JSON report and demands ≥ 10 passing trials per id and no failed or skipped one, so a deleted or renamed case turns it
 red. T1 and in-process T2 cases carry their 10 trials in every run; the cases that start a real daemon repeat
 `PP_FS_TRIALS` times (default 1 in `pnpm check`, 10 in the gate). Test titles carry `FS-<n>`; that is the only coupling.
@@ -211,7 +211,7 @@ tier: T3                          # T3 | T4
 split: dev                        # dev | holdout (§5.4)
 fixture: { repo: fixtures/payments-api@v3, instructions: fixtures/instr/short.md, memory: fixtures/mem/basic.json }
 models: { coordinator: $SUT_COORD, readonly: $SUT_FAST, code: $SUT_STRONG }   # bound per experiment
-limits: { project_cap_usd: 2.0, wall_min: 15 }        # projectd's own D7 cap from M8 (dogfoods G6); before M8 the harness sum is the only limit
+limits: { project_cap_usd: 2.0, wall_min: 15 }        # projectd's own cap from M8 (dogfoods G6); the harness sets `cost.project_cap` explicitly for real runs because projectd has no cap by default (D275)
 operator:                                             # simulated operator (§4.3)
   mode: scripted                                      # scripted | persona
   turns:
@@ -384,8 +384,9 @@ debuggable. Provider-response caches are **not** used for scoring (they hide pro
 
 ### 5.5 Cost control
 
-- Per-experiment budget is enforced by projectd's own cap: every eval project has `project_cap_usd` = scenario
-  budget; the harness also sums `usage` and aborts the experiment at the declared total.
+- Per-experiment budget is enforced by projectd's own cap: every real-model eval project has `project_cap_usd` = scenario
+  budget (or the harness default of $20), set explicitly in `evals/src/trial.ts` because projectd has no cost cap by
+  default (D275); the harness also sums `usage` and aborts the experiment at the declared total.
 - Typical budgets (to recalibrate after M9 with measured costs): PR smoke 8 scenarios × 2 repeats × 1 arm against
   the stored nightly baseline ≈ $3-5; prompt experiment 20 × 5 × 2 ≈ $25-40; full pre-release 32 × (5|3) × 2 on two
   model families ≈ $150-250.
@@ -414,7 +415,7 @@ alternating order), so its planner and report code can be borrowed as patterns.
 | PR touching `projectd/prompts/**`, tool schemas, `limits` defaults, model map (`.github/workflows/eval-smoke.yml`, D177) | T3 smoke (8 scenarios × 2 repeats, ≤ $5, ≤ 15 min) vs the stored baseline `evals/baseline/pr-smoke.json`; posts a table to the PR with the MDE; skips with a notice when the secret is absent | Must-metrics block; others are not evidence (D57) |
 | PR labelled `eval:compare` | Full paired experiment (§5) on affected categories | Decision rule §5.3 |
 | Nightly | T3 full dev + the core T4 set (5, D56) on the default model; stores the baseline | Alert on Must miss or > 2σ drift |
-| pi pin change | S9 resume of sessions written by the previous pin (Fable FB28) | Required check |
+| pi pin change | S9 resume of sessions written by the previous pin (Fable FB28): CI job `pi-pin-resume`, `pnpm test:pi-resume` on every PR (M9-5, D257) | Required check |
 | Pre-release | Full dev + holdout, two model families, k per §5.2 | Release blocker |
 
 **Running T3 by hand (D131).** One command runs T3 scenarios on real models and records the results; it refuses to run

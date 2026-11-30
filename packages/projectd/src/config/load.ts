@@ -6,7 +6,7 @@ import { readFileSync } from "node:fs";
 import { CONFIG_KEYS, type ConfigKey, type ConfigValue, parseDuration, parseSize, REMOVED_KEYS } from "@pp/protocol";
 import { parse as parseToml } from "smol-toml";
 import Value from "typebox/value";
-import { isPriced, type PriceTable } from "./prices.ts";
+import type { PriceTable } from "./prices.ts";
 
 export type ConfigSource = "default" | "derived" | "global" | "project" | "settings" | "env" | "flag";
 
@@ -171,7 +171,7 @@ export function loadConfig(inputs: ConfigInputs): EffectiveConfig {
   if (inputs.flags !== undefined) apply("flag", "flag", new Map(Object.entries(inputs.flags)));
 
   derive(values, sources);
-  crossField(values, inputs.prices, issues);
+  crossField(values, issues);
   if (issues.length > 0) throw new ConfigError(issues);
   return new EffectiveConfig(values, sources, warnings);
 }
@@ -262,24 +262,11 @@ function derive(values: Map<string, ConfigValue>, sources: Map<string, ConfigSou
   }
 }
 
-function crossField(values: ReadonlyMap<string, ConfigValue>, prices: PriceTable, issues: ConfigIssue[]): void {
+function crossField(values: ReadonlyMap<string, ConfigValue>, issues: ConfigIssue[]): void {
   const add = (key: string, reason: string) => issues.push({ where: "config", key, reason });
 
   for (const [k, def] of Object.entries(CONFIG_KEYS)) {
     if (def.required && !values.has(k)) add(k, "required (set by pp init)");
-  }
-
-  // D7: a model that may run without a price (or at $0) leaves the dollar cap unenforced, so token caps must exist.
-  const models = new Set<string>();
-  for (const [k, v] of values) {
-    if (k.startsWith("models.default.") && typeof v === "string") models.add(v);
-    if (k.startsWith("models.allowed.") && Array.isArray(v)) for (const m of v) models.add(m);
-  }
-  const unpriced = [...models].filter((m) => !isPriced(prices, m)).sort();
-  if (unpriced.length > 0) {
-    for (const cap of ["cost.project_token_cap", "cost.thread_token_cap"]) {
-      if (!values.has(cap)) add(cap, `required because model ${unpriced.join(", ")} has no price (D7)`);
-    }
   }
 
   const ms = (k: string) => {
@@ -291,13 +278,15 @@ function crossField(values: ReadonlyMap<string, ConfigValue>, prices: PriceTable
       add(`limits.${t}.checkpoint_lead`, `must be less than limits.${t}.deadline`);
     }
   }
+  // D275: an unpriced model no longer requires token caps (a dimension set to "none" is skipped); the thread cap is
+  // compared with the project cap only when both are numbers.
   const threadCap = values.get("cost.thread_cap");
   const projectCap = values.get("cost.project_cap");
   if (typeof threadCap === "number" && typeof projectCap === "number" && threadCap > projectCap) {
     add("cost.thread_cap", "must not exceed cost.project_cap");
   }
-  // Only `code` threads run bash (03 §2.3), so the bound is the code per-tool limit minus a minute (D44).
-  if (ms("bash.default_timeout") > ms("limits.code.per_tool") - 60_000) {
-    add("bash.default_timeout", "must be at most limits.code.per_tool − 1m");
+  // D279: two run-deadline failures can only land inside the window if it is wider than two run deadlines.
+  if (!(ms("coordinator.degraded_window") > 2 * ms("limits.coordinator.run_deadline"))) {
+    add("coordinator.degraded_window", "must be greater than 2 × limits.coordinator.run_deadline");
   }
 }

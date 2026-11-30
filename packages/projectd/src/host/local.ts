@@ -10,7 +10,9 @@ import {
   osBootId,
   piAgentDirOf,
   type ProcEntry,
+  type GroupSample,
   type ProcessTable,
+  sampleProcessGroups,
   systemProcessTable,
 } from "../os/proc.ts";
 import { noteShell, signalled } from "./outcomes.ts";
@@ -44,6 +46,8 @@ export interface LocalChildHostOptions {
   /** Poll period while waiting for groups to empty (03 §4.4: 250 ms). */
   pollMs?: number;
   sleep?: (ms: number) => Promise<void>;
+  /** The D278 group sampler; tests substitute a scripted one. */
+  sampler?: (pgids: readonly number[]) => Map<number, GroupSample>;
 }
 
 const realSleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
@@ -63,6 +67,7 @@ export class LocalChildHost implements ChildHost {
   private readonly scope: LocalChildHostOptions["scope"];
   private readonly pollMs: number;
   private readonly sleep: (ms: number) => Promise<void>;
+  private readonly sampler: (pgids: readonly number[]) => Map<number, GroupSample>;
   /** Children spawned by this host (this daemon boot), keyed by leader pid + start. */
   private readonly owned = new Map<string, Owned>();
   /**
@@ -80,6 +85,7 @@ export class LocalChildHost implements ChildHost {
     this.scope = o.scope;
     this.pollMs = o.pollMs ?? 250;
     this.sleep = o.sleep ?? realSleep;
+    this.sampler = o.sampler ?? sampleProcessGroups;
   }
 
   /** Children whose record this host still holds: spawned and not yet confirmed reaped. */
@@ -243,6 +249,10 @@ export class LocalChildHost implements ChildHost {
     }
     if (this.platform === "darwin") this.observe(g.pgid, g.leaderPid, g.leaderStart);
     return true;
+  }
+
+  async sampleGroups(pgids: readonly number[]): Promise<ReadonlyMap<number, GroupSample>> {
+    return pgids.length === 0 ? new Map() : this.sampler(pgids);
   }
 
   forgetObservations(): void {

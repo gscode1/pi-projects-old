@@ -3,7 +3,7 @@
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { ConfigError, loadConfig, NO_PRICES, openIndexDb, PI_CATALOG_PRICES, realClock } from "@pp/projectd";
+import { loadConfig, NO_PRICES, openIndexDb, PI_CATALOG_PRICES, realClock } from "@pp/projectd";
 import { describe, expect, it, onTestFinished } from "vitest";
 import { CliError, parseDuration, parseFlags } from "../src/args.ts";
 import { run } from "../src/cli.ts";
@@ -65,7 +65,7 @@ describe("pp arguments", () => {
     expect(projectIdFor("/x/repo", (id) => taken.has(id))).toBe("repo-3");
   });
 
-  it("writes a config.toml projectd's loader accepts, and needs the caps for an unpriced model", () => {
+  it("writes a config.toml projectd's loader accepts; the token caps are optional for an unpriced model (D275)", () => {
     const dir = tempDir();
     const file = join(dir, "config.toml");
     const models = { coordinator: "x/unpriced", readonly: "x/unpriced", code: "x/unpriced" };
@@ -75,7 +75,7 @@ describe("pp arguments", () => {
     expect(cfg.get("cost.thread_token_cap")).toBe(100);
     expect(cfg.get("workspace.push_remote")).toBe("upstream");
     writeFileSync(file, configToml(models, undefined, undefined, "b".repeat(32)));
-    expect(() => loadConfig({ projectFile: file, prices: NO_PRICES })).toThrow(ConfigError);
+    expect(loadConfig({ projectFile: file, prices: NO_PRICES }).get("cost.thread_token_cap")).toBe("none");
     const priced = "anthropic/claude-sonnet-4-5";
     writeFileSync(
       file,

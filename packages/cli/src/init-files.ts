@@ -40,3 +40,12 @@ export function initWarnings(vcs: "git" | "none"): string[] {
   );
   return out;
 }
+
+/** D275: the text `pp init` prints and `pp doctor` warns with while no cost cap is set. */
+export const NO_LIMIT_TEXT =
+  "No spending limit is set. The coordinator and threads can use your provider account without a cap; projectd " +
+  "records usage (`pp status`, `pp stats`) but stops nothing. To set one: `pp config set cost.project_cap <USD per " +
+  "24 h>` and `pp config set cost.thread_cap <USD>`.";
+
+/** D275: appended to the no-limit text when a mapped model has no price. */
+export const UNPRICED_TEXT = "This model has no price, so dollars read $0; use `cost.project_token_cap`.";

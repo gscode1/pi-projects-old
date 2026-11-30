@@ -4,10 +4,7 @@
   },
   "limits": {
     "code": {
-      "per_tool": "62s"
+      "per_tool": "20s"
     }
-  },
-  "bash": {
-    "default_timeout": "1s"
   }
 }

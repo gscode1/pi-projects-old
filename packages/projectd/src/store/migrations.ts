@@ -1,5 +1,7 @@
 // Forward-only migrations (02 §6.4, 04 §7.5): `migrations/NNNN-<name>.sql`, optionally with a synchronous `up(db)`
 // for data fixes that runs in the same transaction. The SQL is embedded at build time.
+// Every migration must keep `test/fixtures/store/v1.db` migrating (migration-fixture.test.ts, D258): never edit the fixture to
+// make a migration pass.
 
 import type Database from "better-sqlite3";
 import projectV1 from "../../migrations/0001-init.sql?raw";
