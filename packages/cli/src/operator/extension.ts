@@ -199,7 +199,7 @@ export function createOperator<P extends { id: string }>(pi: ExtensionAPI, deps:
         st = await (await getClient(p, gen)).call("status", {});
       } catch (e) {
         // A shutdown or rebind closed the connection under us: do not open a new one for a footer.
-        if (gen !== generation || !isUnavailable(e)) return;
+        if (gen !== generation || mode || !isUnavailable(e)) return;
         st = await call(p, (c) => c.call("status", {}));
       }
       if (gen !== generation || mode) return;
@@ -415,7 +415,7 @@ export function createOperator<P extends { id: string }>(pi: ExtensionAPI, deps:
           if (client !== c) throw new Error("connection changed");
           const st = await c.call("status", {}, { timeoutMs: ACTIVITY_TIMEOUT_MS });
           if (!mode || token !== activityToken || gen !== generation) break;
-          if (client !== c) throw new Error("connection changed");
+          if (client !== c || st.project_id !== p.id) throw new Error("connection or project changed");
           activity = activityFromStatus(st);
           backoff = ACTIVITY_INTERVAL_MS;
           setStatus();
@@ -547,6 +547,8 @@ export function createOperator<P extends { id: string }>(pi: ExtensionAPI, deps:
       const raw = args.trim();
       if (raw === "on") {
         if (!mode) {
+          // Cancel any legacy footer read before starting the serial activity loop.
+          dropClient();
           mode = true;
           startActivity();
         }

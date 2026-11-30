@@ -690,6 +690,43 @@ describe("operator extension: footer counts and /pp threads (D271)", () => {
   });
 });
 
+describe("operator extension: activity lifecycle", () => {
+  it("ignores a late status after mode off and does not write it into the new session", async () => {
+    const t = await threadsFixture({ active: 0, cards: 0 });
+    const pending: ((value: unknown) => void)[] = [];
+    const connections: { close: ReturnType<typeof vi.fn> }[] = [];
+    const connect = async (): Promise<OperatorClient> => {
+      const c = {
+        close: vi.fn(),
+        closed: new Promise<void>(() => undefined),
+        call: (method: string) =>
+          method === "status" ? new Promise((resolve) => pending.push(resolve)) : new Promise(() => undefined),
+      };
+      connections.push(c);
+      return c as unknown as OperatorClient;
+    };
+    const r = await rig({ p1: t.f }, { connect });
+    await r.pp("on");
+    await eventually(() => expect(pending).toHaveLength(1));
+    await r.pp("off");
+    expect(connections[0]?.close).toHaveBeenCalled();
+    expect(r.status["pp"]).toBeUndefined();
+    await r.pp("on");
+    await eventually(() => expect(pending).toHaveLength(2));
+    const snapshot = {
+      project_id: "p1",
+      coordinator: "idle",
+      threads: { stalled: 9 },
+      open_cards: 0,
+    };
+    pending[0]?.(snapshot);
+    await Promise.resolve();
+    expect(r.status["pp"]).toBe("pp chat: p1 · connecting");
+    pending[1]?.({ ...snapshot, threads: { running: 2 } });
+    await eventually(() => expect(r.status["pp"]).toBe("pp chat: p1 · coord idle · 2 running"));
+  });
+});
+
 describe("operator extension: the pp chat footer (D272)", () => {
   it("--pp-chat replaces pi's footer with project, coordinator model and counts", async () => {
     const t = await threadsFixture({ active: 2, cards: 1, model: "anthropic/claude-x" });
