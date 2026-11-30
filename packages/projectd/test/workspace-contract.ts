@@ -13,7 +13,7 @@ function createIntent(plan: WorkspacePlan, threadId = "t1"): CreateIntent {
   return { threadId, path: plan.cwd, branch: plan.branch, baseSha: plan.baseSha };
 }
 
-export function workspaceContract(makes: readonly (() => WsHarness)[]): void {
+export function workspaceContract(makes: readonly ((opts?: { vcs?: "git" | "none" }) => WsHarness)[]): void {
   for (const make of makes) {
     const label = make === localHarness ? "LocalWorkspaceProvider" : "FakeWorkspaceProvider";
     describe(`WorkspaceProvider contract: ${label}`, () => {

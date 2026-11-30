@@ -8,7 +8,7 @@ import { type VerbDaemon } from "@pp/projectd/testing";
 import { ReportView, ThreadView, WorkspaceView } from "@pp/protocol";
 import { Value } from "typebox/value";
 import { describe, expect, it } from "vitest";
-import { errorCode, harness } from "./verbs-harness.ts";
+import { errorCode, type Harness, harness } from "./verbs-harness.ts";
 
 describe("pp threads", () => {
   it("lists the non-closed threads, newest first, and --all adds the closed ones", async () => {
