@@ -184,6 +184,7 @@ cap; no progress heuristic exists (D1).
   them as they were. The two coordinator run caps (`run_deadline`, `turns`) are the only runaway bound on the
   coordinator once D275 and D276 remove the cost cap and the start budget (D279); `coordinator.degraded_window` must
   exceed twice `run_deadline` (04 §6), or two run-deadline failures could never land inside it.
+- **A long bash command and R8c (D278).** pi delivers nothing to the model while a tool is open, so the checkpoint steer cannot reach it during a long command: a multi-hour command meets R8 directly (the automatic extension, then the `deadline` card), and the time counts as active.
 - Threads have no turn cap (D1, Fable FB15); runs are bounded by the deadline, the cost caps and the no-progress
   count (O4). Thread cost or token cap (`wd.R7`) → `wait:waiting_operator(thread_cost)` card "raise by $N / cancel".
   Expiry for any cause is measured from the **first** entry for that cause (P5).
@@ -260,6 +261,7 @@ clear; no thread restart budget is consumed; the probe is a coordinator (or thre
 | `run_state` | §1.2 | Rungs branch on it |
 | `last_event_at` | any `rpc.*` event | monotonic |
 | `open_tools` | map `toolCallId → {name, started_at}` from `rpc.tool_start/end` | Concurrent tools (A4). **Exempt:** every role tool (04 §1.1, D81): projectd runs and bounds them itself (`web_fetch.timeout`, the package request timeout of `welcome.limits`) |
+| `shell` (per open `bash` call with an `alive` shell row, D278) | `shell_start`, `shell_output{pgid, bytes}` (package, at most every 15 s, only when changed), and once per tick one `ChildHost.sampleGroups(pgids)` for all shells: the pids of the shell's process group and their summed user+sys CPU (Linux `/proc/*/stat`, macOS one `ps -A -o pid=,pgid=,time=`, the fake table in T1). A failed sample counts as "not quiet" and is logged | In memory per boot (shells never outlive projectd; no DDL). Feeds the stuck detector and the shell's `due_at` (§3.3) |
 | `open_span` | `rpc.span_start/end` | retry or compaction |
 | `turns`, `usage` | `rpc.turn_end` | per run / per thread / per project |
 | `active_ms`, `pgid_alive` | §6; `rpc.exit` or `ChildHost.isAlive(identity)` each tick (local: identity check + `kill(-pgid,0)`; also every `alive` shell row of this boot, storing `child_pgids.last_seen_at`, D70) | deadline; crash |
@@ -284,7 +286,8 @@ clear; no thread restart budget is consumed; the probe is a coordinator (or thre
 | Start window (spawn → `agent_start`) | 2 min | 2 min | 2 min |
 | Idle base (no `rpc.*` event, no non-exempt open tool, no span) | 10 min | 10 min | 3 min |
 | Idle factor by thinking level | off/minimal/low/medium ×1, high ×1.5, xhigh ×2 | same | same |
-| Per-tool (oldest non-exempt open tool); in-child bash timeout `min(input ?? 10 min, L)`, L = per-tool − 1 min (`code`: 19 min; 03 §2.1) | 5 min | 20 min | 2 min |
+| Per-tool (oldest non-exempt open tool). **`bash` has no default timeout (D278):** a `bash` call with a registered shell is judged by the stuck detector below and by its `due_at` (R2), not by this limit; an explicit `timeout` is capped at `bash.max_timeout` (2 h) | 5 min | 20 min | 2 min |
+| Bash stuck detector (D278; `code` threads) | n/a | `bash.stuck_after` 10 min, `bash.stuck_cpu` 3 s | n/a |
 | Span (retry/compaction) | 10 min | 10 min | 10 min |
 | Deadline (active time, D277) / checkpoint lead | 4 h / 10 min | 8 h / 15 min | 20 min per run (gap-adjusted monotonic, D73; D279) / none |
 | Turns per run | none (D1) | none (D1) | 60 (D279) |
@@ -299,9 +302,11 @@ clear; no thread restart budget is consumed; the probe is a coordinator (or thre
 | R8 | `active_ms ≥ deadline` | §1.6: extension unused → `deadline_ms` raised in place, no action (D66); else `wait:waiting_operator(deadline)` | run deadline → K6 |
 | R8c | `active_ms ≥ deadline − lead`, `streaming`, `steer_sent_period ≠ extensions` (D76) | `checkpoint_steer` only; does not hold the child | — |
 | R7 | coordinator turn cap, or a cost/token cap failing at a `turn_end` check (§7) | thread cap → `wait:waiting_operator(thread_cost)`; project cap → `wait:ready(capped)` | turn cap → K6; project cap: run with a delivered operator event continues on the reserve, else K9 (§7, D72); reserve guard fails → K9 |
-| R2 | oldest non-exempt open tool > per-tool | `resume` (counted) | K6 |
+| R2 | oldest non-exempt open tool > per-tool; **for a `bash` call with a registered shell (D278) instead: the call is still open at `due_at` + 1 min**, i.e. the package did not act on the stop or the timeout | `resume` (counted) | K6 |
 | R6 | `open_span` > span limit | `resume` (free if eligible, §3.6) | K6 |
 | R4 | `streaming`, idle > base × factor | `resume` (free if eligible) | K6 |
+
+**The bash stuck detector (D278).** Once per tick, for each open `bash` call whose shell row is `alive` and whose call carries no explicit `timeout`, projectd compares the shell's signals over a sliding window of `bash.stuck_after` (default 10 min, 20 samples at the 30 s tick). The shell is **quiet** when the output delta is 0, the process-group pid set is unchanged and the group CPU delta is below `bash.stuck_cpu` (default 3 s, about 0.5 % of a core; a rate, so an idle foreground server or `tail -f` does not reset the clock for ever). Quiet on two consecutive ticks (the package reports bytes at most every 15 s, so late output must not be missed) writes audit `wd.shell_stuck{pgid, quiet_s}` and sends the `shell_stop{pgid, reason: "stuck"}` frame. The package then does its TERM, 2 s, KILL on the group and fails the tool with "stopped by the supervisor: no output, no CPU use and no process change for 10 min. Partial output is above. To wait on purpose use `wake_me`, poll in a loop, or rerun with an explicit `timeout`." The run continues and no restart is counted; ending the tool is the only way to tell the thread, because pi delivers nothing to the model while a tool is open. An explicit `timeout` (seconds) from the model is a declared wait: the detector is off for that call and the package kills at the timeout as before, capped at `bash.max_timeout`; `shell_start` carries `timeout_s` so projectd knows. projectd keeps one `due_at` per shell: `last_activity + stuck_after`, the time the stop was sent, or `start + timeout`. A `bash` call with no registered shell (hung before the gate) keeps the plain wall-clock `per_tool`; `limits.code.per_tool` still bounds every other tool; the 1 min margin is fixed in code. **Not caught:** a busy loop (CPU grows; bound: the thread deadline); `setsid` escapees are not sampled (D4). **Caught on purpose:** silent work outside the group (`ssh host job`, a quiet `docker run`, `kubectl wait`) and `sleep 1800` are stopped at 10 min; a wait belongs in `wake_me`, which does not hold a running slot. The deadline counts bash time as active; R8c's checkpoint steer cannot reach the model during a long command, so a multi-hour command meets R8 directly (extension, then the card), see §1.6. `no_progress_checkpoints` and R4 idle are unaffected.
 
 "R9" (budget exhausted) is the guard of T12, not a rung; `settled` without a report is O7, not a rung.
 

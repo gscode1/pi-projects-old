@@ -54,6 +54,21 @@ export function childHostContract(makes: readonly (() => HostHarness)[]): void {
         expect(await h.host.reap(id, shells, { timeoutMs: 2000 })).toEqual({ confirmed: true, survivors: [] });
       });
 
+      it("sampleGroups: members and CPU of a live shell group, nothing for a pgid that leads none (D278)", async () => {
+        setup();
+        const { res, shells } = await h.spawn({ shells: 1 });
+        const pgid = first(shells).pgid;
+        const got = await h.host.sampleGroups([pgid, 2_000_000_000]);
+        expect([...got.keys()]).toEqual([pgid]);
+        const g = got.get(pgid);
+        expect(g?.pids).toContain(pgid);
+        expect(g?.pids).toEqual([...(g?.pids ?? [])].sort((a, b) => a - b));
+        expect(g?.cpuMs).toBeGreaterThanOrEqual(0);
+        expect((await h.host.sampleGroups([])).size).toBe(0);
+        await h.host.killTree(res.identity, shells, { graceMs: GRACE });
+        expect((await h.host.sampleGroups([pgid])).has(pgid)).toBe(false);
+      });
+
       it("killTree sends no KILL when everything left on TERM", async () => {
         setup();
         const { res, shells } = await h.spawn({ shells: 1 });

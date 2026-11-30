@@ -5,6 +5,7 @@ import type {
   ChildHost,
   ChildIdentity,
   ExitInfo,
+  GroupSample,
   KillTreeResult,
   OrphanChild,
   ReapResult,
@@ -57,6 +58,10 @@ export class FakeChildHost implements ChildHost {
   private readonly procs = new Map<number, FakeProc>();
   private readonly children = new Map<string, FakeChildEnds>();
   private nextPid = 1000;
+  /** Scripted CPU time per pid for `sampleGroups` (ms); a pid not listed has used none. */
+  private readonly cpu = new Map<number, number>();
+  /** `sampleGroups` rejects while this is set (an unreadable process table). */
+  failSample = false;
 
   constructor(clock: Clock) {
     this.clock = clock;
@@ -195,6 +200,30 @@ export class FakeChildHost implements ChildHost {
   }
 
   forgetObservations(): void {}
+
+  /** Adds `ms` of CPU time to a simulated process (what a busy command would show in `sampleGroups`). */
+  burn(pid: number, ms: number): void {
+    this.cpu.set(pid, (this.cpu.get(pid) ?? 0) + ms);
+  }
+
+  /** A new member of an existing group (a command that forked), for the process-set signal. */
+  fork(pgid: number): number {
+    return this.newProc(pgid).pid;
+  }
+
+  async sampleGroups(pgids: readonly number[]): Promise<ReadonlyMap<number, GroupSample>> {
+    if (this.failSample) throw new Error("fake process table unreadable");
+    const out = new Map<number, GroupSample>();
+    for (const pgid of pgids) {
+      const members = this.members(pgid);
+      if (members.length === 0) continue;
+      out.set(pgid, {
+        pids: members.map((p) => p.pid).sort((a, b) => a - b),
+        cpuMs: members.reduce((n, p) => n + (this.cpu.get(p.pid) ?? 0), 0),
+      });
+    }
+    return out;
+  }
 
   async describeGroup(pid: number): Promise<ShellGroup | null> {
     const p = this.procs.get(pid);

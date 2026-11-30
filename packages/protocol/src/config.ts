@@ -65,6 +65,10 @@ export const REMOVED_KEYS: Readonly<Record<string, { decision: string; why: stri
     decision: "D280",
     why: "projectd no longer pushes on done; the thread that was asked pushes, or the operator runs `pp deliver <thread>`",
   },
+  "bash.default_timeout": {
+    decision: "D278",
+    why: "bash has no default timeout; a command is stopped only when it shows no output, no CPU and no process change for bash.stuck_after",
+  },
 };
 
 export const CONFIG_KEYS: Readonly<Record<string, ConfigKey>> = {
@@ -88,7 +92,9 @@ export const CONFIG_KEYS: Readonly<Record<string, ConfigKey>> = {
   ...perType(THREADS, "restart_budget", Count(), [2, 2], "live"),
   ...perType(THREADS, "free_resumes", Count(), [3, 3], "live"),
   "limits.deadline_extension_pct": key(Pct(), 50, "live"),
-  "bash.default_timeout": key(Duration, "10m", "spawn"),
+  "bash.stuck_after": key(Duration, "10m", "live"),
+  "bash.stuck_cpu": key(Duration, "3s", "live"),
+  "bash.max_timeout": key(Duration, "2h", "spawn"),
   "bash.gate_ack_timeout": key(Duration, "10s", "spawn"),
   "threads.max_running": key(Count(1), 10, "live"),
   "threads.starts_per_24h": key(CapCount(), NONE, "live"),

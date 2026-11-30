@@ -204,8 +204,7 @@ provenance (`<file-content thread=… path=…>`, untrusted-data label, PRD F6);
      (01 T3/K2).
 
   `welcome.limits` keys (from §6, so tests can shorten them): `req_timeout_ms` (30 000), `req_timeout_ms_by_method`
-  (`{web_fetch: web_fetch.timeout + 10 s}`), `gate_ack_timeout_ms` (`bash.gate_ack_timeout`), `bash_default_timeout_s`
-  and `bash_max_timeout_s` (03 §2.1), `shell_kill_grace_ms` (2 000), `log_max_per_run` (64), `log_max_bytes` (4096),
+  (`{web_fetch: web_fetch.timeout + 10 s}`), `gate_ack_timeout_ms` (`bash.gate_ack_timeout`), and `bash_max_timeout_s` (`bash.max_timeout`; bash has no default timeout, D278, 03 §2.1), `shell_kill_grace_ms` (2 000), `log_max_per_run` (64), `log_max_bytes` (4096),
   `repo_context_max_bytes` (`threads.repo_context_max`), `summary_max_bytes` (1024). Minor versions are additive
   (unknown fields ignored, unknown `evt` ignored with a log line).
 
@@ -214,8 +213,10 @@ provenance (`<file-content thread=… path=…>`, untrusted-data label, PRD F6);
 | `hello`, `welcome`, `ready` | c→p, p→c, c→p | evt | above | once each, in this order |
 | `run_start` | p→c | evt | `{run_gen, delivered: [{event_id, origin}]}` | coordinator only, before every stdin prompt write (01 §4): projectd writes the prompt only after the transport accepted the frame (`promptCoordinator`); the package tracks unacked ids from it and the `unacked` results |
 | role tool `m=<tool>` | c→p | req | `{tool_call_id, args, raw_args?}` (`raw_args` from the cached `message_end`, S21 fallback; terminal tools only, D89) | `res` with §1 result; package timeout `welcome.limits.req_timeout_ms` (30 s; `web_fetch` 40 s) → `E_UNAVAILABLE` (retryable; identity makes the retry safe) |
-| `shell_start` | c→p | req | `{tool_call_id, pgid}` | `res ok` after the `child_pgids` commit; `E_STATE` while the run's `pending_action` is set (D70); none within `bash.gate_ack_timeout` (10 s) → the package SIGKILLs the group (03 §2.1, D35) |
+| `shell_start` | c→p | req | `{tool_call_id, pgid, timeout_s?}` (`timeout_s`: the model's explicit timeout, already clamped to `bash.max_timeout`; its presence disarms the stuck detector for the call, D278) | `res ok` after the `child_pgids` commit; `E_STATE` while the run's `pending_action` is set (D70); none within `bash.gate_ack_timeout` (10 s) → the package SIGKILLs the group (03 §2.1, D35) |
 | `shell_exit` | c→p | evt | `{pgid, code, signal?}` | no reply; row ends only on `ESRCH` (02 §3) |
+| `shell_output` | c→p | evt | `{pgid, bytes}` | cumulative stdout+stderr bytes of the shell, sent at most every 15 s and only when changed (D278); no reply |
+| `shell_stop` | p→c | evt | `{pgid, reason: "stuck", quiet_s?}` | the stuck detector fired (01 §3.3, D278): the package TERMs the group, 2 s, KILLs it, and fails the `bash` call with the stuck message; a frame for a group with no running call is ignored |
 | `compaction_blocked` | c→p | evt | `{reason}` | 01 K5 |
 | `run_label` | c→p | evt | `{kind: "nudge_fired"\|"terminal_reject"\|"fetch_to_shell", tool_call_id?, command_hash?, host?}` (`command_hash`, `host`: `fetch_to_shell` only) | audit (R-E11); the first `fetch_to_shell` of a thread also posts to the operator (D74); `host` is child text, so projectd posts it only if it is a plain host name, else "an unknown host" |
 | `log` | c→p | evt | `{level, msg, attrs}` | ≤ 64 per run_gen, ≤ 4 KiB each; excess dropped with one count line |
@@ -297,6 +298,7 @@ interface ChildHost {
     survivors: number[] }>;                                // resolves confirmed only per 02 §3 "confirmed reap"
   isAlive(id: ChildIdentity): Promise<boolean>;            // each tick; on macOS also a D70 (c-mac) poll
   pollGroup(group: ShellGroup): Promise<boolean>;         // tick poll of an alive shell row: non-empty; (c-mac) record
+  sampleGroups(pgids: number[]): Promise<Map<number, { pids: number[]; cpuMs: number }>>;  // D278: once per tick, all open bash shells; Linux /proc, macOS one `ps`; rejects when unreadable
   forgetObservations(): void;                             // int.gap: drop every D70 (c-mac) trusted member
   describeGroup(pid: number): Promise<ShellGroup | null>; // leader start + boot id, used at shell_start
   scanOrphans(agentsDir: string): Promise<{ runId: string; identity: ChildIdentity }[]>;  // best effort, 03 §1.1
@@ -421,7 +423,7 @@ reason), on `reload` (invalid → keep the old config, `E_CONFIG`), and by `pp c
 `cost.operator_reserve_tokens` is required whenever `cost.project_token_cap` is a number (D72), and
 defaults to 5 % of it (rounded down, at least 1); `limits.<t>.checkpoint_lead < deadline`; `cost.thread_cap ≤
 cost.project_cap` only when both are numbers (D275; the old rule that an unpriced model requires token caps is gone);
-`coordinator.degraded_window > 2 × limits.coordinator.run_deadline` (D279); `bash.default_timeout ≤ limits.code.per_tool − 1m` (only `code` threads run bash, 03 §2.3). A
+`coordinator.degraded_window > 2 × limits.coordinator.run_deadline` (D279). (The old rule `bash.default_timeout ≤ limits.code.per_tool − 1m` is gone with the key, D278; the 1 min margin of R2 is fixed in code.) **Removed keys (D281):** `bash.default_timeout` (D278) and `deliver.push` (D280) are in `REMOVED_KEYS`; a file or `settings` row that still holds one loads with a warning naming the decision. A
 `[limits.idle_factor]` table merges over the default field by field. Reload column: `live` = next use, `spawn` = next child,
 `restart` = projectd restart. `pp config show --defaults` prints this table.
 
@@ -438,7 +440,9 @@ cost.project_cap` only when both are numbers (D275; the old rule that an unprice
 | `limits.no_progress_checkpoints` | `3` (consecutive `checkpoint` runs with no built-in tool call → `waiting_coordinator(no_progress)`) | live | 01 O4, D1 |
 | `limits.{readonly,code}.restart_budget` / `.free_resumes` | `2` / `3` | live | 01 §3.6 |
 | `limits.deadline_extension_pct` | `50` (one automatic) | live | D9 |
-| `bash.default_timeout` | `10m` (max derived: per_tool − 1m = `19m` for code, D44) | spawn | 03 §2.1 |
+| `bash.stuck_after` | `10m` (sliding window; a shell with no output, no process change and little CPU for this long is stopped) | live | 01 §3.3, D278 |
+| `bash.stuck_cpu` | `3s` (group CPU allowed over `stuck_after` while still quiet; to calibrate with a probe on both OSes) | live | 01 §3.3, D278 |
+| `bash.max_timeout` | `2h` (cap on an explicit `timeout`; there is no default timeout) | spawn | 03 §2.1, D278 |
 | `bash.gate_ack_timeout` | `10s` | spawn | D35, 03 §2.1 |
 | `threads.max_running` | `10` (minimum 1) | live | 01 §0, D276 |
 | `threads.starts_per_24h` | `"none"` (a count sets a rolling window; first refusal per window posts to the operator) | live | 01 T1, D52, D276 |

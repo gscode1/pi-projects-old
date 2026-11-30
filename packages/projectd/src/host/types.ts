@@ -3,6 +3,9 @@
 // against both.
 
 import type { Duplex, Readable } from "node:stream";
+import type { GroupSample } from "../os/proc.ts";
+
+export type { GroupSample };
 
 export type Role = "coordinator" | "thread";
 export type ThreadType = "readonly" | "code";
@@ -103,6 +106,12 @@ export interface ChildHost {
    * then stores `last_seen_at`. On macOS it also records the group's trusted members (03 §4.1 (c-mac)).
    */
   pollGroup(group: ShellGroup): Promise<boolean>;
+  /**
+   * D278, once per tick for every shell with an open `bash` call: the members and summed CPU time of each group. A pgid
+   * with no member is absent from the result. Rejects when the OS table cannot be read; the caller then counts the
+   * shells as not quiet.
+   */
+  sampleGroups(pgids: readonly number[]): Promise<ReadonlyMap<number, GroupSample>>;
   /** `int.gap`: observation was interrupted, so every D70 (c-mac) trusted member is forgotten. */
   forgetObservations(): void;
   /** Leader start time and boot id of a shell group leader, read at `shell_start`; null if `pid` leads no group. */

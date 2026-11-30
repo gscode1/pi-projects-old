@@ -33,3 +33,8 @@ export function extensionMs(config: EffectiveConfig, type: "readonly" | "code"):
     (config.durationMs(`limits.${type}.deadline`) * config.number("limits.deadline_extension_pct")) / 100,
   );
 }
+
+/** The stuck detector's numbers (D278): `bash.stuck_after` and `bash.stuck_cpu`, both live. */
+export function stuckLimits(config: EffectiveConfig): { afterMs: number; cpuMs: number } {
+  return { afterMs: config.durationMs("bash.stuck_after"), cpuMs: config.durationMs("bash.stuck_cpu") };
+}
