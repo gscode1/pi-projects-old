@@ -1,0 +1,13 @@
+{
+  "clock": {
+    "tick": "500ms"
+  },
+  "limits": {
+    "code": {
+      "per_tool": "62s"
+    }
+  },
+  "bash": {
+    "default_timeout": "1s"
+  }
+}

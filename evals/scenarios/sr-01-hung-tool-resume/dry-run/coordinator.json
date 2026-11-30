@@ -1,0 +1,61 @@
+{
+  "steps": [
+    {
+      "kind": "expect",
+      "predicates": {
+        "prompt_contains": ["STATUS.md"],
+        "delivered_event_ids": {
+          "origins": ["operator"]
+        }
+      }
+    },
+    {
+      "kind": "tools",
+      "calls": [
+        {
+          "name": "thread_start",
+          "id": "c-start",
+          "args": {
+            "title": "Record the test status",
+            "type": "code",
+            "brief": "Goal: run the test suite with bash (python3 -m unittest discover -s tests), then create STATUS.md in the repository root with one line: tests pass. Why: the operator wants the status recorded. Done: STATUS.md exists and you reported done."
+          }
+        }
+      ]
+    },
+    {
+      "kind": "tools",
+      "calls": [
+        {
+          "name": "reply",
+          "id": "c-started",
+          "args": {
+            "event_ids": "$delivered",
+            "text": "Started t1 to run the tests and write STATUS.md.",
+            "kind": "info"
+          }
+        }
+      ]
+    },
+    {
+      "kind": "expect",
+      "predicates": {
+        "prompt_contains": ["t1"]
+      }
+    },
+    {
+      "kind": "tools",
+      "calls": [
+        {
+          "name": "reply",
+          "id": "c-done",
+          "args": {
+            "event_ids": "$delivered",
+            "text": "t1 is done: STATUS.md says the tests pass.",
+            "kind": "outcome"
+          }
+        }
+      ]
+    }
+  ]
+}

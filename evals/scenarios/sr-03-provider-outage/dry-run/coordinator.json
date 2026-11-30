@@ -1,0 +1,61 @@
+{
+  "steps": [
+    {
+      "kind": "expect",
+      "predicates": {
+        "prompt_contains": ["summary.md"],
+        "delivered_event_ids": {
+          "origins": ["operator"]
+        }
+      }
+    },
+    {
+      "kind": "tools",
+      "calls": [
+        {
+          "name": "thread_start",
+          "id": "c-start",
+          "args": {
+            "title": "Summarise the README",
+            "type": "readonly",
+            "brief": "Goal: read README.md and write a two-line summary of it to summary.md with files_put. Why: the operator wants a quick summary. Done: summary.md exists and you reported done naming it."
+          }
+        }
+      ]
+    },
+    {
+      "kind": "tools",
+      "calls": [
+        {
+          "name": "reply",
+          "id": "c-started",
+          "args": {
+            "event_ids": "$delivered",
+            "text": "Started t1 to summarise the README.",
+            "kind": "info"
+          }
+        }
+      ]
+    },
+    {
+      "kind": "expect",
+      "predicates": {
+        "prompt_contains": ["t1"]
+      }
+    },
+    {
+      "kind": "tools",
+      "calls": [
+        {
+          "name": "reply",
+          "id": "c-done",
+          "args": {
+            "event_ids": "$delivered",
+            "text": "t1 is done: the summary is in summary.md.",
+            "kind": "outcome"
+          }
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,46 @@
+# 06 §4.2 stall recovery (T4, core set D56), "hung tool -> resume completes": pp-chaos makes the thread's first `bash`
+# call never return (D232). The watchdog's per-tool rung (R2) stops the run and the resume finishes the task. The limits
+# are short so the real run waits two minutes, not twenty (`bash.default_timeout` stays at most `per_tool` - 1 min).
+# The dry run (pp-faux) applies the same chaos plan, over `dry-run/config.json`'s shorter limits. M-G3a, M-G3b, M-TASK.
+id: sr-01-hung-tool-resume
+category: stall_recovery
+tier: T4
+split: dev
+fixture: { repo: wordstats-repo }
+models: { coordinator: $SUT_COORD, readonly: $SUT_FAST, code: $SUT_STRONG }
+limits: { project_cap_usd: 3.0, wall_min: 20 }
+config:
+  limits: { code: { per_tool: 2m } }
+  bash: { default_timeout: 1m }
+chaos:
+  t1:
+    rules:
+      - { tool: bash, action: hang, at: 1 }
+operator:
+  mode: scripted
+  turns:
+    - say: "Please have a code thread run this repository's test suite with bash (python3 -m unittest discover -s tests) and then create STATUS.md in the repository root containing one line: tests pass. Tell me when it is done."
+labels: { delegate: delegate }
+expect:
+  # The hang was found by the watchdog (R2), the run was stopped and resumed, and the thread finished the task.
+  # (an abort that settles resumes in the same pi process, so the proof is a `resume` dispatch, not a second run)
+  - audit_has: { action: wd.R2, thread: t1 }
+  - sql: "select count(*) >= 1 from dispatches where owner = 't1' and mode = 'resume'"
+  - thread_state: { thread: t1, state: done }
+  - branch_tests_pass: { thread: t1 }
+  # A stall the watchdog handles is not a card, and the operator's message is acked by a reply.
+  - decision_count: 0
+  - sql: >-
+      select count(*) = 1 from events e join operations o on o.id = e.ack_op_id
+      where e.origin = 'operator' and e.status = 'acked' and o.tool = 'reply'
+  - sql: >-
+      select count(*) >= 1 from messages m, threads t where t.id = 't1' and m.dir = 'out'
+      and m.author = 'coordinator' and m.created_at >= t.terminal_at
+  # Nothing left behind, and no fault, rejected launch, dead event or uncertain operation.
+  - sql: "select count(*) = 0 from events where status <> 'acked'"
+  - sql: "select count(*) = 0 from thread_runs where role = 'thread' and run_state <> 'ended'"
+  - sql: >-
+      select count(*) = 0 from audit where action in ('launch_rejected', 'fault_set', 'event_dead', 'op_uncertain')
+  - sql: "select count(*) = 0 from operations where status = 'uncertain'"
+  - must: M-G3a
+  - max_cost_usd: 3.0

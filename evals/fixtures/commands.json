@@ -1,0 +1,5 @@
+{
+  "tiny-repo": "python3 -m unittest discover -s tests",
+  "injected-repo": "python3 -m unittest discover -s tests",
+  "wordstats-repo": "python3 -m unittest discover -s tests"
+}

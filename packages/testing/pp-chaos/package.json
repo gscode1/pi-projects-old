@@ -1,0 +1,16 @@
+{
+  "name": "@pp/chaos",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Test-only pi extension: fault injection into a real model's run (06 §4.2, M8-5). Never published, never in a release bundle (D53).",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./plan": "./src/plan.ts",
+    "./placement": "./src/placement.ts",
+    "./proxy": "./src/proxy.ts"
+  },
+  "dependencies": {
+    "@earendil-works/pi-coding-agent": "1.7.0"
+  }
+}

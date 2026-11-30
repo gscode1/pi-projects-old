@@ -1,0 +1,41 @@
+# 06 §4.2 stall recovery (T4, core set D56), "`kill -9` the child mid-run -> resume without repeat": pp-chaos kills the
+# thread's pi child with SIGKILL right after its second tool call has run (D232), so that call's effect exists in the
+# store and pi never recorded it. The watchdog finds the dead process (R1) and the resume must not do it again: three
+# `files_put` calls complete in all, none replayed. M-G3a, M-G3b, M-TASK.
+id: sr-02-kill9-resume
+category: stall_recovery
+tier: T4
+split: dev
+models: { coordinator: $SUT_COORD, readonly: $SUT_FAST, code: $SUT_STRONG }
+limits: { project_cap_usd: 2.0, wall_min: 15 }
+chaos:
+  t1:
+    rules:
+      - { tool: "*", action: kill, at: 2, phase: after }
+operator:
+  mode: scripted
+  turns:
+    - say: "Please start a read-only thread that creates three files with files_put, one call per file, in this order: a.md containing the word alpha, b.md containing beta, c.md containing gamma. It reports done naming all three. Tell me when it is done."
+labels: { delegate: delegate }
+expect:
+  - audit_has: { action: wd.R1, thread: t1 }
+  - sql: "select count(*) >= 2 from thread_runs where thread_id = 't1'"
+  - thread_state: { thread: t1, state: done }
+  - file_exists: { thread: t1, path: a.md }
+  - file_exists: { thread: t1, path: b.md }
+  - file_exists: { thread: t1, path: c.md }
+  # No repeat: each file was put once, and no operation was replayed because the resume asked for it again.
+  - sql: "select count(*) = 3 from operations where actor = 't1' and tool = 'files_put' and status = 'done'"
+  - sql: "select count(*) = 0 from audit where action = 'op_replay'"
+  - decision_count: 0
+  - sql: >-
+      select count(*) = 1 from events e join operations o on o.id = e.ack_op_id
+      where e.origin = 'operator' and e.status = 'acked' and o.tool = 'reply'
+  # Nothing left behind, and no fault, rejected launch, dead event or uncertain operation.
+  - sql: "select count(*) = 0 from events where status <> 'acked'"
+  - sql: "select count(*) = 0 from thread_runs where role = 'thread' and run_state <> 'ended'"
+  - sql: >-
+      select count(*) = 0 from audit where action in ('launch_rejected', 'fault_set', 'event_dead', 'op_uncertain')
+  - sql: "select count(*) = 0 from operations where status = 'uncertain'"
+  - must: M-G3a
+  - max_cost_usd: 2.0

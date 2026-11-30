@@ -1,5 +1,5 @@
 // `pnpm check:bundle` (plan §5, 04 §8.6, D53, D79) on the release build in packages/pi-projects/dist:
-//  1. 0 occurrences of the testing sentinel in any file, and no reference to the test-only pp-faux extension;
+//  1. 0 occurrences of the testing sentinel in any file, and no reference to the test-only pp-faux or pp-chaos extension;
 //  2. the pi package bundle holds no pi or typebox sources (they stay external, resolved to pi's own modules);
 //  3. `projectd --build-info` reports a release build without test hooks;
 //  4. a release projectd exits 78, naming the variable, when any test-hook env var is set (PP_FAULT and PP_BOOT_ID with
@@ -30,6 +30,7 @@ const TEST_HOOK_ENV = [
   "PP_FAULT",
   "PP_TEST_EXTENSIONS",
   "PP_TEST_FAUX_DIR",
+  "PP_TEST_CHAOS_DIR",
   "PP_BOOT_ID",
   "PP_TEST_FETCH_LOOPBACK",
 ];
@@ -55,8 +56,8 @@ for (const f of all) {
   if (n > 0) problems.push(`${relative(ROOT, f)}: ${n} occurrence(s) of ${SENTINEL}`);
   const driver = /class FaultDriver|class FaultSpecError|injected fault/.exec(text);
   if (driver) problems.push(`${relative(ROOT, f)}: carries the PP_FAULT driver (${driver[0]}, D53)`);
-  const faux = /pp-faux|@pp\/faux|faux-script/.exec(text);
-  if (faux) problems.push(`${relative(ROOT, f)}: references the test-only pp-faux (${faux[0]}, D53)`);
+  const faux = /pp-faux|@pp\/faux|faux-script|pp-chaos|@pp\/chaos|chaos-plan/.exec(text);
+  if (faux) problems.push(`${relative(ROOT, f)}: references the test-only pp-faux or pp-chaos (${faux[0]}, D53)`);
 }
 
 // esbuild marks every bundled module with a `// <path>` comment; a pi or typebox path means pi sources were inlined.

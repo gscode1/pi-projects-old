@@ -115,11 +115,18 @@ describe("expect graders", () => {
     expect(one({ thread_state: { thread: "t9", state: "done" } }).detail).toBe('t9 is "absent", expected done');
   });
 
-  it("branch_tests_pass fails until M8-5 grades it", () => {
+  it("branch_tests_pass needs the scenario's directory and a thread with a delivered commit (D233)", () => {
     expect(one({ branch_tests_pass: { thread: "t2" } })).toMatchObject({
       pass: false,
-      detail: expect.stringContaining("M8-5"),
+      detail: expect.stringContaining("scenario's directory"),
     });
+    const a = { ...artefacts(), scenarioDir: tempDir() };
+    // t2 has a workspace row but no commit; t1 has no workspace at all.
+    expect(one({ branch_tests_pass: { thread: "t2", command: "true" } }, a)).toMatchObject({
+      pass: false,
+      detail: expect.stringContaining("no commit"),
+    });
+    expect(one({ branch_tests_pass: { thread: "t1", command: "true" } }, a).detail).toContain("no workspace");
   });
 
   it("file_exists: project root, thread files dir, thread workspace", () => {

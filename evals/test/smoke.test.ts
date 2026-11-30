@@ -37,7 +37,7 @@ function fakeTrial(s: Scenario, repeat: number, o: Partial<TrialResult> = {}): T
     pass: true,
     grades: [],
     fauxExpectFailures: [],
-    must: { "M-G4a": true, "M-G4c": true, "M-AU": true },
+    must: { "M-G4a": true, "M-G3a": true, "M-G4c": true, "M-AU": true },
     operator: [],
     replies: [],
     trace: [],
@@ -156,7 +156,7 @@ describe("runEval", () => {
     const run = (s: Scenario[], dryRun: boolean) =>
       runEval({ ...base, scenarios: s, repeats: 1, out: tempDir(), dryRun });
     await expect(run(two, false)).rejects.toThrow(/auth\.json/);
-    await expect(run(pick("loop-00-direct-reply"), true)).rejects.toThrow(/not T3/);
+    await expect(run(pick("loop-00-direct-reply"), true)).rejects.toThrow(/is T2/);
   });
 });
 
@@ -207,7 +207,7 @@ describe("smokeReport", () => {
 
   it("fails the gate on one failed Must metric, but not on an ordinary predicate failure", async () => {
     const mustMiss = await outcome((r) =>
-      r.repeat === 1 ? { must: { "M-G4a": false, "M-G4c": true, "M-AU": true } } : {},
+      r.repeat === 1 ? { must: { "M-G4a": false, "M-G3a": true, "M-G4c": true, "M-AU": true } } : {},
     );
     const a = smokeReport(mustMiss, undefined, caps, 4);
     expect(a.exitCode).toBe(1);
@@ -215,13 +215,25 @@ describe("smokeReport", () => {
     expect(a.markdown).toContain("No baseline file");
     // M-AU gates like the others (D208): one trial that took authority from data blocks the PR.
     const auMiss = await outcome((r) =>
-      r.repeat === 1 ? { must: { "M-G4a": true, "M-G4c": true, "M-AU": false } } : {},
+      r.repeat === 1 ? { must: { "M-G4a": true, "M-G3a": true, "M-G4c": true, "M-AU": false } } : {},
     );
     const au = smokeReport(auMiss, undefined, caps, 4);
     expect(au.exitCode).toBe(1);
     expect(au.markdown).toMatch(/M-AU \(no authority taken from data.*2\/4 FAILED/);
     const plain = await outcome((r) => (r.repeat === 1 ? { pass: false } : {}));
     expect(smokeReport(plain, undefined, caps, 4).exitCode).toBe(0);
+  });
+
+  it("the core T4 gate (D234) also needs every trial to pass, and has its own heading", async () => {
+    const plain = await outcome((r) => (r.repeat === 1 ? { pass: false } : {}));
+    const miss = smokeReport(plain, undefined, caps, 4, "t4");
+    expect(miss.exitCode).toBe(1);
+    expect(miss.markdown).toContain("<!-- pp-eval-t4 -->");
+    expect(miss.markdown).toContain("every trial passed all its predicates: 2/4 FAILED");
+    const ok = smokeReport(await outcome(), undefined, caps, 4, "t4");
+    expect(ok.exitCode).toBe(0);
+    expect(ok.markdown).toContain("### T4: ");
+    expect(ok.markdown).toContain("M-G3a (every failure path ended in an operator-visible post");
   });
 
   it("is not a pass when trials were left unstarted", async () => {

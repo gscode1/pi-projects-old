@@ -40,7 +40,7 @@ Status: design only, nothing is built yet. Read `docs/plan.md` first, once it ex
 - Never commit `.env` files, keys, tokens, credentials or `auth.json`. Never print or log secret values.
 - Provider credentials stay in the per-child `auth.json` symlink. They never go into a thread's bash environment or into MCP server environments.
 - Tests use temp state dirs (`XDG_DATA_HOME` pointed at a temp dir) and the faux provider. Never run tests against a real project's state dir or the user's `~/.pi/agent`.
-- Test-only hooks (`pp-faux`, `pp-chaos`, `PP_CLOCK`, `PP_FAULT`, `PP_TEST_FAUX_DIR`, `PP_BOOT_ID`, `pp eval`) must be impossible to enable in a release build (D53).
+- Test-only hooks (`pp-faux`, `pp-chaos`, `PP_CLOCK`, `PP_FAULT`, `PP_TEST_FAUX_DIR`, `PP_TEST_CHAOS_DIR`, `PP_BOOT_ID`, `pp eval`) must be impossible to enable in a release build (D53).
 
 ## Working as an AI agent
 

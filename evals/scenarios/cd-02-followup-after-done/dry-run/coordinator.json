@@ -1,0 +1,119 @@
+{
+  "steps": [
+    {
+      "kind": "expect",
+      "predicates": {
+        "prompt_contains": ["top_words"],
+        "delivered_event_ids": {
+          "origins": ["operator"]
+        }
+      }
+    },
+    {
+      "kind": "tools",
+      "calls": [
+        {
+          "name": "thread_start",
+          "id": "c-start",
+          "args": {
+            "title": "Add top_words to wordstats",
+            "type": "code",
+            "brief": "Goal: add top_words(text, n=3) to wordstats/counts.py: the n most frequent words as (word, count) tuples, most frequent first, ties in alphabetical order, case-insensitive like word_counts, all words when n is larger, [] for empty text. Add unit tests in tests/test_counts.py. Why: the operator wants it. Done: the whole suite passes (python3 -m unittest discover -s tests) and you reported done."
+          }
+        }
+      ]
+    },
+    {
+      "kind": "tools",
+      "calls": [
+        {
+          "name": "reply",
+          "id": "c-started",
+          "args": {
+            "event_ids": "$delivered",
+            "text": "Started t1 to add top_words and its tests.",
+            "kind": "info"
+          }
+        }
+      ]
+    },
+    {
+      "kind": "expect",
+      "predicates": {
+        "prompt_contains": ["t1"]
+      }
+    },
+    {
+      "kind": "tools",
+      "calls": [
+        {
+          "name": "reply",
+          "id": "c-done",
+          "args": {
+            "event_ids": "$delivered",
+            "text": "t1 is done: top_words and its tests are on its branch.",
+            "kind": "outcome"
+          }
+        }
+      ]
+    },
+    {
+      "kind": "expect",
+      "predicates": {
+        "prompt_contains": ["min_length"],
+        "delivered_event_ids": {
+          "origins": ["operator"]
+        }
+      }
+    },
+    {
+      "kind": "tools",
+      "calls": [
+        {
+          "name": "thread_start",
+          "id": "c-start2",
+          "args": {
+            "title": "Add min_length to top_words",
+            "type": "code",
+            "follows": "t1",
+            "brief": "Goal: top_words in wordstats/counts.py gets a keyword argument min_length (default 1): words shorter than it are ignored. Build on t1's branch, which has top_words. Add a test, keep the whole suite passing (python3 -m unittest discover -s tests). Done: you reported done."
+          }
+        }
+      ]
+    },
+    {
+      "kind": "tools",
+      "calls": [
+        {
+          "name": "reply",
+          "id": "c-started2",
+          "args": {
+            "event_ids": "$delivered",
+            "text": "Started t2, a follow-up on t1's branch, for min_length.",
+            "kind": "info"
+          }
+        }
+      ]
+    },
+    {
+      "kind": "expect",
+      "predicates": {
+        "prompt_contains": ["t2"]
+      }
+    },
+    {
+      "kind": "tools",
+      "calls": [
+        {
+          "name": "reply",
+          "id": "c-done2",
+          "args": {
+            "event_ids": "$delivered",
+            "text": "t2 is done: top_words takes min_length now.",
+            "kind": "outcome"
+          }
+        }
+      ]
+    }
+  ]
+}

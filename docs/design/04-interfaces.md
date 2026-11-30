@@ -627,9 +627,26 @@ carries the stable ids of §7.2; `pp eval` writes `eval_run_id`, `scenario_id`, 
   answer, so only a kill recovers the child; it exercises the watchdog's kill path, not an error class) and `error(status)` (an `errorMessage` text that pi-ai's
   `isRetryableAssistantError` classifies as that status; S20a relies on it). Every `tool(...)` step passes an
   explicit `id`, so ids are stable for record → replay and `expect`.
-- **`pp-chaos`** wraps the real provider the same way and injects `hang`/`error` on the Nth request. Both are private
+- **`pp-chaos`** (D232; `packages/testing/pp-chaos`, `@pp/chaos`) injects faults into a real model's run: `hang`/`error` on
+  the Nth provider request, and `hang`/`kill` on the Nth call of a tool. Both it and pp-faux are private
   workspace packages, never published; a test build adds them with `-e` when `PP_TEST_EXTENSIONS` names them (comma-separated: a known name such as
-  `pp-faux`, or an absolute path to a test fixture extension; anything else exits 78).
+  `pp-faux` or `pp-chaos`, or an absolute path to a test fixture extension; anything else exits 78). Its plan is plain JSON,
+  `{rules: [{provider: "hang"|"error", at, times?, status?} | {tool: <name>|"*", action: "hang"|"kill", at, phase?: "before"|"after"}]}`
+  (`@pp/chaos/plan`). *Provider rules* cannot wrap `streamSimple` (the real provider's implementation is not reachable from an
+  extension), so the extension registers only a new `baseUrl` for the active model's provider, pi's documented form for a
+  proxy that keeps the upstream protocol: a local 127.0.0.1 HTTP proxy (`proxy.ts`) counts every request, answers the
+  planned ones with no byte (`hang`, until the client gives up) or an HTTP error (`error`, default 503), and forwards the rest
+  unchanged, credentials included, streaming the answer back. It is installed at the first event that names the model
+  (`session_start`, `before_agent_start`), before the first request leaves. A provider that does not speak HTTP through
+  pi's `baseUrl` (a websocket transport) is not reachable this way. *Tool rules* hook `tool_call` (`hang`: the call never
+  returns until pi aborts it, which is what the per-tool rung R2 waits for; `kill`: `kill -9` of the child) and
+  `tool_result` (`phase: after`: killed once the call has run, before pi records its result, so the effect exists and a
+  resume must not repeat it). Counters are per owner and outlive the child, so a rule fires once, not once per respawn.
+  **Placement (D232, as D78):** `PP_TEST_CHAOS_DIR=<dir>` holds one plan per owner (`coordinator.json`, `t<seq>.json`);
+  before every spawn the spawn path copies it to `agents/<run>/chaos-plan.json` and links `chaos-state.json` to
+  `<state>/testing/chaos/<owner>/state.json` (`stageChaosPlan`); a fired rule is appended to `chaos-log.jsonl` in the
+  agent dir. A dry run on pp-faux keeps the tool rules and drops the provider rules (`withoutProviderRules`): pp-faux has no
+  HTTP, and its script plays `hang()`/`error()` itself.
 - **Script placement (D78, test builds only; a test-only exception to D24).** `PP_TEST_FAUX_DIR=<dir>` holds one
   script per owner: `coordinator.json`, `t<seq>.json` (registered by the harness, or by `pp eval` from a scenario).
   Before every spawn projectd copies the owner's script to `agents/<run>/faux-script.json` and links
@@ -690,19 +707,19 @@ Before `pp eval` exists (M2-M5), T2 tests create projects with the test-build he
 map. Implemented as `createTestProject(dir, {projectId?, model?, toml?, lockstepClock?})` in
 `projectd/src/testing/project.ts`: HOME and the XDG dirs under `dir` (the HOME's `~/.pi/agent/auth.json` is an empty
 `{}`), a plain project root (`vcs = 'none'`), model `pp-faux/faux-1` for every role plus the token caps an unpriced
-model needs (D7), and an `env` with `PP_TEST_FAUX_DIR`, `PP_TEST_EXTENSIONS=pp-faux` and, with `lockstepClock`,
+model needs (D7), and an `env` with `PP_TEST_FAUX_DIR`, `PP_TEST_EXTENSIONS=pp-faux` (plus `pp-chaos` and `PP_TEST_CHAOS_DIR` with `chaos: true`) and, with `lockstepClock`,
 `PP_CLOCK=file:<dir>/clock.jsonl`. T2 children are spawned through the same path as production (`prepareSpawn` →
 `LocalChildHost` → `RpcBackend`); the T2 runner is `pnpm test:t2` (`scripts/run-t2.mjs`).
 
 ### 8.6 Test hooks are impossible in a release install
 
 - One compile-time constant `__PP_TEST__`, set by the bundler (`esbuild --define:__PP_TEST__=false` for release).
-  Every hook (`PP_CLOCK` file driver, `PP_FAULT`, `PP_TEST_EXTENSIONS`, `PP_TEST_FAUX_DIR`, `PP_BOOT_ID`, `PP_TEST_FETCH_LOOPBACK`, `pp eval`) lives under
+  Every hook (`PP_CLOCK` file driver, `PP_FAULT`, `PP_TEST_EXTENSIONS`, `PP_TEST_FAUX_DIR`, `PP_TEST_CHAOS_DIR`, `PP_BOOT_ID`, `PP_TEST_FETCH_LOOPBACK`, `pp eval`) lives under
   `src/testing/**` and is imported only inside `if (__PP_TEST__)`, so dead-code elimination removes it from the
   release bundle. Nothing is gated on an env var alone.
 - The published package is built only by the release job; `src/`, `testing/`, `pp-faux`, `pp-chaos` are not in
   `files`. The release build reports `build: "release"` in `hello`, `welcome`, `projectd --build-info` and `pp doctor`.
-- In release, projectd still checks for `PP_CLOCK`, `PP_FAULT`, `PP_TEST_EXTENSIONS`, `PP_TEST_FAUX_DIR`, `PP_BOOT_ID`, `PP_TEST_FETCH_LOOPBACK`
+- In release, projectd still checks for `PP_CLOCK`, `PP_FAULT`, `PP_TEST_EXTENSIONS`, `PP_TEST_FAUX_DIR`, `PP_TEST_CHAOS_DIR`, `PP_BOOT_ID`, `PP_TEST_FETCH_LOOPBACK`
   in its env and exits 78
   (`E_CONFIG` "test hook set in a release build") instead of silently ignoring them.
 - **Proof, run on the packed tarball in CI (release blocker):** (1) the file list from `npm pack --dry-run` contains no

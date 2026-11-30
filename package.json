@@ -18,6 +18,7 @@
     "test:fs": "node scripts/run-fs-gate.mjs",
     "eval:t3": "node scripts/run-t3.mjs",
     "eval:run": "node scripts/run-eval.mjs",
+    "eval:t4": "node scripts/run-eval.mjs --t4",
     "build:release": "node scripts/build.mjs --release",
     "check:bundle": "node scripts/check-bundle.mjs",
     "check:pack": "node scripts/check-pack.mjs",

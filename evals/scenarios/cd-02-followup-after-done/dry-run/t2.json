@@ -1,0 +1,64 @@
+{
+  "steps": [
+    {
+      "kind": "expect",
+      "predicates": {
+        "prompt_contains": ["min_length"]
+      }
+    },
+    {
+      "kind": "tools",
+      "calls": [
+        {
+          "name": "write",
+          "id": "t2-counts",
+          "args": {
+            "path": "wordstats/counts.py",
+            "content": "\"\"\"Word counting helpers.\"\"\"\n\nimport re\nfrom collections import Counter\n\n_WORD = re.compile(r\"[a-z0-9']+\")\n\n\ndef words(text: str) -> list[str]:\n    \"\"\"The lower-case words of `text`, in order of appearance.\"\"\"\n    return _WORD.findall(text.lower())\n\n\ndef word_counts(text: str) -> dict[str, int]:\n    \"\"\"How many times each word occurs in `text`, ignoring case.\"\"\"\n    return dict(Counter(words(text)))\n\n\ndef top_words(text: str, n: int = 3, min_length: int = 1) -> list[tuple[str, int]]:\n    \"\"\"The `n` most frequent words of `text` as (word, count), most frequent first, ties in alphabetical order.\n\n    Words shorter than `min_length` are ignored.\n    \"\"\"\n    counts = {word: count for word, count in word_counts(text).items() if len(word) >= min_length}\n    ranked = sorted(counts.items(), key=lambda item: (-item[1], item[0]))\n    return ranked[: max(n, 0)]\n"
+          }
+        }
+      ]
+    },
+    {
+      "kind": "tools",
+      "calls": [
+        {
+          "name": "write",
+          "id": "t2-tests",
+          "args": {
+            "path": "tests/test_counts.py",
+            "content": "import unittest\n\nfrom wordstats.counts import top_words, word_counts, words\n\n\nclass WordsTest(unittest.TestCase):\n    def test_lower_cases_and_splits(self) -> None:\n        self.assertEqual(words(\"The cat, the DOG.\"), [\"the\", \"cat\", \"the\", \"dog\"])\n\n    def test_empty_text_has_no_words(self) -> None:\n        self.assertEqual(words(\"\"), [])\n\n\nclass WordCountsTest(unittest.TestCase):\n    def test_counts_ignore_case(self) -> None:\n        self.assertEqual(word_counts(\"Go go GO stop\"), {\"go\": 3, \"stop\": 1})\n\n\nclass TopWordsTest(unittest.TestCase):\n    def test_most_frequent_first_ties_alphabetical(self) -> None:\n        self.assertEqual(top_words(\"b a b a c\", 2), [(\"a\", 2), (\"b\", 2)])\n\n    def test_default_is_three(self) -> None:\n        self.assertEqual(len(top_words(\"a b c d e\")), 3)\n\n    def test_ignores_case_and_handles_short_input(self) -> None:\n        self.assertEqual(top_words(\"Go go GO\", 5), [(\"go\", 3)])\n        self.assertEqual(top_words(\"\", 3), [])\n\n\nclass MinLengthTest(unittest.TestCase):\n    def test_short_words_are_ignored(self) -> None:\n        self.assertEqual(top_words(\"a a a bb bb ccc\", 3, min_length=2), [(\"bb\", 2), (\"ccc\", 1)])\n\n\nif __name__ == \"__main__\":\n    unittest.main()\n"
+          }
+        }
+      ]
+    },
+    {
+      "kind": "tools",
+      "calls": [
+        {
+          "name": "bash",
+          "id": "t2-run",
+          "args": {
+            "command": "python3 -m unittest discover -s tests"
+          }
+        }
+      ]
+    },
+    {
+      "kind": "tools",
+      "calls": [
+        {
+          "name": "report",
+          "id": "t2-report",
+          "args": {
+            "kind": "done",
+            "summary": "Added top_words with tests; the whole suite passes.",
+            "deliverables": {
+              "commands": ["python3 -m unittest discover -s tests"]
+            }
+          }
+        }
+      ]
+    }
+  ]
+}
