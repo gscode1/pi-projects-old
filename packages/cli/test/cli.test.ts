@@ -8,6 +8,7 @@ import { describe, expect, it, onTestFinished } from "vitest";
 import { CliError, parseDuration, parseFlags } from "../src/args.ts";
 import { run } from "../src/cli.ts";
 import { configToml, parseModelMap, parseTokenCaps, projectIdFor } from "../src/commands/init.ts";
+import { generateNtfyTopic, initWarnings, instructionsTemplate } from "../src/init-files.ts";
 import { resolveProject } from "../src/project.ts";
 
 function tempDir(): string {
@@ -68,16 +69,40 @@ describe("pp arguments", () => {
     const dir = tempDir();
     const file = join(dir, "config.toml");
     const models = { coordinator: "x/unpriced", readonly: "x/unpriced", code: "x/unpriced" };
-    writeFileSync(file, configToml(models, { project: 1000, thread: 100 }, "upstream"));
+    writeFileSync(file, configToml(models, { project: 1000, thread: 100 }, "upstream", "a".repeat(32)));
     const cfg = loadConfig({ projectFile: file, prices: NO_PRICES });
     expect(cfg.get("models.default.code")).toBe("x/unpriced");
     expect(cfg.get("cost.thread_token_cap")).toBe(100);
     expect(cfg.get("workspace.push_remote")).toBe("upstream");
-    writeFileSync(file, configToml(models, undefined, undefined));
+    writeFileSync(file, configToml(models, undefined, undefined, "b".repeat(32)));
     expect(() => loadConfig({ projectFile: file, prices: NO_PRICES })).toThrow(ConfigError);
     const priced = "anthropic/claude-sonnet-4-5";
-    writeFileSync(file, configToml({ coordinator: priced, readonly: priced, code: priced }, undefined, undefined));
+    writeFileSync(
+      file,
+      configToml({ coordinator: priced, readonly: priced, code: priced }, undefined, undefined, "b".repeat(32)),
+    );
     expect(loadConfig({ projectFile: file, prices: PI_CATALOG_PRICES }).get("models.default.coordinator")).toBe(priced);
+  });
+});
+
+describe("pp init files", () => {
+  it("generates a 128-bit hex topic, writes it disabled, and warns on non-git", () => {
+    expect(generateNtfyTopic()).toMatch(/^[0-9a-f]{32}$/);
+    expect(generateNtfyTopic()).not.toBe(generateNtfyTopic());
+    const dir = tempDir();
+    const file = join(dir, "config.toml");
+    const priced = "anthropic/claude-sonnet-4-5";
+    writeFileSync(
+      file,
+      configToml({ coordinator: priced, readonly: priced, code: priced }, undefined, undefined, "c".repeat(32)),
+    );
+    const cfg = loadConfig({ projectFile: file, prices: PI_CATALOG_PRICES });
+    expect(cfg.get("channels.ntfy.topic")).toBe("c".repeat(32));
+    expect(cfg.get("channels.ntfy.enabled")).toBe(false);
+    expect(initWarnings("none").join("\n")).toContain("not a git repository");
+    expect(initWarnings("git").join("\n")).not.toContain("not a git repository");
+    expect(initWarnings("git").join("\n")).toMatch(/threat model[^]*no irreversible gate/);
+    expect(instructionsTemplate("/r")).toContain("# Project instructions");
   });
 });
 

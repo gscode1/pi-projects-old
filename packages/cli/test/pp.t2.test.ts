@@ -3,8 +3,8 @@
 // `pp daemon stop` stops projectd cleanly. `pp init` runs the bundled pi's `pi auth check` against a temp agent dir,
 // never the operator's ~/.pi.
 
-import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { terminal } from "@pp/faux/script";
 import Database from "better-sqlite3";
 import { describe, expect, it } from "vitest";
@@ -28,6 +28,13 @@ describe("pp end to end", () => {
     expect(init.code, init.stderr).toBe(0);
     const reg = (JSON.parse(init.stdout) as { data: { project_id: string; vcs: string; config: string } }).data;
     expect(reg).toMatchObject({ project_id: "repo", vcs: "git" });
+    expect(init.stderr).not.toContain("not a git repository");
+    expect(init.stderr).toContain("threat model");
+    expect(init.stderr).toContain("no irreversible gate");
+    const stateDir = dirname(reg.config);
+    expect(readFileSync(join(stateDir, "instructions.md"), "utf8")).toContain("# Project instructions");
+    expect(statSync(join(stateDir, "instructions.md")).mode & 0o777).toBe(0o600);
+    expect(readFileSync(reg.config, "utf8")).toMatch(/\[channels\.ntfy\]\nenabled = false\ntopic = "[0-9a-f]{32}"/);
     expect(readFileSync(reg.config, "utf8")).toContain('coordinator = "pp-faux/faux-1"');
 
     expect((await s.pp(["status"])).stdout).toMatch(/projectd +not running\ncoordinator +down/);
@@ -97,6 +104,7 @@ describe("pp init", () => {
     });
     expect(notReady.stderr).toContain("pi auth login anthropic");
     expect(notReady.stderr).toContain("not a git repository");
+    expect(notReady.stderr).toContain("threat model");
 
     // Registered once; a second init of the same root is a conflict.
     expect((await s.pp(["init", "--model-map", model])).code).toBe(5);
@@ -128,6 +136,17 @@ describe("pp init", () => {
     // pi read the temp agent dir and wrote nothing there.
     expect(readdirSync(s.piAgentDir)).toEqual(["auth.json"]);
     expect((await s.pp(["status"], join(other))).stdout).toMatch(/^project +other\n/);
+  });
+
+  it("prints the human summary with the watchdog line, ntfy and instructions", { timeout: 30_000 }, async () => {
+    const s = sandbox();
+    const r = await s.pp(["init", "--no-watchdog", ...FAUX_INIT.slice(1)]);
+    expect(r.code, r.stderr).toBe(0);
+    expect(r.stdout).toContain("watchdog: not installed");
+    expect(r.stdout).toContain("instructions");
+    expect(r.stdout).toContain("ntfy");
+    expect(r.stderr).toContain("no snapshot or rollback");
+    expect((await s.pp(["--quiet", "init", join(s.dir, "x"), ...FAUX_INIT.slice(1)])).code).toBe(2);
   });
 
   it("refuses an unpriced model without token caps and a non-directory", { timeout: 30_000 }, async () => {
