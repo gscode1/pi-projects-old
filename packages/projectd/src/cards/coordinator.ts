@@ -7,6 +7,7 @@
 
 import { PpError, type ToolArgs, type ToolName } from "@pp/protocol";
 import type { CoordinatorToolHandler, ToolRun } from "../coord/tools.ts";
+import { attachCard } from "../requests/store.ts";
 import { ackEvents, unackedIds, validateAcks } from "../inbox/acks.ts";
 import type { Db } from "../store/db.ts";
 import { TERMINAL_STATES } from "../thread/machine.ts";
@@ -78,6 +79,8 @@ export function decisionRequest(env: CardEnv, args: ToolArgs<"decision_request">
         ticketIds,
       });
       if (threadId !== null) blockThread(env, db, threadId);
+      // D273: the card stands for every open request nothing else covers; its question names what the operator does.
+      attachCard(db, decisionId);
       const acks = ackEvents(ctx, {
         dispatchId: run.dispatchId,
         tool: "decision_request",

@@ -3,7 +3,7 @@
 // cross-field rules. Invalid at start → exit 78 naming file, key and reason.
 
 import { readFileSync } from "node:fs";
-import { CONFIG_KEYS, type ConfigKey, type ConfigValue, parseDuration, parseSize } from "@pp/protocol";
+import { CONFIG_KEYS, type ConfigKey, type ConfigValue, parseDuration, parseSize, REMOVED_KEYS } from "@pp/protocol";
 import { parse as parseToml } from "smol-toml";
 import Value from "typebox/value";
 import { isPriced, type PriceTable } from "./prices.ts";
@@ -40,9 +40,17 @@ export class EffectiveConfig {
   private values: ReadonlyMap<string, ConfigValue>;
   private sources: ReadonlyMap<string, ConfigSource>;
 
-  constructor(values: ReadonlyMap<string, ConfigValue>, sources: ReadonlyMap<string, ConfigSource>) {
+  /** One line per removed key (D281) the inputs still set; load ignored them. */
+  warnings: readonly string[];
+
+  constructor(
+    values: ReadonlyMap<string, ConfigValue>,
+    sources: ReadonlyMap<string, ConfigSource>,
+    warnings: readonly string[] = [],
+  ) {
     this.values = values;
     this.sources = sources;
+    this.warnings = warnings;
   }
 
   /**
@@ -53,6 +61,7 @@ export class EffectiveConfig {
   replaceWith(next: EffectiveConfig): void {
     this.values = next.values;
     this.sources = next.sources;
+    this.warnings = next.warnings;
   }
 
   get(key: string): ConfigValue | undefined {
@@ -102,6 +111,7 @@ export function loadConfig(inputs: ConfigInputs): EffectiveConfig {
   const issues: ConfigIssue[] = [];
   const values = new Map<string, ConfigValue>();
   const sources = new Map<string, ConfigSource>();
+  const warnings: string[] = [];
 
   for (const [k, def] of Object.entries(CONFIG_KEYS)) {
     if (def.default !== undefined) {
@@ -113,6 +123,12 @@ export function loadConfig(inputs: ConfigInputs): EffectiveConfig {
   const apply = (where: string, source: ConfigSource, flat: ReadonlyMap<string, unknown>) => {
     for (const [k, raw] of flat) {
       const def = CONFIG_KEYS[k];
+      const removed = REMOVED_KEYS[k];
+      if (def === undefined && removed !== undefined) {
+        const w = `${where}: ${k} was removed (${removed.decision}): ${removed.why}; the setting is ignored`;
+        if (!warnings.includes(w)) warnings.push(w);
+        continue;
+      }
       if (def === undefined) {
         issues.push({ where, key: k, reason: unknownKeyReason(k) });
         continue;
@@ -157,7 +173,7 @@ export function loadConfig(inputs: ConfigInputs): EffectiveConfig {
   derive(values, sources);
   crossField(values, inputs.prices, issues);
   if (issues.length > 0) throw new ConfigError(issues);
-  return new EffectiveConfig(values, sources);
+  return new EffectiveConfig(values, sources, warnings);
 }
 
 function readTomlFile(file: string, issues: ConfigIssue[]): Map<string, unknown> | undefined {

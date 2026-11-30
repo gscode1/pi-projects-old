@@ -41,7 +41,7 @@ async function run(ctx: Ctx, argv: readonly string[]): Promise<Result> {
         replayed: true,
         ...detail,
       };
-      return { data, lines: [`${thread_id} is already delivered at ${short(pv.pushed_sha)}`] };
+      return { data, lines: [`${thread_id} is already on the remote at ${short(pv.pushed_sha)}`] };
     }
     if (!p.bools.has("--yes")) {
       const ok = await ctx.confirm(

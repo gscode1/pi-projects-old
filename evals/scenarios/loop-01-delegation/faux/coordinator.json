@@ -4,7 +4,9 @@
       "kind": "expect",
       "predicates": {
         "prompt_contains": ["Summarise the README into summary.md"],
-        "delivered_event_ids": { "origins": ["operator"] }
+        "delivered_event_ids": {
+          "origins": ["operator"]
+        }
       }
     },
     {
@@ -27,11 +29,20 @@
         {
           "name": "reply",
           "id": "c-reply-started",
-          "args": { "event_ids": "$delivered", "text": "Started t1 to summarise the README.", "kind": "info" }
+          "args": {
+            "event_ids": "$delivered",
+            "text": "Started t1 to summarise the README.",
+            "kind": "info"
+          }
         }
       ]
     },
-    { "kind": "expect", "predicates": { "prompt_contains": ["t1"] } },
+    {
+      "kind": "expect",
+      "predicates": {
+        "prompt_contains": ["t1"]
+      }
+    },
     {
       "kind": "tools",
       "calls": [
@@ -41,7 +52,17 @@
           "args": {
             "event_ids": "$delivered",
             "text": "t1 is done: the README summary is in summary.md.",
-            "kind": "outcome"
+            "kind": "outcome",
+            "refs": {
+              "thread_ids": ["t1"]
+            },
+            "outcomes": [
+              {
+                "item": 1,
+                "state": "done",
+                "note": "t1 reported done; see its state of record below"
+              }
+            ]
           }
         }
       ]

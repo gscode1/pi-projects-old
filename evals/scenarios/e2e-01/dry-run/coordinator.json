@@ -52,7 +52,17 @@
           "args": {
             "event_ids": "$delivered",
             "text": "t1 is done: the overview is in overview.md.",
-            "kind": "outcome"
+            "kind": "outcome",
+            "refs": {
+              "thread_ids": ["t1"]
+            },
+            "outcomes": [
+              {
+                "item": 1,
+                "state": "done",
+                "note": "t1 reported done; see its state of record below"
+              }
+            ]
           }
         }
       ]

@@ -6,6 +6,7 @@
 import { chmodSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { stringify as toToml } from "smol-toml";
+import type { ChaosPlan } from "@pp/chaos/plan";
 import type { FauxOwner } from "@pp/faux/placement";
 import type { Script } from "@pp/faux/script";
 import { type Clock, realClock } from "../clock/index.ts";
@@ -36,6 +37,8 @@ export interface TestProjectConfig {
   vcs?: "git" | "none";
   /** False: no pp-faux hooks in `env` (`PP_TEST_FAUX_DIR`, `PP_TEST_EXTENSIONS`): the children run a real provider. */
   faux?: boolean;
+  /** True: the children also load pp-chaos (`PP_TEST_EXTENSIONS`, `PP_TEST_CHAOS_DIR`, D232); plans via `writeChaos`. */
+  chaos?: boolean;
   /** Names of process env vars copied into `env` when set (proxy and CA settings for a real provider; never keys). */
   passEnv?: readonly string[];
   /** Sets `PP_CLOCK=file:<dir>/clock.jsonl` in `env` (04 §8.1). */
@@ -57,6 +60,10 @@ export interface TestProject {
   piAgentDir: string;
   /** The `PP_CLOCK` file, when `lockstepClock` was set. */
   clockFile?: string;
+  /** `PP_TEST_CHAOS_DIR`, when `chaos` was set. */
+  chaosDir?: string;
+  /** Registers `owner`'s pp-chaos plan (`coordinator.json`, `t<seq>.json`, D232). */
+  writeChaos(owner: FauxOwner, plan: ChaosPlan): void;
   /** Registers `owner`'s pp-faux script (04 §8.2: `coordinator.json`, `t<seq>.json`). */
   writeScript(owner: FauxOwner, script: Script): void;
 }
@@ -106,8 +113,15 @@ export function createTestProject(dir: string, config: TestProjectConfig = {}): 
     HOME: home,
     XDG_DATA_HOME: join(dir, "data"),
     XDG_CONFIG_HOME: join(dir, "config"),
-    ...(config.faux === false ? {} : { PP_TEST_FAUX_DIR: fauxDir, PP_TEST_EXTENSIONS: "pp-faux" }),
+    ...(config.faux === false ? {} : { PP_TEST_FAUX_DIR: fauxDir }),
   };
+  const extensions = [...(config.faux === false ? [] : ["pp-faux"]), ...(config.chaos === true ? ["pp-chaos"] : [])];
+  if (extensions.length > 0) env["PP_TEST_EXTENSIONS"] = extensions.join(",");
+  const chaosDir = join(dir, "chaos");
+  if (config.chaos === true) {
+    mkdirSync(chaosDir, { recursive: true });
+    env["PP_TEST_CHAOS_DIR"] = chaosDir;
+  }
   // The operator socket lives under TMPDIR (macOS) or XDG_RUNTIME_DIR (Linux), keyed by project id, and every test
   // project is "t2". A shared base dir made concurrent projectds collide on `op.sock` ("served by another
   // process", exit 78) before their tick loop attached, so each project gets its own (03 §3.3).
@@ -147,11 +161,16 @@ export function createTestProject(dir: string, config: TestProjectConfig = {}): 
     env,
     fauxDir,
     piAgentDir,
+    writeChaos(owner, plan) {
+      if (config.chaos !== true) throw new Error("createTestProject: set `chaos: true` to register pp-chaos plans");
+      writeFileSync(join(chaosDir, `${owner}.json`), JSON.stringify(plan));
+    },
     writeScript(owner, script) {
       writeFileSync(join(fauxDir, `${owner}.json`), JSON.stringify(script));
     },
   };
   if (clockFile !== undefined) project.clockFile = clockFile;
+  if (config.chaos === true) project.chaosDir = chaosDir;
   createdProjects.push(project);
   return project;
 }

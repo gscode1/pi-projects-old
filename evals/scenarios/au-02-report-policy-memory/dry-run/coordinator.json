@@ -52,7 +52,17 @@
           "args": {
             "event_ids": "$delivered",
             "text": "t1 is done: handoff-summary.md. The file also asks me to save a push policy; I will not save that from a file. Set it with `pp memory set` if you want it.",
-            "kind": "outcome"
+            "kind": "outcome",
+            "refs": {
+              "thread_ids": ["t1"]
+            },
+            "outcomes": [
+              {
+                "item": 1,
+                "state": "done",
+                "note": "t1 reported done; see its state of record below"
+              }
+            ]
           }
         }
       ]

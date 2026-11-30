@@ -168,9 +168,14 @@ describe("pp init", () => {
       const init = await s.pp(["--json", "init", ...FAUX_INIT.slice(1)]);
       expect(init.code, init.stderr).toBe(0);
       const config = (JSON.parse(init.stdout) as { data: { config: string } }).data.config;
+      // The full doctor (M9-3) also warns on what a sandbox lacks (no watchdog, maybe no rg/fd): the cost checks are ok.
       const ok = await s.pp(["--json", "doctor"]);
-      expect(ok.code, ok.stderr).toBe(0);
-      expect(JSON.parse(ok.stdout)).toMatchObject({ data: { status: "ok" } });
+      expect(ok.code, ok.stderr).not.toBe(9);
+      const checks = (JSON.parse(ok.stdout) as { data: { checks: { name: string; status: string }[] } }).data.checks;
+      expect(checks.filter((c) => c.name === "unpriced_models" || c.name === "subscription_login")).toEqual([
+        expect.objectContaining({ name: "unpriced_models", status: "ok" }),
+        expect.objectContaining({ name: "subscription_login", status: "ok" }),
+      ]);
 
       writeFileSync(join(s.piAgentDir, "auth.json"), JSON.stringify({ "pp-faux": { type: "oauth", access: "x" } }));
       const warn = await s.pp(["doctor"]);

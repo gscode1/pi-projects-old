@@ -18,6 +18,8 @@ interface Plan {
   maxMinutes: number;
   out: string;
   dryRun: boolean;
+  /** `t4`: the core T4 gate (D234). */
+  gate?: "smoke" | "t4";
   baseline?: string;
   writeBaseline?: string;
 }
@@ -29,11 +31,15 @@ describe.runIf(raw !== undefined && raw !== "")("pp eval run", () => {
   // A trial may take its scenario's wall_min; the cap stops new trials, so allow one full trial on top of it.
   it("runs the plan and reports", { timeout: (plan.maxMinutes + 20) * 60_000 }, async () => {
     const suite = loadSuite();
-    const scenarios = plan.scenarios.map((id) => {
+    const named = plan.scenarios.map((id) => {
       const s = suite.find((x) => x.id === id);
       if (s === undefined) throw new Error(`unknown scenario ${id}`);
       return s;
     });
+    // `--t4 --all` names every T4 scenario; one that is known not to pass yet says why and is left out, loudly. A scenario
+    // the caller named itself with `--scenarios` is run or refused as it is.
+    const scenarios = plan.gate === "t4" ? named.filter((s) => s.skip === undefined) : named;
+    for (const s of named) if (!scenarios.includes(s)) console.log(`skipped ${s.id}: ${s.skip ?? ""}`);
     const authFile = plan.dryRun ? undefined : process.env["PP_EVAL_AUTH"];
     const outcome = await runEval({
       scenarios,
@@ -53,6 +59,7 @@ describe.runIf(raw !== undefined && raw !== "")("pp eval run", () => {
       baseline,
       { budgetUsd: plan.budgetUsd, maxMinutes: plan.maxMinutes },
       scenarios.length * plan.repeats,
+      plan.gate ?? "smoke",
     );
     writeFileSync(join(plan.out, "report.md"), `${report.markdown}\n`);
     if (plan.writeBaseline !== undefined) {

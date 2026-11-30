@@ -4,6 +4,7 @@
 
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { basename, isAbsolute, join, normalize } from "node:path";
+import { type ChaosPlan, parsePlan } from "@pp/chaos/plan";
 import type { FauxOwner } from "@pp/faux/placement";
 import { parseScript, type Script } from "@pp/faux/script";
 import { parse as parseYaml } from "yaml";
@@ -52,6 +53,8 @@ export interface Scenario {
   limits: { project_cap_usd?: number; wall_min: number };
   /** Project config overrides (R-E13), written into the trial's `config.toml`. */
   config?: Record<string, unknown>;
+  /** T3/T4: the pp-chaos plan of each owner (`coordinator`, `t<seq>`): faults injected into a real model's run (D232). */
+  chaos?: Partial<Record<FauxOwner, ChaosPlan>>;
   /** T2: the pp-faux script of each owner (`coordinator`, `t<seq>`), read from the files named in the scenario. */
   faux?: Partial<Record<FauxOwner, Script>>;
   operator: { mode: "scripted" | "persona"; turns: Turn[] };
@@ -83,6 +86,7 @@ const KEYS = [
   "limits",
   "config",
   "faux",
+  "chaos",
   "operator",
   "labels",
   "expect",
@@ -181,6 +185,19 @@ export function parseScenario(text: string, dir: string): Scenario {
     s.faux = faux;
   } else if (tier === "T2") {
     throw new Error(`${at}.faux: a T2 scenario names its pp-faux scripts`);
+  }
+  if (raw.chaos !== undefined) {
+    if (tier === "T2") throw new Error(`${at}.chaos: a T2 scenario's pp-faux script plays the fault itself`);
+    if (!isObj(raw.chaos) || Object.keys(raw.chaos).length === 0)
+      throw new Error(`${at}.chaos: expected {owner: plan}`);
+    const chaos: Partial<Record<FauxOwner, ChaosPlan>> = {};
+    for (const [owner, plan] of Object.entries(raw.chaos)) {
+      if (owner !== "coordinator" && !/^t[1-9][0-9]*$/.test(owner)) {
+        throw new Error(`${at}.chaos.${owner}: owners are coordinator and t<seq>`);
+      }
+      chaos[owner as FauxOwner] = parsePlan(plan, `${at}.chaos.${owner}`);
+    }
+    s.chaos = chaos;
   }
   if (raw.models !== undefined) {
     if (tier === "T2") throw new Error(`${at}.models: a T2 scenario runs on pp-faux's model`);

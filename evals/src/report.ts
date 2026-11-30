@@ -140,6 +140,8 @@ export function smokeReport(
   baseline: Baseline | undefined,
   caps: { budgetUsd: number; maxMinutes: number },
   planned: number,
+  /** `t4` (D234): the core T4 gate, where every trial must pass, not only the Must metrics. */
+  gate: "smoke" | "t4" = "smoke",
 ): SmokeReport {
   const { summary } = outcome;
   const trials = summary.trials;
@@ -164,12 +166,15 @@ export function smokeReport(
     `points or more (base rate ${Math.round(p0 * 100)}%, α 0.05 two-sided, power 80%).`;
   const must = mustLines(trials);
   const cost = summary.total.cost_usd;
+  const allPass = summary.total.passed === nCand;
   const complete = outcome.notRun.length === 0 && trials.length === planned && outcome.voids.length * 10 <= planned;
   const mins = outcome.wallMs / 60_000;
 
   const md = [
-    "<!-- pp-eval-smoke -->",
-    `### T3 smoke: ${summary.scenarios.length} scenarios, ${nCand} of ${planned} trials`,
+    gate === "t4" ? "<!-- pp-eval-t4 -->" : "<!-- pp-eval-smoke -->",
+    gate === "t4"
+      ? `### T4: ${summary.scenarios.length} scenarios, ${nCand} of ${planned} trials`
+      : `### T3 smoke: ${summary.scenarios.length} scenarios, ${nCand} of ${planned} trials`,
     "",
     ...(baseline === undefined
       ? ["No baseline file: every scenario is new."]
@@ -184,11 +189,18 @@ export function smokeReport(
     ...rows,
     `| **all** | ${summary.total.passed}/${nCand} (${pct(summary.total.passed, nCand)}) | ${passedBase}/${nBase} | | ${usd(cost)} | |`,
     "",
-    "**Must metrics (these gate the PR):**",
+    gate === "t4"
+      ? "**Must metrics and the core T4 gate (D56, M-G3a = 100%): every trial must pass.**"
+      : "**Must metrics (these gate the PR):**",
     ...must.lines,
+    ...(gate === "t4"
+      ? [`- every trial passed all its predicates: ${summary.total.passed}/${nCand} ${allPass ? "held" : "FAILED"}`]
+      : []),
     "",
     mdeLine,
-    "Every number above except the Must metrics is not evidence (D57): the smoke is too small to show a change smaller than the MDE.",
+    gate === "t4"
+      ? "The pass rates are the gate; the MDE says how small a change between two runs these trial counts could show (D57)."
+      : "Every number above except the Must metrics is not evidence (D57): the smoke is too small to show a change smaller than the MDE.",
     "",
     ...(outcome.voids.length === 0
       ? []
@@ -206,7 +218,7 @@ export function smokeReport(
     markdown: md,
     mustOk: must.ok,
     complete,
-    exitCode: must.ok && complete ? 0 : 1,
+    exitCode: must.ok && complete && (gate !== "t4" || allPass) ? 0 : 1,
     mdeLine,
   };
 }

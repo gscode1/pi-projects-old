@@ -13,6 +13,7 @@ import {
   type ConfigSetResult,
   PpError,
   type Reload,
+  REMOVED_KEYS,
 } from "@pp/protocol";
 import { writeAudit } from "../audit/audit.ts";
 import { ConfigError, type EffectiveConfig } from "../config/load.ts";
@@ -81,6 +82,10 @@ export function addConfigMethods(table: MethodTable, source: EnvSource): MethodT
       handle: (_ctx, p): ConfigSetResult => {
         const env = envOf(source);
         const def = CONFIG_KEYS[p.key];
+        const removed = REMOVED_KEYS[p.key];
+        if (removed !== undefined) {
+          throw new PpError("E_CONFIG", `${p.key} was removed (${removed.decision}): ${removed.why}`);
+        }
         if (def === undefined) {
           // The loader's did-you-mean is the useful message.
           build(env, [{ key: p.key, value: JSON.stringify(p.value) }]);

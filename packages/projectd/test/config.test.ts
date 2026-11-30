@@ -170,3 +170,26 @@ describe("config (04 §6)", () => {
     ).not.toThrow();
   });
 });
+
+describe("removed keys (D281)", () => {
+  it("a removed key in a project file or a settings row is ignored with one warning naming the decision", () => {
+    const dir = tempDir();
+    const projectFile = join(dir, "config.toml");
+    writeFileSync(projectFile, "[deliver]\npush = true\n");
+    const cfg = loadConfig({
+      projectFile,
+      settings: [...settingsOf(MODELS), ...settingsOf({ "deliver.push": true })],
+      prices: PRICED,
+    });
+    expect(cfg.warnings).toHaveLength(2);
+    expect(cfg.warnings.every((w) => w.includes("D280") && w.includes("deliver.push"))).toBe(true);
+    expect(() => cfg.get("deliver.push")).toThrow(RangeError);
+    expect(loadConfig({ settings: settingsOf(MODELS), prices: PRICED }).warnings).toEqual([]);
+  });
+
+  it("an unknown key is still an error", () => {
+    expect(
+      issuesOf(() => loadConfig({ settings: settingsOf({ ...MODELS, "deliver.pushh": true }), prices: PRICED })),
+    ).toHaveLength(1);
+  });
+});

@@ -5,6 +5,7 @@ import type { StatusView } from "@pp/protocol";
 import Database from "better-sqlite3";
 import { type Clock, realClock } from "../clock/index.ts";
 import { unconfirmedInstructions } from "../instructions/pin.ts";
+import { statusRequests } from "../requests/store.ts";
 import type { MethodDeps } from "./methods.ts";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -51,6 +52,7 @@ export function readStatus(
     };
     if (project?.fault_class != null) mode.fault_class = project.fault_class;
     const unconfirmed = unconfirmedInstructions(db, deps.instructionsPath);
+    const requests = statusRequests(db);
     return {
       project_id: projectId,
       mode,
@@ -63,11 +65,12 @@ export function readStatus(
       push_failing:
         count(
           `SELECT count(*) AS n FROM outbox
-           WHERE status = 'dead' OR (status = 'pending' AND last_error IS NOT NULL)`,
+           WHERE status = 'dead' OR (status = 'pending' AND last_error IS NOT NULL AND attempts >= 5)`,
         ) > 0,
       uncertain_ops: count("SELECT count(*) AS n FROM operations WHERE status = 'uncertain'"),
       unkillable_runs: count("SELECT count(*) AS n FROM thread_runs WHERE proc_status = 'unkillable'"),
       ...(unconfirmed === null ? {} : { instructions_unconfirmed: unconfirmed }),
+      ...(requests.length === 0 ? {} : { open_requests: requests }),
     };
   })();
 }

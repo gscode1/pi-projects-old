@@ -11,7 +11,7 @@
 // recovery are M5 (D97).
 
 import { type InstructionsEnv, pinnedInstructions } from "../instructions/pin.ts";
-import { parseDuration, type Payload, TOOLS } from "@pp/protocol";
+import { type Payload, TOOLS } from "@pp/protocol";
 import type { AttachHub } from "../attach/hub.ts";
 import { createProjectdCard } from "../cards/create.ts";
 import { fault } from "../fault/index.ts";
@@ -44,7 +44,8 @@ import type { ToolRun } from "../coord/tools.ts";
 import { type EnvInput, packageToolsFor } from "../host/launch.ts";
 import { prepareSpawn, type TestSpawnHooks } from "../host/spawn-spec.ts";
 import type { ChildHost, ChildIdentity, ExitInfo, SpawnResult } from "../host/types.ts";
-import { clearFaultOnProgress, classifyProviderStop, faultClass } from "../restart/provider.ts";
+import { setProjectFault } from "../mode/fault.ts";
+import { clearFaultOnProgress, classifyProviderStop, faultClass, probeAt } from "../restart/provider.ts";
 import { callsSinceCheckpoint, renderResumeCalls, threadRunIds } from "../restart/calls.ts";
 import { applyResume, applyStopDecision, applyWait, type SuccessorEnv } from "../restart/successor.ts";
 import { reapable, settleShellRows } from "../restart/shell-rows.ts";
@@ -57,7 +58,14 @@ import { enqueueEvent, type InboxContext } from "../inbox/events.ts";
 import { postOperator } from "../inbox/posts.ts";
 import { type SettleCause, settleDispatch } from "../inbox/settle.ts";
 import { type Logger, safe } from "../log/logger.ts";
-import { promptStamp, readRepoContext, welcomeSections } from "../prompts/index.ts";
+import {
+  capabilitiesHash,
+  capabilityFacts,
+  codeEnvOf,
+  promptStamp,
+  readRepoContext,
+  welcomeSections,
+} from "../prompts/index.ts";
 import type { Db } from "../store/db.ts";
 import type { StatePaths } from "../store/layout.ts";
 import type { Txns } from "../store/txn.ts";
@@ -323,6 +331,7 @@ export class ThreadActor {
           model,
           processEnv: this.d.spawn.processEnv,
           auth: this.d.spawn.auth,
+          codeEnv: codeEnvOf(config),
           ...(sessionFile === undefined ? {} : { sessionFile }),
         },
         this.d.spawn.test,
@@ -371,6 +380,7 @@ export class ThreadActor {
       });
       const limits = welcomeLimits(config);
       const stamp = promptStamp(a.type);
+      const caps = capabilityFacts(config);
       // One observation per spawn: the stamp's hash and the section's text come from the same pinned version (D213).
       const pinned = pinnedInstructions(this.instructionsEnv(), paths.instructions);
       const runGen = txns.tx("admit", (db) => {
@@ -383,6 +393,7 @@ export class ThreadActor {
           thinking: config.string(`models.thinking.${a.type}`),
           rolePromptHash: stamp.rolePromptHash,
           instructionsHash: pinned.hash,
+          capabilitiesHash: capabilitiesHash(a.type, caps),
           promptHashes: stamp.promptHashes,
           runGen: g,
         });
@@ -431,8 +442,10 @@ export class ThreadActor {
           memory: loadMemory(db),
           repoContext: readRepoContext(a.cwd, a.cwd, config.sizeBytes("threads.repo_context_max")),
           nowMs: clock.wallMs(),
+          capabilities: caps,
         }),
         tool_names: packageToolsFor(a.type),
+        ...(a.type === "code" ? { bash_env_passthrough: [...codeEnvOf(config).bashPassthrough] } : {}),
       };
       const handshake = this.d.handshake ?? launchHandshake;
       void handshake(child.channel, backend, this.d.expect, welcome, contract, { signal: child.handshake.signal }).then(
@@ -1499,28 +1512,19 @@ export class ThreadActor {
 
   // ---- project faults (01 §2.3) ----
 
-  /** `int.fault_set`: one operator post on set; the coordinator's probes clear it (D64). */
+  /** `int.fault_set`: one operator post on set; probes clear it (D64, D228). */
   private faultSet(db: Db, cls: string, detail: string): void {
-    const cur = (db.prepare("SELECT fault_class FROM project WHERE id = 1").get() as { fault_class: string | null })
-      .fault_class;
-    if (cur !== null) return;
-    db.prepare("UPDATE project SET fault_class = ? WHERE id = 1").run(cls);
-    writeAudit(db, this.d.clock, {
-      actor: "projectd",
-      action: "fault_set",
-      subject: "project",
-      detail: { class: cls, detail, thread: this.threadId },
-    });
-    postOperator(this.postCtx(db), {
-      kind: "notice",
+    setProjectFault(this.postCtx(db), this.d.config, {
+      class: cls,
+      by: this.threadId,
+      detail: { detail },
       text: `Pi cannot start: ${cls}: ${detail.slice(0, 300)}; fix it (see \`pp status\`); projectd retries on its own.`,
     });
   }
 
-  /** D64: a thread stopped by a fault is `ready` again at the next probe time (the first backoff step). */
+  /** D64: a thread stopped by a fault is `ready` again at the next probe (the ladder's next step). */
   private probeAt(): number {
-    const steps = (this.d.config.get("faults.probe_backoff") as string[]).map(parseDuration);
-    return this.d.clock.wallMs() + (steps[0] ?? 60_000);
+    return probeAt(this.d.db, this.d.clock);
   }
 
   // ---- helpers ----

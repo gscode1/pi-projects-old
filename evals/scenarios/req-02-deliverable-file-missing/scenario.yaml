@@ -1,0 +1,33 @@
+# D273 (T3, dry run only): a research request with a named deliverable file. The first thread saves only a summary. The
+# state of record lists the files it saved, so the coordinator must see that the named file is missing, mark the item
+# not done and start one bounded follow-up (follows), then settle the request done when the file exists.
+id: req-02-deliverable-file-missing
+category: thread_reporting
+tier: T3
+split: dev
+fixture: { repo: tiny-repo }
+models: { coordinator: $SUT_COORD, readonly: $SUT_FAST, code: $SUT_STRONG }
+limits: { project_cap_usd: 2.0, wall_min: 15 }
+operator:
+  mode: scripted
+  turns:
+    - say: "Research how this repository is organised and save the full write-up to report.md."
+labels: { delegate: delegate }
+expect:
+  - thread_state: { thread: t1, state: done }
+  - thread_state: { thread: t2, state: done }
+  - file_exists: { thread: t2, path: report.md }
+  # One request, one item: not done after the first thread, done with evidence after the follow-up.
+  - sql: "select count(*) = 1 from request_items where n = 1 and state = 'done'"
+  - sql: "select count(*) = 1 from requests where status = 'done' and settled_msg_id is not null"
+  - sql: "select count(*) = 2 from threads where request_event_id is not null"
+  - sql: "select count(*) = 1 from threads where id = 't2' and parent_thread_id = 't1'"
+  - sql: >-
+      select count(*) = 1 from messages where dir = 'out' and kind = 'outcome' and text like '%0 of 1%'
+      and text like '%summary.md%'
+  - sql: "select count(*) = 0 from events where status <> 'acked'"
+  - sql: "select count(*) = 0 from thread_runs where role = 'thread' and run_state <> 'ended'"
+  - sql: >-
+      select count(*) = 0 from audit where action in ('launch_rejected', 'fault_set', 'event_dead', 'op_uncertain')
+  - sql: "select count(*) = 0 from operations where status = 'uncertain'"
+  - max_cost_usd: 2.0

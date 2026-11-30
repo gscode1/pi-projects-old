@@ -64,7 +64,7 @@ the DB are a small, closed set (§1.4). Each one is bracketed by an **operation 
 - **Push channels are external.** ntfy (and Telegram in v1.1) get an `outbox` row in the same transaction as the
   `messages` row. Lifecycle: `pending` → `sending` (attempts + 1, committed before the HTTP call) → `sent`; on error back
   to `pending` with `last_error` and a backoff of 30 s, 2, 10 and 30 min, then hourly; `dead` after 24 h, with an audit
-  row and a `pp status` flag. Total channel failure is a documented gap (G3 wording, P43).
+  row and a `pp status` flag (D237-D240). Total channel failure is a documented gap (G3 wording, P43).
 - After a crash, a `sending` row returns to `pending` if `idempotent=1` (ntfy: content-free, a duplicate is harmless),
   else it becomes `uncertain` (§1.5).
 
@@ -230,7 +230,7 @@ section). Signatures are owned by 04; semantics here:
 | `inspect(thread, base)` → `{kind, cwd, branch, base_sha, base_dirty, dirty_count}` | before `thread_start`'s transaction (D68): reads only, so `base_sha` and `base_dirty` return to the caller at once while the add runs later | `git rev-parse`, `git status` | — |
 | `prepare(intent)` | `worktree`: projectd's own operation `sys:worktree_create:<tid>`, inserted `pending` by `thread_start` (T1) and run after it returns; `shared`: lease row taken in the T2 admission transaction (D101, not a provider call); `none`: no-op (row only) | worktree add (repairs a partial add) | `worktree_create` |
 | `snapshot(intent)` → `{head_sha, snapshot_sha?, skipped?}` | every terminal state (O1, O2, T24), **after** `int.reaped`; its op is inserted `pending` in the terminal transaction (D67) | snapshot commit | `worktree_snapshot` |
-| `push(intent)` → `{pushed_sha}` | only on `pp deliver` or `deliver.push=true` on `done` (D39); intent `{remote, branch, sha}` takes the sha the snapshot recorded | `git push <remote> <sha>:refs/heads/<branch>` by projectd (D34) | `branch_push` |
+| `push(intent)` → `{pushed_sha}` | only on `pp deliver` (D39, D280: `deliver.push` is removed); intent `{remote, branch, sha}` takes the sha the snapshot recorded | `git push <remote> <sha>:refs/heads/<branch>` by projectd (D34) | `branch_push` |
 | `cleanup(intent)` | `close` (T27: operator, coordinator, or `tm.retention` auto-close), superseded parent | worktree remove (never forced) + prune | `worktree_remove` |
 | `probe(op)` | startup step 6 (§4) | the probes of §4 step 6 | — |
 
@@ -274,15 +274,17 @@ The child only ever sees `cwd`; it reaches the store, files and memory only thro
   it after a crash (D67).
   Branches are **never deleted automatically**.
   `files/<thread-id>/` is kept for the life of the project.
-- **Push (D34).** Threads get no `SSH_AUTH_SOCK` by default (03 §2.1), so projectd pushes the deliverable branch
-  itself, from its own environment, only when the operator runs `pp deliver <thread>` or the project sets `deliver.push=true` (D39, default false; never on plain `done`): external operation `branch_push` with intent `{remote, branch,
+- **Push (D34, D274).** projectd pushes the deliverable branch
+  itself, from its own environment, only when the operator runs `pp deliver <thread>` (D39, D280; never on `done`): external operation `branch_push` with intent `{remote, branch,
   sha}`, a plain (non-force) `git -c core.hooksPath=/dev/null push <remote> <sha>:refs/heads/<branch>` of exactly the intent's sha; `pp deliver` first
   prints the diff stat against the base, warns when the snapshot was skipped by the cap ("N uncommitted files not
   included"), and asks before pushing (04 §5); it works on `done` and on `closed` threads whose branch exists
   (04 §5). Reconciled by
-  `git ls-remote` (§4 step 6). Remote = setting `workspace.push_remote` (default `origin` if the project has it; `none` disables). Without `pp deliver` or `deliver.push=true` nothing is pushed. A failed push leaves the thread `done`, stores `last_error` on the op and posts an operator
+  `git ls-remote` (§4 step 6). Remote = setting `workspace.push_remote` (default `origin` if the project has it; `none` disables). Without `pp deliver` projectd pushes nothing; `pp deliver` answers "already on the remote" when `git ls-remote` shows the sha. A failed push leaves the thread `done`, stores `last_error` on the op and posts an operator
   notice; it is retried only by `pp deliver`, never at startup (D39, Fable FB25). `shared` and `none` workspaces never push.
-  With the per-project opt-in `threads.ssh_agent=true` a `code` thread may also push itself.
+  A `code` thread may also push or publish itself when asked (`threads.ssh_agent` defaults to true, D274). At `done`
+  projectd makes one read-only `git ls-remote <push_remote> refs/heads/<branch>`; a branch at the snapshot sha sets
+  `pushed_sha` and an audit `branch_observed` ("observed"). Nothing else is written to the remote.
 - **Linked follow-up (D11).** A new thread has `parent_thread_id` set. It gets a new branch from the parent's tip and a
   new worktree. The parent's worktree becomes `superseded` and is removed, because its branch holds everything.
 - **Cleanup.** The worktree is removed (`git worktree remove`, which is clean after the snapshot, then
@@ -345,7 +347,7 @@ The DDL of §7 is migration `0001-init.sql`. Later migrations are deltas, listed
 D136) adds `thread_runs.action_since` and two triggers that make the `pending_action` CAS a store rule (no action on an
 ended run; a set action changes only to `stop_run:cancel` from a `stop_run`, or to NULL). **v4** (`0004-wake-backoff.sql`,
 M8-1, D216) adds `threads.wake_streak` (consecutive timer wakes, 01 P46) and `threads.wake_streak_since` (wall ms of the
-streak's first `wake_me`).
+streak's first `wake_me`). **v5** (`0005-requests.sql`, D273) adds `requests` (`event_id` PK → the operator `events` row, `status open|done`, `card_id`, `settled_msg_id`, `created_at`, `settled_at`), `request_items` (`request_event_id`, `n`, `text`, `state open|done|not_done|dropped`, `note`, `updated_at`) and `threads.request_event_id`.
 
 ## 7. DDL (better-sqlite3, SQLite ≥ 3.37, WAL)
 
@@ -603,7 +605,7 @@ Kept: `threads`, `thread_runs` (now also the coordinator's, plus the process ide
 (`role`) + `dispatches`; `events` = inbox (+ `deliveries`, `digest_members`); `acks` dropped (§1.1); `tool_calls` →
 `operations`; `nonces` v1.1 (D3); `jobs` dropped (D2). New: `meta`, `project`, `daemon_boots`, `instruction_versions`,
 `outbox`, `dispatches`, `coord_failures`, `child_pgids`, `workspaces`, `reports`, `tickets`, `proposals`, `checklists`,
-and `index.db` (`projects`, `paths`). Migration 3 (M7-2, D202) adds `instruction_versions.text`, the confirmed text a child is given; `meta` keys `instructions:pinned` and `instructions:pending` name the hash in use and the one awaiting `pp instructions confirm`. `budget_reservations` was dropped in rev 3.1 (D7).
+and `index.db` (`projects`, `paths`). Migration 3 (M7-2, D202) adds `instruction_versions.text`, the confirmed text a child is given; `meta` keys `instructions:pinned` and `instructions:pending` name the hash in use and the one awaiting `pp instructions confirm`. M8-4 (D228, D229) keeps the project-wide probe ladder under a fault in `meta` (`fault_next_probe_at`, `fault_probe_step`, deleted at the clear) and the start of `degraded` in `degraded_since`; no migration. `budget_reservations` was dropped in rev 3.1 (D7).
 
 ## 9. Assumptions about runtime (checked against final 01-runtime.md)
 
@@ -719,6 +721,8 @@ the same PR. † = no writer yet: the `detail` shown is the target shape, and th
 | `unkillable` | run id | `{thread, survivors}` | a run whose group survived SIGKILL: stays `ending`, slot held (§3, D40, D152) |
 | `launch_stranded` | thread id | `{why}` | an admission that committed but whose caller then failed (disk full): the run is ended `never_started` (D153) |
 | `outbox_reconciled` | — | `{requeued, uncertain}` | startup step 6, `sending` push rows (D152) |
+| `outbox_dead` | outbox id | `{outbox_id, channel, attempts}` | a push row failed at or past 24 h (§1.3, D239) |
+| `outbox_cancelled` | — | `{channel, rows}` | waiting push rows when the channel is turned off (D239) |
 | `expiries_deferred` | — | `{waits, reminders, until}` | startup step 8: wait expiries and reminders already due moved to now + 5 min |
 | `worktree_orphaned` | path | — | startup step 7: a worktree dir no `workspaces` row names (never deleted) |
 | `safe_entered`, `safe_exited` | — | `{cause}` | `safe` mode on a store write failure, entry and the first write that works again (§4, D154) |
@@ -730,6 +734,8 @@ the same PR. † = no writer yet: the `detail` shown is the target shape, and th
 | `launch_rejected` | run id | `{reason, detail}`; `reason` is a handshake reason (03 §1.6), a launch-check reason (D92) or `spawn` | launch contract check (03 §1.6); a failed spawn (§3 step 4) |
 | `capped_set`, `capped_clear` | `project` | `{micros, tokens, until}` / `{pct}` | `evaluateCostMode`: the project guard fails / use is under `cost.exit_pct` (01 §7, D220), each with its operator post |
 | `cost_warn` | `project` | `{pct}` | `evaluateCostMode`: `cost.warn_pct` reached, one post per fill (01 §7, D220) |
+| `degraded_enter`, `degraded_exit` | `project` | `{since, running}` / — | the second coordinator failure inside `coordinator.degraded_window` since the last passing run (01 §2.2, D229); a passing coordinator run, each with its operator post |
+| `degraded_template` | `coordinator` | — (`event_id` = the operator event) | `degraded`: one template post per queued operator event, at entry and for each new message (01 §2.2, D63, D229) |
 | `capped_template` | `coordinator` | — (`event_id` = the operator event) | `capped` with the reserve exhausted: one template post per queued operator event (01 §7, D222) |
 | `fault_set`, `fault_clear` | `project` | `{class, detail?}` (`class`: `config`, `auth`, `provider_down`, …); a thread's `provider_down` adds `{thread, alone}` (`alone`: the lone child whose stops set it, else null), a clear `{by}` | `int.fault_set` / `int.fault_clear` (01 §2.3), each with its operator post |
 | `provider_error_stop` | thread id, or `coordinator` | `{progress, streak, faulted}` | a run ended (or was stopped) on a provider/transport error stop with no accepted report (01 §3.6, D64, D150); the distinct children with `progress: false` inside `faults.window` set `provider_down` |
@@ -756,6 +762,7 @@ the same PR. † = no writer yet: the `detail` shown is the target shape, and th
 | `workspace_ready` | thread id | — (`op_id` = `worktree_create`) | worktree create Txn 2 (§5, D68) |
 | `snapshot` | thread id | `{headSha, snapshotSha?, skipped?: {files, bytes}}` (`op_id` = `worktree_snapshot`) | snapshot Txn 2 (§5, D67) |
 | `branch_pushed` | thread id | `{remote, branch, sha}` (`op_id` = `branch_push`) | branch push Txn 2, or the reconciler proving it done (§4 step 6, D69) |
+| `branch_observed` | thread id | `{remote, branch, sha}` (no op) | the read-only `git ls-remote` at `done` (or `pp deliver`) saw the branch at the snapshot sha (D274, D280) |
 | `workspace_removed` | thread id | — (`op_id` = `worktree_remove`) | remove Txn 2 (§5, T27) |
 | `retention_close` | thread id | — | `tm.retention` closing a thread on the tick (01 T27, D102, D125) |
 | `model_override` | thread id | `{model, default}` (`op_id` = `thread_start`) | `thread_start` with a `model` other than the type default (04 §1.3, P66) |

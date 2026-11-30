@@ -15,6 +15,8 @@ import { addHint } from "../../inbox/digest.ts";
 import { selectThreadEvents } from "../../inbox/dispatch.ts";
 import type { InboxContext } from "../../inbox/events.ts";
 import { postOperator } from "../../inbox/posts.ts";
+import { threadRecord } from "../../requests/record.ts";
+import { itemsOf, renderItems, requestQuote } from "../../requests/store.ts";
 import { settleDispatch } from "../../inbox/settle.ts";
 import type { Db } from "../../store/db.ts";
 import { classifyProviderStop } from "../../restart/provider.ts";
@@ -23,7 +25,7 @@ import type { RunEndDecision, RunEndInput, RunEndPolicy } from "../run-end.ts";
 import { cancelObligations, markDelivered, obligationCounts } from "./obligations.ts";
 
 export interface OutcomeEnv {
-  /** Live keys: `channels.ntfy.enabled`, `deliver.push`, `workspace.push_remote`. */
+  /** Live keys: `channels.ntfy.enabled`, `workspace.push_remote`. */
   config: EffectiveConfig;
   onOutbound?: () => void;
   /**
@@ -33,7 +35,7 @@ export interface OutcomeEnv {
    */
   onCoordinatorEvent?: () => void;
   /** The D67 terminal step and the after-reap snapshot/push; absent in tests that have no workspace. */
-  workspace?: Pick<WorkspaceService, "terminal" | "snapshot" | "deliver">;
+  workspace?: Pick<WorkspaceService, "terminal" | "snapshot"> & Partial<Pick<WorkspaceService, "observe">>;
 }
 
 /** O4: the 3rd consecutive idle `checkpoint` run stops the thread (D1, a count). */
@@ -137,7 +139,7 @@ function hint(
 /**
  * O1 `done` / O2 `failed`: obligations `cancelled`, undelivered inbox events `superseded` (D71), the workspace's
  * terminal step in this transaction (D67), the digest flushed; after `int.reaped` the snapshot runs (and on `done`
- * with `deliver.push` the push). O2 also posts "t<n> failed: summary" (D73).
+ * one read-only probe of the remote, D274; projectd never pushes by itself, D280). O2 also posts "t<n> failed: summary" (D73).
  */
 function terminal(
   env: OutcomeEnv,
@@ -161,6 +163,7 @@ function terminal(
     origin: "thread",
     flush: kind,
     data: {
+      ...requestData(i.db, i.threadId),
       report_id: report.id,
       kind,
       ...(report.next === null ? {} : { next: report.next }),
@@ -171,7 +174,6 @@ function terminal(
   if (kind === "failed") {
     postOperator(ctx, { kind: "notice", text: `${name(i)} failed: ${report.summary}` });
   }
-  const push = kind === "done" && env.config.boolean("deliver.push");
   const remote = env.config.get("workspace.push_remote");
   return {
     next: "stop",
@@ -183,12 +185,26 @@ function terminal(
       : {
           afterReap: async () => {
             const snap = await ws.snapshot(i.threadId);
-            // D39: a push only on `done` with `deliver.push`; else the operator delivers with `pp deliver`.
-            if (push && snap !== undefined) {
-              await ws.deliver(i.threadId, { remote: typeof remote === "string" ? remote : "origin", notify: true });
+            // D274: what the thread pushed itself shows on the remote; projectd sees it with one read-only probe.
+            if (kind === "done" && snap !== undefined && typeof remote === "string") {
+              await ws.observe?.(i.threadId, remote);
             }
           },
         }),
+  };
+}
+
+/**
+ * D273: the operator request this thread serves, quoted, with its items and the thread's state of record (store
+ * facts only), so the coordinator settles each stated outcome against evidence. Empty for a thread with no request.
+ */
+function requestData(db: Db, threadId: string): Record<string, unknown> {
+  const r = db.prepare("SELECT request_event_id AS id FROM threads WHERE id = ?").get(threadId) as
+    { id: string | null } | undefined;
+  if (r?.id == null) return {};
+  return {
+    request: { event_id: r.id, operator_said: requestQuote(db, r.id), items: renderItems(itemsOf(db, r.id)) },
+    state_of_record: threadRecord(db, threadId) ?? null,
   };
 }
 

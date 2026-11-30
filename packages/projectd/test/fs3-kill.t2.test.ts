@@ -12,6 +12,18 @@ import { trials } from "./fs-trials.ts";
 import { alive, rows, startProjectd, until } from "./daemon-t2.ts";
 
 const REPLY = terminal("reply", { event_ids: "$delivered", text: "all done", kind: "info" }, "r0");
+// With a thread, the reply settles the request (D273): an outcome naming t1, so it holds whether t1 ended first or not.
+const REPLY_OUTCOME = terminal(
+  "reply",
+  {
+    event_ids: "$delivered",
+    text: "all done",
+    kind: "outcome",
+    refs: { thread_ids: ["t1"] },
+    outcomes: [{ item: 1, state: "done", note: "t1 did it" }],
+  },
+  "r0",
+);
 const START = tool("thread_start", { title: "Read the docs", type: "readonly", brief: "Read them." }, "s1");
 
 const CASES = [
@@ -29,7 +41,7 @@ describe("FS-3: kill -9 between effect and commit", () => {
       const project = createTestProject(tempDir("pp-fs3-"));
       // pp-faux's cursor survives a respawn, so the second process goes on with the next step: each call that may be
       // killed is scripted twice, and the second is the redelivery whose identity must find the first (02 §2).
-      project.writeScript("coordinator", { steps: c.thread ? [START, START, REPLY] : [REPLY, REPLY] });
+      project.writeScript("coordinator", { steps: c.thread ? [START, START, REPLY_OUTCOME] : [REPLY, REPLY] });
       const put = (id: string) => tool("files_put", { path: "out/result.txt", content: "the result" }, id);
       project.writeScript("t1", {
         steps: [
@@ -61,9 +73,12 @@ describe("FS-3: kill -9 between effect and commit", () => {
       );
 
       // One reply, one op of each kind, one thread: nothing doubled by the replay.
-      expect(rows(project, "SELECT text FROM messages WHERE dir = 'out' AND author = 'coordinator'")).toEqual([
-        { text: "all done" },
-      ]);
+      // An outcome reply also carries projectd's state of record (D273).
+      const sent = rows<{ text: string }>(
+        project,
+        "SELECT text FROM messages WHERE dir = 'out' AND author = 'coordinator'",
+      );
+      expect(sent.map((r) => r.text.split("\n\n")[0])).toEqual(["all done"]);
       expect(rows(project, "SELECT count(*) AS n FROM operations WHERE tool = 'reply' AND status = 'done'")).toEqual([
         { n: 1 },
       ]);

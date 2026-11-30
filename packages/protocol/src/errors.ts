@@ -10,6 +10,7 @@ export const ERROR_CODES = {
   E_PROTECTED_PATH: { retryable: false, meaning: "tool call targets the state dir, ~/.pi, the operator socket or pp" },
   E_NOT_DELIVERED: { retryable: false, meaning: "ack outside this dispatch" },
   E_NEEDS_REPLY: { retryable: false, meaning: "an origin=operator id listed by a tool other than reply" },
+  E_UNSETTLED: { retryable: false, meaning: "an open operator request nobody settled (D273)" },
   E_NO_OBLIGATION: { retryable: false, meaning: "report(waiting) without obligation" },
   E_NO_TICKET: { retryable: false, meaning: "bad ticket_id" },
   E_STATE: { retryable: false, meaning: "transition not allowed in the current state" },

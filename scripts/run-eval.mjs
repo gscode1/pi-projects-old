@@ -3,6 +3,13 @@
 // (evals/smoke.json: 8 scenarios × 2 repeats, ≤ $5, ≤ 15 min) against the stored baseline and prints the MDE line.
 // A real run refuses to start unless PP_EVAL_AUTH names the operator's auth.json (D82); nothing is copied.
 //
+// `--t4` is `pnpm eval:t4` (D234): the core T4 set of 06 §4.2 (D56: add a function, follow-up after done, hung tool,
+// `kill -9`, thread cost cap; `--all` adds the provider outage and the deadline scenarios) at 3 repeats, with the fault
+// injection of pp-chaos (D232). Its gate is stricter than the smoke's: every trial must pass (M-G3a = 100 %).
+//
+//   PP_EVAL_AUTH=$HOME/.pi/agent/auth.json pnpm eval:t4 --out <dir>        # the real-model run, about 1-2 h
+//   pnpm eval:t4 --dry-run                                                  # the same path on pp-faux, no credentials
+//
 //   PP_EVAL_AUTH=$HOME/.pi/agent/auth.json pnpm eval:run --smoke --out <dir>
 //   pnpm eval:run --smoke --dry-run --write-baseline evals/baseline/pr-smoke.json    # no credentials, no model
 import { spawnSync } from "node:child_process";
@@ -13,8 +20,9 @@ import { fileURLToPath } from "node:url";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 const SMOKE = join(ROOT, "evals/smoke.json");
+const T4 = join(ROOT, "evals/t4.json");
 const BASELINE = join(ROOT, "evals/baseline/pr-smoke.json");
-const usage = `usage: pnpm eval:run [--smoke | --scenarios a,b] [--repeats <n>] [--parallel <n>] [--budget-usd <x>]
+const usage = `usage: pnpm eval:run [--smoke | --t4 [--all] | --scenarios a,b] [--repeats <n>] [--parallel <n>] [--budget-usd <x>]
                     [--max-minutes <n>] [--out <dir>] [--dry-run] [--baseline <file> | --no-baseline]
                     [--write-baseline <file>] [vitest args]
   A real run needs PP_EVAL_AUTH=<absolute path of auth.json>; models come from SUT_COORD, SUT_FAST, SUT_STRONG.`;
@@ -46,11 +54,16 @@ const num = (name, v, fallback) => {
 };
 
 const smoke = flag("--smoke");
+const t4 = flag("--t4");
+const all = flag("--all");
 const dryRun = flag("--dry-run");
 const noBaseline = flag("--no-baseline");
-const cfg = smoke ? JSON.parse(readFileSync(SMOKE, "utf8")) : {};
-const scenarios = (take("--scenarios") ?? (cfg.scenarios ?? []).join(",")).split(",").filter((s) => s !== "");
-if (scenarios.length === 0) fail("name the scenarios: --smoke or --scenarios a,b");
+if (smoke && t4) fail("--smoke and --t4 are different runs");
+if (all && !t4) fail("--all goes with --t4");
+const cfg = smoke ? JSON.parse(readFileSync(SMOKE, "utf8")) : t4 ? JSON.parse(readFileSync(T4, "utf8")) : {};
+const named = t4 ? (all ? cfg.all : cfg.core) : cfg.scenarios;
+const scenarios = (take("--scenarios") ?? (named ?? []).join(",")).split(",").filter((s) => s !== "");
+if (scenarios.length === 0) fail("name the scenarios: --smoke, --t4 or --scenarios a,b");
 const repeats = num("--repeats", take("--repeats") ?? take("--k"), cfg.repeats ?? 1);
 const parallel = num("--parallel", take("--parallel"), cfg.parallel ?? 1);
 const budgetUsd = num("--budget-usd", take("--budget-usd"), cfg.budget_usd ?? 5);
@@ -63,7 +76,8 @@ const writeBaseline = take("--write-baseline");
 if (!Number.isInteger(repeats) || !Number.isInteger(parallel)) fail("--repeats and --parallel must be integers");
 if (baselineArg !== undefined && !existsSync(baseline)) fail(`no baseline file ${baseline}`);
 // Only the smoke compares against the stored baseline by default; an ad hoc run reports without one.
-const useBaseline = baseline !== undefined && existsSync(baseline) && (smoke || baselineArg !== undefined);
+// The T4 gate has no baseline: it is pass or fail (D234).
+const useBaseline = !t4 && baseline !== undefined && existsSync(baseline) && (smoke || baselineArg !== undefined);
 
 const auth = process.env.PP_EVAL_AUTH;
 if (!dryRun) {
@@ -87,6 +101,7 @@ const plan = {
   maxMinutes,
   out,
   dryRun,
+  gate: t4 ? "t4" : "smoke",
   ...(useBaseline ? { baseline } : {}),
   ...(writeBaseline === undefined ? {} : { writeBaseline: resolve(writeBaseline) }),
 };

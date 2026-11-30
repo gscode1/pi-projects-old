@@ -313,10 +313,6 @@ describe("O1 done (D61, D67, D71)", () => {
           calls.push(`snapshot:${run.run_state}`);
           return { headSha: "a".repeat(40) };
         },
-        deliver: async () => {
-          calls.push("deliver");
-          return { pushedSha: "a".repeat(40), replayed: false };
-        },
       },
     });
     const timer = ok(await r.call("t1", "wake_me", { in_minutes: 30, reason: "check CI" }));
@@ -366,20 +362,39 @@ describe("O1 done (D61, D67, D71)", () => {
     );
   });
 
-  it("deliver.push pushes after the snapshot on done", async () => {
+  it("D280: a done thread is never pushed by projectd, even with a remote configured", async () => {
     const calls: string[] = [];
     const { r } = await admitted({
-      toml: '[deliver]\npush = true\n[workspace]\npush_remote = "origin"\n',
+      toml: '[workspace]\npush_remote = "origin"\n',
       workspace: {
         terminal: () => ({}),
         snapshot: async () => (calls.push("snapshot"), { headSha: "b".repeat(40) }),
-        deliver: async (_tid, o) => (calls.push(`deliver:${o.remote}`), { pushedSha: "b".repeat(40), replayed: false }),
       },
     });
     ok(await r.call("t1", "report", { kind: "done", summary: "ok" }));
     await r.end("t1");
-    expect(calls).toEqual(["snapshot", "deliver:origin"]);
+    expect(calls).toEqual(["snapshot"]);
   });
+});
+
+describe("D274 observe at done", () => {
+  it.each(["done", "failed"] as const)(
+    "a %s thread is probed read-only only on done, and only with a remote",
+    async (kind) => {
+      const calls: string[] = [];
+      const { r } = await admitted({
+        toml: '[workspace]\npush_remote = "origin"\n',
+        workspace: {
+          terminal: () => ({}),
+          snapshot: async () => (calls.push("snapshot"), { headSha: "d".repeat(40) }),
+          observe: async (_tid, remote) => (calls.push(`observe:${remote}`), true),
+        },
+      });
+      ok(await r.call("t1", "report", { kind, summary: "x" }));
+      await r.end("t1");
+      expect(calls).toEqual(kind === "done" ? ["snapshot", "observe:origin"] : ["snapshot"]);
+    },
+  );
 });
 
 describe("coordinator kick at run end", () => {
@@ -399,11 +414,9 @@ describe("O2 failed (D73)", () => {
   it("posts 't1 failed: summary', flushes the digest, snapshots without a push", async () => {
     const calls: string[] = [];
     const { r, brief } = await admitted({
-      toml: "[deliver]\npush = true\n",
       workspace: {
         terminal: () => (calls.push("terminal"), {}),
         snapshot: async () => (calls.push("snapshot"), { headSha: "c".repeat(40) }),
-        deliver: async () => (calls.push("deliver"), { pushedSha: "", replayed: false }),
       },
     });
     ok(await r.call("t1", "report", { kind: "failed", summary: "tests do not build" }));

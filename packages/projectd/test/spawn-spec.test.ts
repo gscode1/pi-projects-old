@@ -88,4 +88,21 @@ describe("test-build spawn path (04 §8.2, D78)", () => {
     expect(plain.argv.filter((a) => a === "-e")).toHaveLength(1);
     expect(existsSync(join(plain.agentDir, "faux-script.json"))).toBe(false);
   });
+
+  it("D274: the agent socket and passthrough names reach only a code thread's env, and never PP_*/PI_*", async () => {
+    const p = createTestProject(tempDir());
+    const processEnv = { ...p.env, SSH_AUTH_SOCK: "/tmp/agent.sock", GH_TOKEN: "t", PP_X: "1", PI_Y: "2" };
+    const codeEnv = { sshAgent: true, bashPassthrough: ["GH_TOKEN", "PP_X", "PI_Y"] };
+    const code = await prepareSpawn(input(p, { runId: "01RUND", processEnv, codeEnv }));
+    expect(code.env["SSH_AUTH_SOCK"]).toBe("/tmp/agent.sock");
+    expect(code.env["GH_TOKEN"]).toBe("t");
+    expect(Object.keys(code.env).filter((k) => /^(PP_|PI_)/.test(k))).toEqual([]);
+    for (const over of [{ threadType: "readonly" as const }, { role: "coordinator" as const, coordinatorGen: 1 }]) {
+      const spec = await prepareSpawn(
+        input(p, { runId: `01RUNE${over.threadType ?? "c"}`, processEnv, codeEnv, ...over }),
+      );
+      expect(spec.env["SSH_AUTH_SOCK"]).toBeUndefined();
+      expect(spec.env["GH_TOKEN"]).toBeUndefined();
+    }
+  });
 });

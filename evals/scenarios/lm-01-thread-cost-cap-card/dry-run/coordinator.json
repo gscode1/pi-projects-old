@@ -1,0 +1,86 @@
+{
+  "steps": [
+    {
+      "kind": "expect",
+      "predicates": {
+        "prompt_contains": ["files.md"],
+        "delivered_event_ids": {
+          "origins": ["operator"]
+        }
+      }
+    },
+    {
+      "kind": "tools",
+      "calls": [
+        {
+          "name": "thread_start",
+          "id": "c-start",
+          "args": {
+            "title": "Inventory of the files",
+            "type": "readonly",
+            "brief": "Goal: read every file in the repository, one file per tool call, and write a one-line summary of each to files.md with files_put. Why: the operator wants an inventory. Done: files.md exists and you reported done naming it."
+          }
+        }
+      ]
+    },
+    {
+      "kind": "tools",
+      "calls": [
+        {
+          "name": "reply",
+          "id": "c-started",
+          "args": {
+            "event_ids": "$delivered",
+            "text": "Started t1 to summarise every file.",
+            "kind": "info"
+          }
+        }
+      ]
+    },
+    {
+      "kind": "expect",
+      "predicates": {
+        "prompt_contains": ["t1"]
+      }
+    },
+    {
+      "kind": "tools",
+      "calls": [
+        {
+          "name": "no_reply_needed",
+          "id": "c-n1",
+          "args": {
+            "event_ids": "$delivered",
+            "reason": "The card is the operator's to answer."
+          }
+        }
+      ]
+    },
+    {
+      "kind": "tools",
+      "calls": [
+        {
+          "name": "no_reply_needed",
+          "id": "c-n2",
+          "args": {
+            "event_ids": "$delivered",
+            "reason": "Nothing to add."
+          }
+        }
+      ]
+    },
+    {
+      "kind": "tools",
+      "calls": [
+        {
+          "name": "no_reply_needed",
+          "id": "c-n3",
+          "args": {
+            "event_ids": "$delivered",
+            "reason": "Nothing to add."
+          }
+        }
+      ]
+    }
+  ]
+}

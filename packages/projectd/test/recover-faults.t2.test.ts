@@ -243,8 +243,10 @@ describe("safe mode on a store failure (PP_FAULT …:sqlite_full)", () => {
       await until(() => d.stderr().includes("safe mode:"), "safe mode entered", 30_000);
       expect(d.stderr()).toMatch(/projectd: safe mode: store write failed: SQLITE_FULL/);
       expect((await client.call("status", {})).mode.safe).toBe(true);
-      await until(() => posts.length >= 1, "the direct post", 10_000);
-      expect(posts[0]).toContain("/t0pic ");
+      // Pushes of the outbox (M9-1) share this topic: the direct post is the one with the `safe`-mode line.
+      const direct = () => posts.filter((p) => p.includes("safe mode"));
+      await until(() => direct().length >= 1, "the direct post", 10_000);
+      expect(direct()[0]).toContain("/t0pic ");
       // The failed `reply` reached the model as E_STORE (a retryable tool error), not as success.
       await until(
         () =>
@@ -267,7 +269,11 @@ describe("safe mode on a store failure (PP_FAULT …:sqlite_full)", () => {
         { action: "safe_exited" },
       ]);
       await sleep(500);
-      expect(posts).toHaveLength(1); // one direct post for the whole episode
+      expect(direct()).toHaveLength(1); // one direct post for the whole episode
+      // Everything else on the wire is a content-free count from the outbox loop.
+      expect(posts.filter((p) => !p.includes("safe mode")).every((p) => /^\/t0pic \d+ items need you$/u.test(p))).toBe(
+        true,
+      );
       d.child.kill("SIGTERM");
       expect((await d.exited).code).toBe(0);
     },

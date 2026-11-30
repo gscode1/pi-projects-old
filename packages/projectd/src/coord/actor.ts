@@ -6,8 +6,8 @@
 // M3 scope (plan §4 M3-7): K1 (spawn with a minimal handoff), K2, K3 (operator events coalesced, D62; one-event mode
 // after a failure, D61/D87), K4, K4b, K6 (kill + rotate + redeliver only the unacked ids), K8 (provider/transport
 // error stop, D64), the run-end contract (01 §4), K5 on an overflow, and project-fault probes (01 §2.3) for launch
-// and auth failures. M8-3 adds K5 at 80 % context (D224), K7 and the resume of its session (D226). Degraded mode and
-// its backoff and K9 are M8-4.
+// and auth failures. M8-3 adds K5 at 80 % context (D224), K7 and the resume of its session (D226). M8-4 adds
+// degraded mode with its backoff and templates (D229) and moves the project-fault state to `mode/fault.ts` (D228).
 
 import { type InstructionsEnv, pinnedInstructions } from "../instructions/pin.ts";
 import { existsSync } from "node:fs";
@@ -24,7 +24,17 @@ import { recordLabel } from "../agent/labels.ts";
 import { promptCoordinator } from "../agent/run-start.ts";
 import { welcomeLimits } from "../agent/welcome.ts";
 import { writeAudit } from "../audit/audit.ts";
-import { armRepeatRule } from "../restart/provider.ts";
+import { enterDegradedIfDue, exitDegraded, isDegraded, templateAnswerDegraded } from "../mode/degraded.ts";
+import {
+  clearProjectFault,
+  faultClass,
+  probeDue,
+  repeatArmed,
+  setProjectFault,
+  takeProbe,
+  useRepeat,
+} from "../mode/fault.ts";
+import { failingChildren } from "../restart/provider.ts";
 import type { BackendEvent, ChildBackend, CommandResult } from "../backend/types.ts";
 import type { Clock } from "../clock/index.ts";
 import type { EffectiveConfig } from "../config/load.ts";
@@ -41,12 +51,20 @@ import {
   coordinatorDeliverable,
   selectCoordinatorEvents,
 } from "../inbox/dispatch.ts";
-import { createDigest, type InboxContext } from "../inbox/events.ts";
+import { createDigest, enqueueEvent, type InboxContext } from "../inbox/events.ts";
 import { postOperator } from "../inbox/posts.ts";
 import { type SettleCause, settleDispatch } from "../inbox/settle.ts";
 import { type Logger, safe } from "../log/logger.ts";
 import type { Operations } from "../ops/operations.ts";
-import { promptStamp, readRepoContext, renderHandoff, welcomeSections } from "../prompts/index.ts";
+import {
+  capabilitiesHash,
+  capabilityFacts,
+  promptStamp,
+  readRepoContext,
+  renderCapabilities,
+  renderHandoff,
+  welcomeSections,
+} from "../prompts/index.ts";
 import { ChildSignals } from "../rpc/signals.ts";
 import { watchdogLimits } from "../watchdog/limits.ts";
 import { GapGrace } from "../watchdog/gap.ts";
@@ -59,6 +77,7 @@ import { writeRunStamp } from "../trace/stamp.ts";
 import { recordTurnUsage, type UsagePool } from "../trace/usage.ts";
 import { costLimits, evaluateCostMode, reserveGuard, templateAnswerOperatorEvents } from "../cost/index.ts";
 import { projectGuard } from "../thread/admission.ts";
+import { assertSettled, unsettledRequests } from "../requests/store.ts";
 import { loadHandoff, loadMemory } from "./context.ts";
 import { loadPromptEvents, renderDispatchPrompt } from "./prompt.ts";
 import { filesCoordinatorHandlers } from "../files/handlers.ts";
@@ -158,9 +177,11 @@ export class CoordinatorActor {
   private stopped = false;
   /** Monotonic ms the coordinator last became idle (K7's clock); undefined while it is not idle. */
   private idleSince: number | undefined;
-  /** Project-fault probes (01 §2.3): the next probe time and the backoff step. In memory: a restart probes at once. */
-  private nextProbeAt = 0;
-  private probeStep = 0;
+  /** `degraded` retry backoff (01 §2.2): the next K1 time and the step. In memory: a restart retries at once. */
+  private retryAt = 0;
+  /** Hash of the `<capabilities>` text the live child was welcomed with (D273); undefined while none is. */
+  private capsHash: string | undefined;
+  private backoffStep = 0;
 
   constructor(d: CoordinatorDeps) {
     this.d = d;
@@ -268,13 +289,63 @@ export class CoordinatorActor {
     if (flushDue(this.d.db, this.d.clock.wallMs(), limits) !== null) {
       this.d.txns.tx("dispatch", (db) => flushDigest(this.ctx(db), limits));
     }
+    this.capabilitiesNotice();
+    this.degradedHold();
     const s = this.state();
     if ((s === "down" || s === "idle") && this.cappedHold()) return;
-    if (s === "down" && this.deliverable() && this.probeAllows()) return this.k1();
+    if ((s === "down" || s === "backoff") && this.deliverable() && this.probeAllows() && this.retryDue())
+      return this.k1();
     if (s === "idle" && this.child !== undefined && this.deliverable() && this.probeAllows()) {
-      if (this.faultClass() !== null) this.takeProbe();
+      if (this.faultClass() !== null) this.d.txns.tx("dispatch", (db) => takeProbe(db, this.d.clock, this.d.config));
       this.k3(this.child);
     }
+  }
+
+  /**
+   * D273: a live change to a key `<capabilities>` lists (`workspace.push_remote`, `threads.ssh_agent`, `threads.bash_env_passthrough`) reaches the live
+   * coordinator as one `notice` carrying the new text; a new child is welcomed with it instead.
+   */
+  private capabilitiesNotice(): void {
+    if (this.child === undefined || this.capsHash === undefined) return;
+    const facts = capabilityFacts(this.d.config);
+    const hash = capabilitiesHash("coordinator", facts);
+    if (hash === this.capsHash) return;
+    this.capsHash = hash;
+    this.d.txns.tx("dispatch", (db) =>
+      enqueueEvent(this.ctx(db), {
+        kind: "notice",
+        target: "coordinator",
+        payload: {
+          text: `projectd: your <capabilities> changed. They now read:\n${renderCapabilities("coordinator", facts)}`,
+        },
+        dedupeKey: `capabilities:${hash}`,
+      }),
+    );
+  }
+
+  /** `degraded` (01 §2.2): the backoff step has come. */
+  private retryDue(): boolean {
+    return !isDegraded(this.d.db) || this.d.clock.wallMs() >= this.retryAt;
+  }
+
+  /** While degraded every operator message gets the template at once, also when no retry is due (D63, D229). */
+  private degradedHold(): void {
+    const { db, txns } = this.d;
+    if (!isDegraded(db)) return;
+    const pending = db
+      .prepare(
+        `SELECT 1 FROM events WHERE target = 'coordinator' AND origin = 'operator' AND status = 'queued'
+           AND auto_answered_at IS NULL LIMIT 1`,
+      )
+      .get();
+    if (pending !== undefined) txns.tx("dispatch", (tx) => void templateAnswerDegraded(this.postCtx(tx), this.retryAt));
+  }
+
+  /** 01 §2.2: retries wait 1, 2, 5, 10, 10 … min (`coordinator.backoff`, the last step repeats). */
+  private scheduleRetry(): void {
+    const steps = (this.d.config.get("coordinator.backoff") as string[]).map(parseDuration);
+    this.retryAt = this.d.clock.wallMs() + (steps[Math.min(this.backoffStep, steps.length - 1)] ?? 600_000);
+    this.backoffStep++;
   }
 
   private deliverable(): boolean {
@@ -368,13 +439,15 @@ export class CoordinatorActor {
           detail: { reason: "spawn", detail },
         });
         this.setState(db, "down", "spawn_failed");
-        this.faultSet(db, "config", `spawn: ${detail}`);
+        this.faultSet(db, "config", `spawn: ${detail}`, { probeFailed: true });
       });
       return;
     }
 
     const limits = welcomeLimits(config);
     const stamp = promptStamp("coordinator");
+    const caps = capabilityFacts(config);
+    this.capsHash = capabilitiesHash("coordinator", caps);
     // One observation per spawn: the stamp's hash and the section's text come from the same pinned version (D213).
     const pinned = pinnedInstructions(this.instructionsEnv(), paths.instructions);
     const runGen = txns.tx("admit", (db) => {
@@ -392,6 +465,7 @@ export class CoordinatorActor {
         thinking: config.string("models.thinking.coordinator"),
         rolePromptHash: stamp.rolePromptHash,
         instructionsHash: pinned.hash,
+        capabilitiesHash: capabilitiesHash("coordinator", caps),
         promptHashes: stamp.promptHashes,
         runGen: g,
       });
@@ -429,6 +503,7 @@ export class CoordinatorActor {
         memory: loadMemory(db),
         repoContext: readRepoContext(this.d.root, this.d.root, config.sizeBytes("threads.repo_context_max")),
         nowMs: clock.wallMs(),
+        capabilities: caps,
       }),
       tool_names: [...ROLE_TOOLS.coordinator],
     };
@@ -458,7 +533,7 @@ export class CoordinatorActor {
         detail: { reason, detail },
       });
       this.markOwned(db, child, "kill", "launch_rejected");
-      this.faultSet(db, "config", `launch: ${reason}: ${detail}`);
+      this.faultSet(db, "config", `launch: ${reason}: ${detail}`, { probeFailed: true });
     });
     await this.endChild(child, "launch_rejected", { clean: false });
   }
@@ -525,7 +600,7 @@ export class CoordinatorActor {
       this.d.txns.tx("run_end", (db) => {
         this.settle(db, run.dispatchId, "prompt_rejected");
         this.markOwned(db, child, "kill", "prompt_rejected");
-        this.faultSet(db, "auth", res.error);
+        this.faultSet(db, "auth", res.error, { probeFailed: true });
       });
       this.run = undefined;
       return this.endChild(child, "prompt_rejected", { clean: false });
@@ -643,13 +718,40 @@ export class CoordinatorActor {
     if (aborted) return this.k6("aborted");
     const stop = run.lastStop;
     const errorStop = stop?.stopReason === "error";
-    if (unacked.length === 0) return this.pass(child, run);
+    if (unacked.length === 0) {
+      this.unsettledNotice(run);
+      return this.pass(child, run);
+    }
     if (run.rotate === "now" || (errorStop && stop !== null && isOverflowStop(stop))) return this.k5(child, "overflow");
     if (errorStop) return this.k8(run, stop?.errorMessage ?? null);
     const streak = (this.d.db.prepare("SELECT coord_miss_streak AS n FROM project WHERE id = 1").get() as { n: number })
       .n;
     if (streak === 0) return this.k4b(child, run);
     return this.k6("run_end_miss", { missed: true });
+  }
+
+  /**
+   * D273: a run that acked everything without a terminal tool (a `thread_cancel` can) never met the terminal check.
+   * An open request with nothing live on it becomes one `notice` per request, so the next run must settle it.
+   */
+  private unsettledNotice(run: Run): void {
+    if (run.terminalAccepted) return;
+    const first = unsettledRequests(this.d.db)[0];
+    if (first === undefined) return;
+    this.d.txns.tx("run_end", (db) => {
+      let text = "";
+      try {
+        assertSettled(db);
+      } catch (e) {
+        text = e instanceof Error ? e.message : String(e);
+      }
+      enqueueEvent(this.ctx(db), {
+        kind: "notice",
+        target: "coordinator",
+        payload: { text: `projectd: an operator request is open and nothing settles it.\n${text}` },
+        dedupeKey: `unsettled:${first.event_id}:${run.dispatchId}`,
+      });
+    });
   }
 
   /** K4: D ⊆ A. Clears the miss streak and, with progress, the provider-error streak (D64). */
@@ -662,6 +764,11 @@ export class CoordinatorActor {
       }
       this.setRunState(db, child.runId, null, "settled", "k4");
       this.setState(db, "idle", "k4");
+      // 01 §2.2: one run that passes the run-end check ends `degraded` and clears the retry backoff.
+      if (exitDegraded(this.postCtx(db), this.d.config)) {
+        this.retryAt = 0;
+        this.backoffStep = 0;
+      }
     });
     this.run = undefined;
     if (run.rotate === "at_settle") return this.k5(child, "compaction");
@@ -734,8 +841,17 @@ export class CoordinatorActor {
    * K8 (D64): a provider/transport error stop is neither a miss nor a failure. The unacked events wait the
    * free-resume time; a second consecutive stop without progress sets `provider_down` (01 §2.3).
    */
-  private k8(run: Run, errorMessage: string | null): void {
+  private k8(run: Run, errorMessage: string | null): Promise<void> | void {
     const { config } = this.d;
+    // Repeat rule (D64, K6): a no-progress stop of the child whose lone fault another child's probe cleared is its own
+    // failure, not a second fault. Read-only here; the failure path records its use.
+    if (run.progress === 0 && this.faultClass() === null && repeatArmed(this.d.db, "coordinator")) {
+      this.d.txns.tx("run_end", (db) => {
+        useRepeat(db, this.d.clock, "coordinator");
+        db.prepare("UPDATE project SET coord_provider_error_streak = 0 WHERE id = 1").run();
+      });
+      return this.k6("provider_repeat");
+    }
     this.d.txns.tx("run_end", (db) => {
       const faulted = this.faultClass() !== null;
       let streak = (
@@ -756,8 +872,14 @@ export class CoordinatorActor {
       const child = this.child;
       if (child !== undefined) this.setRunState(db, child.runId, null, "settled", "k8");
       this.setState(db, "idle", "k8");
-      if (!faulted && streak >= config.number("faults.provider_down_consecutive")) {
-        this.faultSet(db, "provider_down", errorMessage ?? "provider error");
+      // D20: this child's second consecutive stop without progress, or two distinct children without progress in the window.
+      const distinct = failingChildren(db, this.d.clock.wallMs() - config.durationMs("faults.window"));
+      if (
+        !faulted &&
+        (streak >= config.number("faults.provider_down_consecutive") ||
+          distinct >= config.number("faults.provider_down_children"))
+      ) {
+        this.providerDown(db, errorMessage ?? "provider error", distinct >= 2 ? null : "coordinator");
       }
     });
     this.run = undefined;
@@ -859,10 +981,17 @@ export class CoordinatorActor {
       );
       db.prepare("UPDATE project SET coord_miss_streak = 0 WHERE id = 1").run();
       this.retryNotices(db, requeued);
+      // 01 §2.2: the second failure inside the window is `degraded` entry; every K6 while degraded backs off.
+      enterDegradedIfDue(this.postCtx(db), this.d.config);
+      if (isDegraded(db)) {
+        this.scheduleRetry();
+        templateAnswerDegraded(this.postCtx(db), this.retryAt);
+      }
       this.markOwned(db, child, "stop_run", "recover");
     });
     this.run = undefined;
     await this.endChild(child, cause, { clean: false });
+    if (isDegraded(this.d.db)) this.d.txns.tx("run_end", (db) => this.setState(db, "backoff", "k6"));
     return this.step();
   }
 
@@ -1018,65 +1147,44 @@ export class CoordinatorActor {
     });
   }
 
-  // ---- project faults (01 §2.3) ----
+  // ---- project faults (01 §2.3): the state machine is `mode/fault.ts`, shared with the threads (D228) ----
 
   private faultClass(): string | null {
-    const r = this.d.db.prepare("SELECT fault_class FROM project WHERE id = 1").get() as
-      { fault_class: string | null } | undefined;
-    return r?.fault_class ?? null;
+    return faultClass(this.d.db);
   }
 
   /** Under a fault, one probe per backoff step (1, 2, 5, 10 min, then every 10 min). */
   private probeAllows(): boolean {
-    return this.faultClass() === null || this.d.clock.wallMs() >= this.nextProbeAt;
+    return probeDue(this.d.db, this.d.clock.wallMs());
   }
 
-  private takeProbe(): void {
-    const steps = (this.d.config.get("faults.probe_backoff") as string[]).map(parseDuration);
-    this.nextProbeAt = this.d.clock.wallMs() + (steps[Math.min(this.probeStep, steps.length - 1)] ?? 600_000);
-    this.probeStep++;
-  }
-
-  /** `int.fault_set`: one operator post on set; a failed probe only moves the next probe on. */
-  private faultSet(db: Db, cls: string, detail: string): void {
-    const cur = (db.prepare("SELECT fault_class FROM project WHERE id = 1").get() as { fault_class: string | null })
-      .fault_class;
-    if (cur !== null) {
-      this.takeProbe();
-      return;
-    }
-    db.prepare("UPDATE project SET fault_class = ? WHERE id = 1").run(cls);
-    writeAudit(db, this.d.clock, {
-      actor: "projectd",
-      action: "fault_set",
-      subject: "project",
-      detail: { class: cls, detail },
-    });
-    postOperator(this.postCtx(db), {
-      kind: "notice",
+  /** `int.fault_set`. `probeFailed`: a start that failed under a fault is a probe that did not reach K3's own. */
+  private faultSet(db: Db, cls: string, detail: string, o: { probeFailed?: boolean } = {}): void {
+    const set = setProjectFault(this.postCtx(db), this.d.config, {
+      class: cls,
+      by: "coordinator",
+      detail: { detail },
       text: `Pi cannot start: ${cls}: ${detail.slice(0, 300)}; fix it (see \`pp status\`); projectd retries on its own.`,
     });
-    this.probeStep = 0;
-    this.takeProbe();
+    if (!set && o.probeFailed === true) takeProbe(db, this.d.clock, this.d.config);
+  }
+
+  /** The coordinator's own `provider_down`; `alone` is it when no other child failed (the repeat rule's author). */
+  private providerDown(db: Db, detail: string, alone: "coordinator" | null): void {
+    setProjectFault(this.postCtx(db), this.d.config, {
+      class: "provider_down",
+      by: "coordinator",
+      detail: { alone, detail },
+      text:
+        `The model provider keeps failing (the coordinator: ${detail.slice(0, 200)}); ` +
+        "projectd waits and retries on its own, and posts when it works again.",
+    });
   }
 
   /** A probe succeeded: a `turn_end` with usage or a `message_end` without error (01 §2.3). */
   private faultClearOnProgress(): void {
-    const cls = this.faultClass();
-    if (cls === null) return;
-    this.d.txns.tx("turn_end", (db) => {
-      db.prepare("UPDATE project SET fault_class = NULL, coord_provider_error_streak = 0 WHERE id = 1").run();
-      armRepeatRule(db, this.d.clock, cls, "coordinator");
-      writeAudit(db, this.d.clock, {
-        actor: "projectd",
-        action: "fault_clear",
-        subject: "project",
-        detail: { class: cls },
-      });
-      postOperator(this.postCtx(db), { kind: "notice", text: `Pi works again: the ${cls} problem is resolved.` });
-    });
-    this.nextProbeAt = 0;
-    this.probeStep = 0;
+    if (this.faultClass() === null) return;
+    this.d.txns.tx("turn_end", (db) => void clearProjectFault(this.postCtx(db), "coordinator"));
   }
 
   // ---- store helpers ----
