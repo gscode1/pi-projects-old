@@ -4,7 +4,7 @@
 // the R0/R1 paths (counted resume through `stalled`, T12 when the budget is spent), and the reap that frees the slot.
 
 import { writeFileSync } from "node:fs";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { sha256Hex } from "../src/canonical.ts";
 import { promptStamp } from "../src/prompts/index.ts";
 import { readRunStamp } from "../src/trace/stamp.ts";
@@ -67,6 +67,47 @@ describe("thread actor: defensive lifecycle", () => {
     b.emit({ type: "agent_settled", aborted: false });
     await r.settle();
     expect(b.sequence().filter((x) => x === "call:prompt")).toHaveLength(2);
+  });
+
+  it("kills on store failure and retries durable reconciliation on a later tick", async () => {
+    let blocked = false;
+    const r = rig({
+      onBackend: () => {
+        blocked = true;
+        r.s.txns.setGuard({ blocked: () => blocked, failed: () => undefined });
+        throw new Error("setup failed");
+      },
+    });
+    r.s.thread(1);
+    r.brief("t1");
+    r.sched.kick();
+    await r.settle();
+    const row = r.s.db.prepare("SELECT id FROM thread_runs WHERE thread_id = 't1'").get() as { id: string };
+    expect(await r.host.isAlive(r.host.child(row.id).identity)).toBe(false);
+    expect(r.runs("t1")[0]?.run_state).not.toBe("ended");
+    blocked = false;
+    r.sched.tick();
+    await r.settle();
+    expect(r.runs("t1")).toEqual([{ run_state: "ended", proc_status: "reaped", end_cause: "setup_failed" }]);
+  });
+
+  it("holds the slot and does not readmit the same thread after an unconfirmed reap", async () => {
+    const r = rig({
+      onBackend: () => {
+        throw new Error("setup failed");
+      },
+    });
+    vi.spyOn(r.host, "reap").mockResolvedValue({ confirmed: false, survivors: [1000] });
+    r.s.thread(1);
+    r.brief("t1");
+    r.sched.kick();
+    await r.settle();
+    expect(r.runs("t1")).toEqual([{ run_state: "ending", proc_status: "unkillable", end_cause: "setup_failed" }]);
+    r.s.db.prepare("UPDATE project SET fault_class = NULL").run();
+    r.s.db.prepare("UPDATE threads SET ready_at = 0 WHERE id = 't1'").run();
+    r.sched.kick();
+    await r.settle();
+    expect(r.runs("t1")).toHaveLength(1);
   });
 
   it("reaps and reconciles a child when backend setup throws", async () => {

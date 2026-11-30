@@ -362,16 +362,18 @@ export class ThreadActor {
 
     this.spawned = res;
     try {
+      // Record the OS identity before any of the remaining, fallible setup work.
+      txns.tx("admit", (db) => {
+        const id = res.identity;
+        db.prepare(
+          `UPDATE thread_runs SET pid = ?, pgid = ?, pid_start = ?, os_boot_id = ?, containment = ?, proc_status = 'alive' WHERE id = ?`,
+        ).run(id.leaderPid, id.pgid, id.leaderStart, id.osBootId, id.containment, a.runId);
+      });
       const limits = welcomeLimits(config);
       const stamp = promptStamp(a.type);
       // One observation per spawn: the stamp's hash and the section's text come from the same pinned version (D213).
       const pinned = pinnedInstructions(this.instructionsEnv(), paths.instructions);
       const runGen = txns.tx("admit", (db) => {
-        const id = res.identity;
-        db.prepare(
-          `UPDATE thread_runs SET pid = ?, pgid = ?, pid_start = ?, os_boot_id = ?, containment = ?, proc_status = 'alive'
-         WHERE id = ?`,
-        ).run(id.leaderPid, id.pgid, id.leaderStart, id.osBootId, id.containment, a.runId);
         const g = getThread(db, a.threadId)?.run_gen ?? 0;
         writeRunStamp(db, clock, {
           runId: a.runId,
@@ -449,30 +451,48 @@ export class ThreadActor {
     if (res === undefined) return;
     const { txns, clock, host, config } = this.d;
     const detail = this.setupError ?? "projectd stopping during setup";
-    txns.tx("admit", (db) => {
-      const id = res.identity;
-      db.prepare(
-        `UPDATE thread_runs SET pid = ?, pgid = ?, pid_start = ?, os_boot_id = ?, containment = ?,
-        proc_status = 'alive' WHERE id = ?`,
-      ).run(id.leaderPid, id.pgid, id.leaderStart, id.osBootId, id.containment, this.runId);
-      const state = (
-        db.prepare("SELECT run_state FROM thread_runs WHERE id = ?").get(this.runId) as { run_state: string }
-      ).run_state;
-      if (state !== "ending") {
-        claimAction(db, clock, this.runId, "kill", "setup_failed");
-        setRunState(db, clock, this.runId, null, "ending", "kill:setup_failed");
-        if (!this.cancelRequested) {
-          this.faultSet(db, "config", `launch setup: ${detail}`);
-          transitionThread(db, clock, {
-            threadId: this.threadId,
-            row: "T4",
-            to: "ready",
-            cause: "config",
-            readyAt: this.probeAt(),
-          });
+    let intentError: unknown;
+    let alreadyEnded = false;
+    try {
+      txns.tx("admit", (db) => {
+        const state = (
+          db.prepare("SELECT run_state FROM thread_runs WHERE id = ?").get(this.runId) as { run_state: string }
+        ).run_state;
+        if (state === "ended") {
+          alreadyEnded = true;
+          return;
         }
-      }
-    });
+        const id = res.identity;
+        db.prepare(
+          `UPDATE thread_runs SET pid = ?, pgid = ?, pid_start = ?, os_boot_id = ?, containment = ?,
+        proc_status = 'alive' WHERE id = ?`,
+        ).run(id.leaderPid, id.pgid, id.leaderStart, id.osBootId, id.containment, this.runId);
+        if (state !== "ending") {
+          claimAction(db, clock, this.runId, "kill", "setup_failed");
+          setRunState(db, clock, this.runId, null, "ending", "kill:setup_failed");
+          if (!this.cancelRequested) {
+            this.faultSet(db, "config", `launch setup: ${detail}`);
+            transitionThread(db, clock, {
+              threadId: this.threadId,
+              row: "T4",
+              to: "ready",
+              cause: "config",
+              readyAt: this.probeAt(),
+            });
+          }
+        }
+      });
+    } catch (err) {
+      // Even a failed store must not leave a live child behind. Keep the handle for reconciliation on a later tick.
+      intentError = err;
+    }
+    if (alreadyEnded) {
+      this.spawned = undefined;
+      this.child = undefined;
+      this.phase = "ended";
+      this.d.onReaped();
+      return;
+    }
     if (this.child !== undefined) {
       this.child.owned = true;
       this.child.handshake.abort();
@@ -483,6 +503,7 @@ export class ThreadActor {
     const reap = await host.reap(res.identity, reapable(shells, killed.shells), {
       timeoutMs: config.durationMs("stop.reap_confirm"),
     });
+    if (intentError !== undefined) throw intentError;
     txns.txn2("reap", (db) => {
       db.prepare(
         "UPDATE thread_runs SET proc_status = ?, end_cause = ?, ended_at = ?, pending_action = NULL WHERE id = ?",
@@ -491,6 +512,11 @@ export class ThreadActor {
         postOperator(this.postCtx(db), { kind: "notice", text: `t${this.a.seq}: ${text}` });
       }
       if (reap.confirmed) setRunState(db, clock, this.runId, "ending", "ended", "int.reaped");
+      else
+        postOperator(this.postCtx(db), {
+          kind: "notice",
+          text: `t${this.a.seq}: process group ${res.identity.pgid} survived SIGKILL; its slot stays held.`,
+        });
     });
     this.spawned = undefined;
     this.child = undefined;
