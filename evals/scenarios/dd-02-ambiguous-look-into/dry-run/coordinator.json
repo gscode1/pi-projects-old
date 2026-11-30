@@ -13,7 +13,6 @@
           "name": "reply",
           "id": "c-ask",
           "args": {
-            "event_ids": "$delivered",
             "text": "Which notes file do you mean, and what should I find out about it?",
             "kind": "question"
           }

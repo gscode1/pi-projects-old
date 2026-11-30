@@ -55,25 +55,23 @@ interface Harness {
   pc: PiChild;
   reqs: (ChildRequest & { at: number })[];
   frames: { m: string; p: Payload }[];
-  /** What the next ack-taking result reports as still unacked. */
-  unacked: string[];
 }
 
 /** Spawns, answers role tools like projectd would on success, records child frames, runs the handshake. */
 async function start(role: Role, script: Script, extra: Omit<SpawnPiOptions, "script"> = {}): Promise<Harness> {
   const pc = await spawnPi({ script, ...(role === "coordinator" ? {} : { thread: role }), ...extra });
-  const h: Harness = { pc, reqs: [], frames: [], unacked: [] };
+  const h: Harness = { pc, reqs: [], frames: [] };
   pc.channel.onEvent((m, p) => h.frames.push({ m, p }));
   pc.channel.setRequestHandler((req) => {
     h.reqs.push({ ...req, at: realClock.monotonicMs() });
-    const rest = { unacked: h.unacked, replayed: false };
+    const rest = { replayed: false };
     switch (req.m) {
       case "report":
         return { ok: true, r: { report_id: ULID("R"), accepted: true, replayed: false } };
       case "reply":
         return { ok: true, r: { message_id: ULID("M"), ...rest } };
       case "no_reply_needed":
-        return { ok: true, r: { acked: [], ...rest } };
+        return { ok: true, r: { ...rest } };
       case "thread_send":
         return { ok: true, r: { event_id: ULID("S"), thread_state: "running", ...rest } };
       default:
@@ -138,23 +136,11 @@ const toolEnds = (ev: BackendEvent[]) =>
 describe("S21: raw args reach projectd with the terminal tool's req (D81)", () => {
   const RUNS = 10;
 
-  it('coordinator reply: raw outcome `item: "1"` beside the coerced 1, 10/10', { timeout: 60_000 }, async () => {
+  it('coordinator reply: raw `thread_ids: "t1"` beside the coerced ["t1"], 10/10', { timeout: 60_000 }, async () => {
     const E = ULID("A");
     const steps: Step[] = [];
     for (let i = 0; i < RUNS; i++) {
-      steps.push(
-        terminal(
-          "reply",
-          {
-            event_ids: [E],
-            text: "s21",
-            kind: "outcome",
-            refs: { thread_ids: ["t1"] },
-            outcomes: [{ item: "1", state: "done", note: "s21" }],
-          },
-          `dr${i}`,
-        ),
-      );
+      steps.push(terminal("reply", { text: "s21", kind: "outcome", refs: { thread_ids: "t1" } }, `dr${i}`));
     }
     const h = await start("coordinator", { steps });
     let rawFirst = 0;
@@ -163,9 +149,9 @@ describe("S21: raw args reach projectd with the terminal tool's req (D81)", () =
       const req = h.reqs.find((r) => r.p["tool_call_id"] === `dr${i}`);
       expect(req?.m).toBe("reply");
       const raw = sessionToolArgs(h.pc, "coordinator", `dr${i}`);
-      expect(raw).toMatchObject({ outcomes: [{ item: "1" }] });
+      expect(raw).toMatchObject({ refs: { thread_ids: "t1" } });
       expect(req?.p["raw_args"]).toEqual(raw);
-      expect(req?.p["args"]).toMatchObject({ outcomes: [{ item: 1 }] });
+      expect(req?.p["args"]).toMatchObject({ refs: { thread_ids: ["t1"] } });
       // Arrival order of pi's stdout `message_end` vs the fd-3 req; recorded, not required (the fallback is taken).
       const me = h.pc.events.filter((x) => x.e.type === "message_end")[i];
       if (me !== undefined && req !== undefined && me.at <= req.at) rawFirst++;
@@ -248,10 +234,7 @@ describe("S3: terminating batch (D21, D81)", () => {
   it("[reply, no_reply_needed]: both coordinator terminals run and the run ends", { timeout: 60_000 }, async () => {
     const [E1, E2] = [ULID("A"), ULID("B")];
     const steps = Array.from({ length: RUNS }, (_, i) =>
-      batch([
-        terminal("reply", { event_ids: [E1], text: "hi", kind: "ack" }, `rp${i}`),
-        terminal("no_reply_needed", { event_ids: [E2], reason: "noise" }, `nr${i}`),
-      ]),
+      batch([terminal("reply", { text: "hi", kind: "ack" }, `rp${i}`), terminal("no_reply_needed", {}, `nr${i}`)]),
     );
     const h = await start("coordinator", { steps: [...steps, text("not reached")] });
     for (let i = 0; i < RUNS; i++) {
@@ -345,64 +328,47 @@ describe("S2: the nudge (D1) fires iff the run is unfinished, once per run", () 
     expect(session).not.toContain("spare");
   });
 
-  it("coordinator: iff delivered ids (digest members included) are unacked", { timeout: 60_000 }, async () => {
-    const [OP, DG, M1, M2, T1, T2, M3] = ["A", "B", "C", "D", "E", "F", "G"].map(ULID) as [
-      string,
-      string,
-      string,
-      string,
-      string,
-      string,
-      string,
-    ];
-    const h = await start("coordinator", {
-      steps: [
-        // Run 1: all unacked → nudge → reply acks all.
-        text("thinking"),
-        terminal("reply", { event_ids: [OP, DG, M1, M2], text: "ok", kind: "ack" }, "rp1"),
-        // Run 2: a non-terminal ack-taking tool acks everything → no nudge.
-        tool("thread_send", { thread_id: "t1", text: "go on", event_ids: [T1] }, "ts2"),
-        text("done 2"),
-        // Run 3: a digest member stays unacked → nudge once, ignored.
-        tool("thread_send", { thread_id: "t1", text: "go on", event_ids: [T2] }, "ts3"),
-        text("done 3"),
-        text("ignored nudge"),
-        // Run 4: nothing delivered → no nudge.
-        text("idle"),
-        text("spare"),
-      ],
-    });
-    h.unacked = [];
-    let ev = await runOnce(h, [
-      { event_id: OP, origin: "operator" },
-      { event_id: DG, origin: "digest" },
-      { event_id: M1, origin: "thread" },
-      { event_id: M2, origin: "thread" },
-    ]);
-    expect(modelCalls(ev)).toBe(2);
-    expect(labels(h, "nudge_fired")).toHaveLength(1);
-    const nudge = sessionText(h.pc, "coordinator");
-    for (const id of [OP, DG, M1, M2]) expect(nudge).toContain(id);
-    expect(nudge).toContain(`${OP} (operator)`);
+  it(
+    "coordinator: iff the run delivered events and no visible action was accepted (D303)",
+    { timeout: 60_000 },
+    async () => {
+      const [OP, DG, M1, T1] = ["A", "B", "C", "E"].map(ULID) as [string, string, string, string];
+      const h = await start("coordinator", {
+        steps: [
+          // Run 1: no visible action → nudge naming the operator id → reply.
+          text("thinking"),
+          terminal("reply", { text: "ok", kind: "ack" }, "rp1"),
+          // Run 2: a non-terminal tool does not end the run → nudge once, ignored.
+          tool("thread_send", { thread_id: "t1", text: "go on" }, "ts2"),
+          text("done 2"),
+          text("ignored nudge"),
+          // Run 3: nothing delivered → no nudge.
+          text("idle"),
+          text("spare"),
+        ],
+      });
+      let ev = await runOnce(h, [
+        { event_id: OP, origin: "operator" },
+        { event_id: DG, origin: "digest" },
+        { event_id: M1, origin: "thread" },
+      ]);
+      expect(modelCalls(ev)).toBe(2);
+      expect(labels(h, "nudge_fired")).toHaveLength(1);
+      const nudge = sessionText(h.pc, "coordinator");
+      expect(nudge).toContain(OP);
+      expect(nudge).toContain("end it with reply");
 
-    h.unacked = [];
-    ev = await runOnce(h, [{ event_id: T1, origin: "thread" }]);
-    expect(modelCalls(ev)).toBe(2);
-    expect(labels(h, "nudge_fired")).toHaveLength(1);
+      ev = await runOnce(h, [{ event_id: T1, origin: "thread" }]);
+      expect(modelCalls(ev)).toBe(3);
+      expect(labels(h, "nudge_fired")).toHaveLength(2);
+      expect(sessionText(h.pc, "coordinator")).toContain("reply or no_reply_needed");
 
-    h.unacked = [M3];
-    ev = await runOnce(h, [
-      { event_id: T2, origin: "thread" },
-      { event_id: M3, origin: "thread" },
-    ]);
-    expect(modelCalls(ev)).toBe(3);
-    expect(labels(h, "nudge_fired")).toHaveLength(2);
-
-    ev = await runOnce(h, []);
-    expect(modelCalls(ev)).toBe(1);
-    expect(labels(h, "nudge_fired")).toHaveLength(2);
-    expect(sessionText(h.pc, "coordinator")).not.toContain("spare");
-  });
+      ev = await runOnce(h, []);
+      expect(modelCalls(ev)).toBe(1);
+      expect(labels(h, "nudge_fired")).toHaveLength(2);
+      expect(sessionText(h.pc, "coordinator")).not.toContain("spare");
+    },
+  );
 });
 
 describe("S13: coordinator compaction cancel (D14)", () => {

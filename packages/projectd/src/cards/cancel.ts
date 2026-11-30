@@ -6,7 +6,7 @@ import { addHint } from "../inbox/digest.ts";
 import type { Db } from "../store/db.ts";
 import { LIVE_STATES, TERMINAL_STATES } from "../thread/machine.ts";
 import { getThread, transitionThread } from "../thread/state.ts";
-import { type CardEnv, digestLimits, inboxCtx } from "./env.ts";
+import { type CardEnv, inboxCtx } from "./env.ts";
 
 /** Transaction body: open cards of the thread → `cancelled`; returns their ids. Part of every T24. */
 export function cancelThreadCards(db: Db, now: number, threadId: string): string[] {
@@ -41,14 +41,10 @@ export function cancelThreadByCard(env: CardEnv, db: Db, threadId: string, decis
     threadId,
   );
   env.onTerminal?.(db, threadId);
-  addHint(
-    inboxCtx(env, db),
-    {
-      origin: "projectd",
-      threadId,
-      text: `t${t.seq} was cancelled by the operator (card ${decisionId}).`,
-      data: { decision_id: decisionId },
-    },
-    digestLimits(env),
-  );
+  addHint(inboxCtx(env, db), {
+    origin: "projectd",
+    threadId,
+    text: `t${t.seq} was cancelled by the operator (card ${decisionId}).`,
+    data: { decision_id: decisionId },
+  });
 }

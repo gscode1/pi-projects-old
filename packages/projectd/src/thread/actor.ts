@@ -52,7 +52,7 @@ import { reapable, settleShellRows } from "../restart/shell-rows.ts";
 import { FREE_RESUME_RUNGS, madeProgress, resumeIsFree, resumeWaitMs } from "../restart/waits.ts";
 import type { Operations } from "../ops/operations.ts";
 import type { IdGen } from "../ids.ts";
-import { addHint, type DigestLimits } from "../inbox/digest.ts";
+import { addHint } from "../inbox/digest.ts";
 import { commitDispatch, type CommittedDispatch, type DispatchMode, selectThreadEvents } from "../inbox/dispatch.ts";
 import { enqueueEvent, type InboxContext } from "../inbox/events.ts";
 import { postOperator } from "../inbox/posts.ts";
@@ -851,7 +851,6 @@ export class ThreadActor {
       progress: madeProgress(run),
       lastStop: run.lastStop,
       deadAfterAttempts: this.d.config.number("events.dead_after_attempts"),
-      digest: this.digestLimits(),
       seq: this.a.seq,
     });
   }
@@ -1075,17 +1074,13 @@ export class ThreadActor {
         detail: { extension_ms: ms },
       });
       // The coordinator learns of it at once (01 §5.3 `deadline_extended`) and the catch-up summary carries it on.
-      addHint(
-        this.ctx(db),
-        {
-          origin: "projectd",
-          threadId: this.threadId,
-          text: `t${this.a.seq} reached its deadline: extended in place by ${Math.round(ms / MIN_MS)} min (the one automatic extension).`,
-          flush: "deadline_extended",
-          data: { extension_ms: ms },
-        },
-        this.digestLimits(),
-      );
+      addHint(this.ctx(db), {
+        origin: "projectd",
+        threadId: this.threadId,
+        text: `t${this.a.seq} reached its deadline: extended in place by ${Math.round(ms / MIN_MS)} min (the one automatic extension).`,
+        flush: "deadline_extended",
+        data: { extension_ms: ms },
+      });
     });
   }
 
@@ -1578,13 +1573,6 @@ export class ThreadActor {
       cause,
       deadAfterAttempts: this.d.config.number("events.dead_after_attempts"),
     });
-  }
-
-  private digestLimits(): DigestLimits {
-    return {
-      windowMs: this.d.config.durationMs("digest.window"),
-      maxHints: this.d.config.number("digest.max_hints"),
-    };
   }
 
   private limitsSnapshot(): Record<string, string | number> {

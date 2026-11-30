@@ -140,7 +140,7 @@ describe("pp stats", () => {
         },
       },
       "M-DEAD": { dead: 0, per_100_runs: null },
-      "M-RC2": { terminal_reject: 0, e_stale_run: 0, e_not_delivered: 0, e_needs_reply: 0, per_100_runs: null },
+      "M-RC2": { terminal_reject: 0, e_stale_run: 0, e_needs_reply: 0, per_100_runs: null },
       "M-COST": {
         usd: 0,
         input_tokens: 0,

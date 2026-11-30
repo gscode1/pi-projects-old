@@ -17,8 +17,7 @@ import type { CreateIntent } from "../src/workspace/types.ts";
 import { type CoordHarness, type HarnessStore, startCoordinator } from "./coord-harness.ts";
 import { tempDir } from "./helpers.ts";
 
-const reply = (id: string): Step =>
-  terminal("reply", { event_ids: "$delivered", text: `done ${id}`, kind: "info" }, id);
+const reply = (id: string): Step => terminal("reply", { text: `done ${id}`, kind: "info" }, id);
 
 class HeldProvider extends FakeWorkspaceProvider {
   private release!: () => void;

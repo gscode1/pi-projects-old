@@ -1,7 +1,8 @@
-// A thread's obligations (01 §0, §1.4-§1.5): tickets (`ask_coordinator`), timers (`wake_me`) and blocking cards
-// (`decisions` with its `thread_id`, D10). Status `open → satisfied → delivered`, or `expired`/`cancelled`. A ticket
-// or timer is `delivered` once the run that received its answer event ended with an accepted report (the answer
-// event is then acked, D61); until then a redelivery may still carry it. Transaction-body helpers.
+// A thread's obligations (01 §0, §1.4-§1.5): its pending question (a ticket, `ask_coordinator`, D305), timers
+// (`wake_me`) and blocking cards (`decisions` with its `thread_id`, D10). Status `open → satisfied → delivered`, or
+// `expired`/`cancelled`. A ticket or timer is `delivered` once the run that received its answer event ended with an
+// accepted report (the answer event is then acked, D61); until then a redelivery may still carry it.
+// Transaction-body helpers.
 
 import { cancelThreadCards } from "../../cards/cancel.ts";
 import type { Db } from "../../store/db.ts";
@@ -25,9 +26,12 @@ export function obligationCounts(db: Db, threadId: string): ObligationCounts {
   };
 }
 
-/** `report(waiting)` is accepted only with ≥ 1 obligation `open` or `satisfied` (01 §1.4, `E_NO_OBLIGATION`). */
+/**
+ * `report(waiting)` is accepted only with a timer `open` or `satisfied`, or an open card (01 §1.4, `E_NO_OBLIGATION`).
+ * Waiting for the coordinator is `ask_coordinator`, not a report (D305).
+ */
 export function hasLiveObligation(c: ObligationCounts): boolean {
-  return c.openTickets + c.satisfiedTickets + c.openTimers + c.satisfiedTimers + c.openCards > 0;
+  return c.openTimers + c.satisfiedTimers + c.openCards > 0;
 }
 
 /**

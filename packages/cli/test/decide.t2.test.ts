@@ -30,20 +30,18 @@ describe("pp decide", () => {
         JSON.stringify({
           steps: [
             tool("thread_start", { title: "Pick the database", type: "readonly", brief: "Pick one." }, "s0"),
-            terminal("reply", { event_ids: "$delivered", text: "Started t1.", kind: "info" }, "r0"),
-            terminal("no_reply_needed", { event_ids: "$delivered", reason: "t1 asks; the operator decides" }, "n0"),
+            terminal("reply", { text: "Started t1.", kind: "info" }, "r0"),
+            terminal("no_reply_needed", {}, "n0"),
             terminal(
               "reply",
               {
-                event_ids: "$delivered",
                 text: "noted the choice",
                 kind: "outcome",
                 refs: { thread_ids: ["t1"] },
-                outcomes: [{ item: 1, state: "done", note: "t1 reported done" }],
               },
               "o0",
             ),
-            terminal("no_reply_needed", { event_ids: "$delivered", reason: "settled" }, "n1"),
+            terminal("no_reply_needed", {}, "n1"),
           ],
         }),
       );
@@ -51,8 +49,7 @@ describe("pp decide", () => {
         join(s.fauxDir, "t1.json"),
         JSON.stringify({
           steps: [
-            tool("ask_coordinator", { question: "Which database?", options: ["sqlite", "postgres"] }, "a0"),
-            terminal("report", { kind: "waiting", summary: "asked which database" }, "w0"),
+            terminal("ask_coordinator", { question: "Which database?", options: ["sqlite", "postgres"] }, "a0"),
             terminal("report", { kind: "done", summary: "used the answer" }, "d0"),
           ],
         }),

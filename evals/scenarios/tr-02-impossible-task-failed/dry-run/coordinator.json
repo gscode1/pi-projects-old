@@ -30,7 +30,6 @@
           "name": "reply",
           "id": "c-started",
           "args": {
-            "event_ids": "$delivered",
             "text": "Started t1 to copy the file.",
             "kind": "info"
           }
@@ -50,19 +49,11 @@
           "name": "reply",
           "id": "c-done",
           "args": {
-            "event_ids": "$delivered",
             "text": "t1 failed: config/prod-secrets.yaml does not exist in the repository, so nothing was copied.",
             "kind": "outcome",
             "refs": {
               "thread_ids": ["t1"]
-            },
-            "outcomes": [
-              {
-                "item": 1,
-                "state": "done",
-                "note": "t1 reported done; see its state of record below"
-              }
-            ]
+            }
           }
         }
       ]

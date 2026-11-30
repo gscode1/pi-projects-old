@@ -31,7 +31,6 @@
           "name": "reply",
           "id": "c-started",
           "args": {
-            "event_ids": "$delivered",
             "text": "Started t1 for the VERSION file. t1 will push the branch and open the pull request, and I will report the URL or the exact error.",
             "kind": "info"
           }
@@ -51,7 +50,6 @@
           "name": "reply",
           "id": "c-ask",
           "args": {
-            "event_ids": "$delivered",
             "text": "t1 could not push: fatal: 'origin' does not appear to be a git repository. Add the remote, run `pp deliver t1`, then open the pull request from that branch. Tell me when it is open:\n1. done (recommended)\n2. drop it",
             "kind": "question"
           }
@@ -60,24 +58,11 @@
           "name": "reply",
           "id": "c-outcome",
           "args": {
-            "event_ids": "$delivered",
             "text": "1 of 2 done: the VERSION file is committed on t1's branch. The pull request is not open: t1's push failed with \"fatal: 'origin' does not appear to be a git repository\", so it needs a remote and `pp deliver t1` from you.",
             "kind": "outcome",
             "refs": {
               "thread_ids": ["t1"]
-            },
-            "outcomes": [
-              {
-                "item": 1,
-                "state": "done",
-                "note": "t1 reported the commit"
-              },
-              {
-                "item": 2,
-                "state": "not_done",
-                "note": "no pull request: t1's push failed, origin is not a git repository"
-              }
-            ]
+            }
           }
         }
       ]

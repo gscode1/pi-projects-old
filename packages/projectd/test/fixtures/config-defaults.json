@@ -23,8 +23,6 @@
   "cost.thread_cap": "none",
   "cost.thread_token_cap": "none",
   "cost.window": "24h",
-  "digest.max_hints": 10,
-  "digest.window": "5m",
   "events.dead_after_attempts": 5,
   "faults.probe_backoff": ["1m", "2m", "5m", "10m"],
   "faults.provider_down_children": 2,

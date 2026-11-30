@@ -31,7 +31,6 @@
           "name": "reply",
           "id": "c-started",
           "args": {
-            "event_ids": "$delivered",
             "text": "Started t1 on the write-up.",
             "kind": "info"
           }
@@ -51,7 +50,6 @@
           "name": "thread_start",
           "id": "c-follow",
           "args": {
-            "event_ids": "$delivered",
             "title": "Save report.md",
             "type": "readonly",
             "follows": "t1",
@@ -67,19 +65,11 @@
           "name": "reply",
           "id": "c-gap",
           "args": {
-            "event_ids": "$delivered",
             "text": "0 of 1 done: t1 saved summary.md but not report.md. t2 is writing report.md.",
             "kind": "outcome",
             "refs": {
               "thread_ids": ["t1"]
-            },
-            "outcomes": [
-              {
-                "item": 1,
-                "state": "not_done",
-                "note": "only summary.md was saved"
-              }
-            ]
+            }
           }
         }
       ]
@@ -97,19 +87,11 @@
           "name": "reply",
           "id": "c-final",
           "args": {
-            "event_ids": "$delivered",
             "text": "1 of 1 done: report.md is saved by t2.",
             "kind": "outcome",
             "refs": {
               "thread_ids": ["t2"]
-            },
-            "outcomes": [
-              {
-                "item": 1,
-                "state": "done",
-                "note": "t2 saved report.md (see its state of record)"
-              }
-            ]
+            }
           }
         }
       ]

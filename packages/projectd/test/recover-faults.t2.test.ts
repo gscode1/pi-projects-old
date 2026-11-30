@@ -23,7 +23,7 @@ import { tempDir } from "./helpers.ts";
 import { trials } from "./fs-trials.ts";
 import { alive, rows, sleep, startProjectd, until } from "./daemon-t2.ts";
 
-const REPLY = terminal("reply", { event_ids: "$delivered", text: "all done", kind: "info" }, "r0");
+const REPLY = terminal("reply", { text: "all done", kind: "info" }, "r0");
 const DONE = terminal("report", { kind: "done", summary: "finished" }, "d1");
 const FAST = '[clock]\ntick = "500ms"\n';
 

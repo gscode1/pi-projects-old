@@ -46,11 +46,7 @@ export function threadWorkspaceHooks(d: ThreadWorkspaceHookDeps): WorkspaceHooks
       transitionThread(db, d.clock, { threadId, row: "T30", to: "failed", cause: "worktree" });
       const text = `t${t.seq} could not start: worktree: ${error.slice(0, 300)}`;
       postOperator(ctx(db), { kind: "notice", text });
-      addHint(
-        ctx(db),
-        { origin: "projectd", threadId, text, flush: "failed" },
-        { windowMs: d.config.durationMs("digest.window"), maxHints: d.config.number("digest.max_hints") },
-      );
+      addHint(ctx(db), { origin: "projectd", threadId, text, flush: "failed" });
     },
     retentionClose(db, threadId) {
       const t = getThread(db, threadId);

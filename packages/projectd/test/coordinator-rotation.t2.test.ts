@@ -11,7 +11,7 @@ import { type CoordHarness, startCoordinator } from "./coord-harness.ts";
 
 /** No scripted usage: pp-faux's core then reports input tokens proportional to the context (chars / 4). */
 const reply = (id: string, pad = 0): Step =>
-  terminal("reply", { event_ids: "$delivered", text: `answer ${id} ${"x".repeat(pad)}`, kind: "info" }, id);
+  terminal("reply", { text: `answer ${id} ${"x".repeat(pad)}`, kind: "info" }, id);
 
 const runs = (h: CoordHarness) =>
   h.db

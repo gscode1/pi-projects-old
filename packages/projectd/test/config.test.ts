@@ -64,11 +64,11 @@ describe("config (04 §6)", () => {
     const globalFile = join(dir, "global.toml");
     const projectFile = join(dir, "project.toml");
     writeFileSync(globalFile, `[threads]\nmax_running = 3\nstarts_per_24h = 10\n[log]\nlevel = "warn"\n`);
-    writeFileSync(projectFile, `[threads]\nmax_running = 4\n[digest]\nwindow = "1m"\n`);
+    writeFileSync(projectFile, `[threads]\nmax_running = 4\n[waits]\ncoordinator_expiry = "1m"\n`);
     const cfg = loadConfig({
       globalFile,
       projectFile,
-      settings: settingsOf({ ...MODELS, "digest.window": "2m" }),
+      settings: settingsOf({ ...MODELS, "waits.coordinator_expiry": "2m" }),
       env: { PP_LOG_LEVEL: "error", PP_OTHER: "ignored" },
       flags: { "log.level": "debug" },
       prices: PRICED,
@@ -76,8 +76,8 @@ describe("config (04 §6)", () => {
     expect(cfg.number("threads.max_running")).toBe(4);
     expect(cfg.sourceOf("threads.max_running")).toBe("project");
     expect(cfg.number("threads.starts_per_24h")).toBe(10);
-    expect(cfg.string("digest.window")).toBe("2m");
-    expect(cfg.durationMs("digest.window")).toBe(120_000);
+    expect(cfg.string("waits.coordinator_expiry")).toBe("2m");
+    expect(cfg.durationMs("waits.coordinator_expiry")).toBe(120_000);
     expect(cfg.string("log.level")).toBe("debug");
     expect(cfg.sourceOf("log.level")).toBe("flag");
     expect(cfg.number("events.dead_after_attempts")).toBe(5);

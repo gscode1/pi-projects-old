@@ -24,7 +24,6 @@ function snapshot() {
         description: t.description,
         roles: [...t.roles],
         terminal: t.terminal,
-        acks: t.acks,
         parameters: json(t.args),
         result: json(t.result),
       };

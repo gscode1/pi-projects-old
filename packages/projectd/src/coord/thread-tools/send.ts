@@ -1,37 +1,20 @@
 // `thread_send` (01 T17, T20, T21, T21b, T28, T29, §1.5; 02 §7.1 "DB tool call + T-satisfy"): one transaction puts a
-// `thread_message` event in the thread's inbox and, with `ticket_id`, satisfies that open ticket with it. A waiting
-// thread wakes (`waiting_coordinator` T17, `waiting_timer` T21); a queued, ready, running or stalled thread gets it at
-// its next dispatch (T21b); a `waiting_operator` thread holds it until the card is answered, except for a late answer
-// to a ticket a projectd card escalated (T20), and refuses it while a deadline or cost card decides (T29). A terminal
-// thread refuses it: changes after the end are a new thread (T28, D11).
+// `thread_message` event in the thread's inbox, and it answers the thread's pending question: every open ticket is
+// satisfied with it (D305). A waiting thread wakes (`waiting_coordinator` T17, `waiting_timer` T21); a queued, ready,
+// running or stalled thread gets it at its next dispatch (T21b); a `waiting_operator` thread holds it until the card
+// is answered, except for a late answer to a question a projectd card escalated (T20), and refuses it while a
+// deadline or cost card decides (T29). A terminal thread refuses it: changes after the end are a new thread (T28, D11).
 
 import { PpError, type ToolArgs } from "@pp/protocol";
 import { escalationCard, resolveByCoordinator } from "../../cards/thread-tools.ts";
 import { enqueueEvent } from "../../inbox/events.ts";
-import type { Db } from "../../store/db.ts";
 import { TERMINAL_STATES, type ThreadState, type TransitionId } from "../../thread/machine.ts";
 import { getThread, type ThreadRow, transitionThread } from "../../thread/state.ts";
 import type { ToolRun } from "../tools.ts";
-import { ack, ackAgain, checkAcks, inboxCtx, opCall, type ThreadToolsEnv } from "./env.ts";
+import { inboxCtx, opCall, type ThreadToolsEnv } from "./env.ts";
 
 /** `waiting_operator` causes whose card alone resolves the wait (01 §1.6, P5). */
 const LIMIT_CAUSES = ["deadline", "thread_cost"];
-
-interface Ticket {
-  id: string;
-  status: string;
-  decision_id: string | null;
-}
-
-function ticketOf(db: Db, t: ThreadRow, ticketId: string): Ticket {
-  const ticket = db
-    .prepare("SELECT id, status, decision_id FROM tickets WHERE id = ? AND thread_id = ?")
-    .get(ticketId, t.id) as Ticket | undefined;
-  if (ticket?.status !== "open") {
-    throw new PpError("E_NO_TICKET", `${ticketId} is not an open ticket of t${t.seq}`, { ticket_id: ticketId });
-  }
-  return ticket;
-}
 
 export function threadSendHandler(env: ThreadToolsEnv) {
   return (raw: Readonly<Record<string, unknown>>, run: ToolRun): unknown => {
@@ -39,7 +22,6 @@ export function threadSendHandler(env: ThreadToolsEnv) {
     return env.txns.tx("tool_call", (db) => {
       const ctx = inboxCtx(env, db);
       const r = env.ops.runDb(db, opCall("thread_send", raw, run), (opId) => {
-        checkAcks(db, run, "thread_send", args.event_ids);
         const t = getThread(db, args.thread_id);
         if (t === undefined) throw new PpError("E_NOT_FOUND", `no thread ${args.thread_id}`);
         if (TERMINAL_STATES.includes(t.state)) {
@@ -60,30 +42,29 @@ export function threadSendHandler(env: ThreadToolsEnv) {
             },
           );
         }
-        const ticket = args.ticket_id === undefined ? undefined : ticketOf(db, t, args.ticket_id);
+        const open = db
+          .prepare("SELECT decision_id FROM tickets WHERE thread_id = ? AND status = 'open' ORDER BY created_at, id")
+          .all(t.id) as { decision_id: string | null }[];
         const card =
-          ticket === undefined || t.state !== "waiting_operator" ? undefined : escalationCard(db, ticket.decision_id);
+          t.state !== "waiting_operator"
+            ? undefined
+            : open.map((k) => escalationCard(db, k.decision_id)).find((c) => c !== undefined);
         const eventId = enqueueEvent(ctx, {
           kind: "thread_message",
           target: `t${t.seq}`,
-          payload: { text: args.text, ...(ticket === undefined ? {} : { ticket_id: ticket.id }) },
+          payload: { text: args.text },
         });
-        if (ticket !== undefined) {
-          // T-satisfy (01 §1.5): the obligation and its answer commit together.
-          db.prepare("UPDATE tickets SET status = 'satisfied', answer_event_id = ? WHERE id = ?").run(
-            eventId,
-            ticket.id,
-          );
-        }
+        // T-satisfy (01 §1.5): the pending question and its answer commit together.
+        db.prepare(
+          "UPDATE tickets SET status = 'satisfied', answer_event_id = ? WHERE thread_id = ? AND status = 'open'",
+        ).run(eventId, t.id);
         // T20: the card core resolves the escalation card (CAS); a card answered meanwhile holds the event (T19 won).
         const answersCard = card !== undefined && resolveByCoordinator(ctx, card, { threadId: t.id, seq: t.seq, opId });
         const next = wake(t, answersCard);
         if (next !== undefined) transitionThread(db, env.clock, { threadId: t.id, row: next.row, to: next.to });
-        const unacked = ack(ctx, run, "thread_send", args.event_ids, opId);
-        return { event_id: eventId, thread_state: next?.to ?? t.state, unacked };
+        return { event_id: eventId, thread_state: next?.to ?? t.state };
       });
-      if (!r.replayed) return { ...r.result, replayed: false };
-      return { ...r.result, unacked: ackAgain(ctx, run, "thread_send", args.event_ids, r.opId), replayed: true };
+      return { ...r.result, replayed: r.replayed };
     });
   };
 }

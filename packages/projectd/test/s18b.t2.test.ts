@@ -88,7 +88,7 @@ describe.skipIf(!ON)("S18b: coordinator + one long-lived thread at a long contex
     project.writeScript("coordinator", {
       model: { contextWindow: COORDINATOR_WINDOW },
       steps: Array.from({ length: messages }, (_, i) =>
-        terminal("reply", { event_ids: "$delivered", text: `ok ${i} ${"y".repeat(3500)}`, kind: "info" }, `r${i}`),
+        terminal("reply", { text: `ok ${i} ${"y".repeat(3500)}`, kind: "info" }, `r${i}`),
       ),
     });
 

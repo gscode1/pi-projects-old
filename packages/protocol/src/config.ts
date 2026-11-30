@@ -85,6 +85,11 @@ export const REMOVED_KEYS: Readonly<Record<string, { decision: string; why: stri
   "cost.operator_reserve_tokens": { decision: "D294", why: "there is no operator reserve" },
   "cost.warn_pct": { decision: "D294", why: "there is no early warning; the one post is at the cap" },
   "cost.exit_pct": { decision: "D294", why: "capped ends as soon as use is under the cap" },
+  "digest.window": {
+    decision: "D306",
+    why: "hints have no timer: a flush trigger wakes the coordinator, others ride along with its next dispatch",
+  },
+  "digest.max_hints": { decision: "D306", why: "hints have no count limit; they ride along with the next dispatch" },
 };
 
 export const CONFIG_KEYS: Readonly<Record<string, ConfigKey>> = {
@@ -150,8 +155,6 @@ export const CONFIG_KEYS: Readonly<Record<string, ConfigKey>> = {
   "waits.reminders": key(Durations, ["1h", "4h", "24h"], "live"),
   "waits.timer_max": key(Duration, "24h", "live"),
   "waits.queued_reminder": key(Duration, "1h", "live"),
-  "digest.window": key(Duration, "5m", "live"),
-  "digest.max_hints": key(Count(1), 10, "live"),
   "catch_up.silence": key(Duration, "1h", "live"),
   "events.dead_after_attempts": key(Count(1), 5, "live"),
   "faults.provider_down_children": key(Count(1), 2, "live"),

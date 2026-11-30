@@ -1,6 +1,6 @@
 // The coordinator prompt write (01 §4 "Delivered-id state in the child", 04 §2): every stdin prompt to a coordinator
-// is preceded by `evt run_start{run_gen, delivered}` on its agent stream, so the package knows which delivered ids
-// are unacked (the nudge, M3-3). This is the only way projectd prompts a coordinator: the dispatcher (M3-6/M3-7) calls
+// is preceded by `evt run_start{run_gen, delivered}` on its agent stream, so the package knows what this run
+// delivered (the nudge, M3-3). This is the only way projectd prompts a coordinator: the dispatcher (M3-6/M3-7) calls
 // it for K3 dispatches and K4b re-prompts alike.
 
 import type { RunStartPayload } from "@pp/protocol";

@@ -46,7 +46,6 @@ export interface StatsView {
   "M-RC2": {
     terminal_reject: number;
     e_stale_run: number;
-    e_not_delivered: number;
     e_needs_reply: number;
     per_100_runs: number | null;
   };
@@ -193,7 +192,6 @@ export function computeStats(db: Database.Database, since: number, until: number
       ...w,
     );
   const stale = failedOps("E_STALE_RUN");
-  const notDelivered = failedOps("E_NOT_DELIVERED");
   const needsReply = failedOps("E_NEEDS_REPLY");
 
   const dead = num(`SELECT count(*) FROM events WHERE status = 'dead' AND created_at >= ? AND created_at < ?`, ...w);
@@ -241,9 +239,8 @@ export function computeStats(db: Database.Database, since: number, until: number
     "M-RC2": {
       terminal_reject: rejects,
       e_stale_run: stale,
-      e_not_delivered: notDelivered,
       e_needs_reply: needsReply,
-      per_100_runs: per100(rejects + stale + notDelivered + needsReply, runs),
+      per_100_runs: per100(rejects + stale + needsReply, runs),
     },
     "M-COST": {
       usd: round(usd),

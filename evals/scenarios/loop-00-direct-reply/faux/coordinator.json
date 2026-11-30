@@ -17,7 +17,6 @@
           "name": "reply",
           "id": "c-reply",
           "args": {
-            "event_ids": "$delivered",
             "text": "The README is a one-line title.",
             "kind": "outcome"
           }

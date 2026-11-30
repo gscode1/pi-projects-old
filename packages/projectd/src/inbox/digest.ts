@@ -1,8 +1,8 @@
-// Hints and the digest flush (01 §5.3, 02 §1.2; D106-D108). A hint is a queued `events` row (`kind='hint'`) that
-// reaches the coordinator only as a digest member. The flush rule is derived from durable rows only, so a restart
-// keeps it: queued hints are **due** when one carries a flush trigger, when `digest.max_hints` of them are queued, or
-// when the oldest has waited `digest.window`. Transaction-body functions: the caller owns the transaction, so a hint
-// with a trigger commits together with its digest and with the change that caused it.
+// Hints and the digest flush (01 §5.3, 02 §1.2; D106-D108, D306). A hint is a queued `events` row (`kind='hint'`)
+// that reaches the coordinator only as a digest member. Queued hints are **due** when one carries a flush trigger:
+// that wakes the coordinator at once. Any other hint rides along with the coordinator's next dispatch (`rideAlong`,
+// K3). Both rules read durable rows only, so a restart keeps them. Transaction-body functions: the caller owns the
+// transaction, so a hint with a trigger commits together with its digest and with the change that caused it.
 
 import { writeAudit } from "../audit/audit.ts";
 import type { Db } from "../store/db.ts";
@@ -12,7 +12,6 @@ import { createDigest, enqueueEvent, type InboxContext } from "./events.ts";
 
 /** The 01 §5.3 events that flush the digest at once. */
 export const FLUSH_TRIGGERS = [
-  "ask_coordinator",
   "waiting_coordinator",
   "done",
   "failed",
@@ -22,14 +21,8 @@ export const FLUSH_TRIGGERS = [
 ] as const;
 export type FlushTrigger = (typeof FLUSH_TRIGGERS)[number];
 
-/** Why a flush ran: a trigger, the hint count or the window (01 §5.3). */
-export type FlushReason = FlushTrigger | "max_hints" | "window";
-
-/** `digest.window` and `digest.max_hints` (04 §6), read live by the caller. */
-export interface DigestLimits {
-  windowMs: number;
-  maxHints: number;
-}
+/** Why a flush ran: a trigger, or a dispatch the queued hints ride along with (01 §5.3, D306). */
+export type FlushReason = FlushTrigger | "ride_along";
 
 /** A hint's text is a summary of at most 1 KiB (prd §3.2 step 6); longer text is cut, never rejected. */
 export const HINT_TEXT_MAX_BYTES = 1024;
@@ -53,7 +46,7 @@ export interface HintAdded {
 }
 
 /** Enqueues the hint and flushes the digest in the same transaction if that makes it due. */
-export function addHint(ctx: InboxContext, h: NewHint, limits: DigestLimits): HintAdded {
+export function addHint(ctx: InboxContext, h: NewHint): HintAdded {
   const payload: Record<string, unknown> = { ...h.data, text: truncateUtf8(h.text, HINT_TEXT_MAX_BYTES) };
   if (h.threadId !== undefined) payload["thread_id"] = h.threadId;
   if (h.flush !== undefined) payload["flush"] = h.flush;
@@ -65,7 +58,17 @@ export function addHint(ctx: InboxContext, h: NewHint, limits: DigestLimits): Hi
     ...(h.threadId === undefined ? {} : { threadId: h.threadId }),
   });
   if (h.flush !== undefined && h.threadId !== undefined) forwardWhileDegraded(ctx, h.threadId, h.flush);
-  return { hintId, digestId: flushDigest(ctx, limits) };
+  // D306: with no window, a thread's queued hints without a trigger could pile up until the next dispatch; the newest
+  // one describes the thread, so it supersedes the older ones and the digest stays bounded by the thread count.
+  if (h.flush === undefined && h.threadId !== undefined) {
+    ctx.db
+      .prepare(
+        `UPDATE events SET status = 'superseded' WHERE target = 'coordinator' AND kind = 'hint' AND status = 'queued'
+           AND thread_id = ? AND id <> ? AND json_extract(payload, '$.flush') IS NULL`,
+      )
+      .run(h.threadId, hintId);
+  }
+  return { hintId, digestId: flushDigest(ctx) };
 }
 
 interface QueuedHint {
@@ -85,39 +88,33 @@ function queuedHints(db: Db, now: number): QueuedHint[] {
     .all(now) as QueuedHint[];
 }
 
-/**
- * Why the queued hints are due now, or `null` (01 §5.3); always `null` while digests are held. A trigger wins over
- * the count, the count over the window.
- */
-export function flushDue(db: Db, now: number, limits: DigestLimits): FlushReason | null {
+/** The flush trigger that makes the queued hints due now, or `null` (01 §5.3); always `null` while held. */
+export function flushDue(db: Db, now: number): FlushTrigger | null {
   if (digestsHeld(db)) return null;
-  return dueReason(queuedHints(db, now), now, limits);
+  return dueTrigger(queuedHints(db, now));
 }
 
-function dueReason(hints: readonly QueuedHint[], now: number, limits: DigestLimits): FlushReason | null {
-  const oldest = hints[0];
-  if (oldest === undefined) return null;
+function dueTrigger(hints: readonly QueuedHint[]): FlushTrigger | null {
   const trigger = hints.find((h) => h.flush !== null && (FLUSH_TRIGGERS as readonly string[]).includes(h.flush));
-  if (trigger !== undefined) return trigger.flush as FlushTrigger;
-  if (hints.length >= limits.maxHints) return "max_hints";
-  if (now - oldest.created_at >= limits.windowMs) return "window";
-  return null;
+  return trigger === undefined ? null : (trigger.flush as FlushTrigger);
 }
 
 /**
- * Flushes the due hints into the digest and returns the digest id, or `null` when nothing is due (D106):
+ * Flushes the due hints into the digest and returns the digest id, or `null` when nothing is due (D106, D306);
+ * `rideAlong` flushes whatever is queued, due or not (a dispatch is going out anyway):
  * - normal mode: every queued hint joins the queued digest if one is waiting (there is one digest), else a new one;
  * - one-event mode (D62, D87): a digest carries one member, the oldest queued hint, and a new one is made only when
  *   no digest is queued; the next flush check takes the next hint, so a trigger still drains every older hint;
  * - a project fault: nothing is flushed, digests are not dispatched (01 §2.3, D72). The hints and their triggers stay
  *   queued and flush when the fault clears. (While `capped` nothing is dispatched to the coordinator at all, D294.)
  */
-export function flushDigest(ctx: InboxContext, limits: DigestLimits): string | null {
+export function flushDigest(ctx: InboxContext, opts: { rideAlong?: boolean } = {}): string | null {
   const { db, clock } = ctx;
   if (digestsHeld(db)) return null;
   const now = clock.wallMs();
   const hints = queuedHints(db, now);
-  const reason = dueReason(hints, now, limits);
+  if (hints.length === 0) return null;
+  const reason: FlushReason | null = dueTrigger(hints) ?? (opts.rideAlong === true ? "ride_along" : null);
   if (reason === null) return null;
   const queued = db
     .prepare(
@@ -143,6 +140,27 @@ export function flushDigest(ctx: InboxContext, limits: DigestLimits): string | n
     detail: { reason, members, merged: queued !== undefined && digestId === queued.id },
   });
   return digestId;
+}
+
+/**
+ * K3 (D306): the hints that are not due ride along with a dispatch that goes out anyway. Outside one-event mode and
+ * while digests are not held, every queued hint joins the queued digest, which is added to the selected events.
+ * Call inside the dispatch transaction, after `selectCoordinatorEvents`.
+ */
+export function rideAlong(ctx: InboxContext, selected: readonly string[]): string[] {
+  const { db } = ctx;
+  if (selected.length === 0 || digestsHeld(db) || coordinatorSingleMode(db)) return [...selected];
+  const digest =
+    flushDigest(ctx, { rideAlong: true }) ??
+    (
+      db
+        .prepare(
+          `SELECT id FROM events WHERE target = 'coordinator' AND kind = 'digest' AND status = 'queued'
+             AND available_at <= ? ORDER BY created_at DESC, id DESC LIMIT 1`,
+        )
+        .get(ctx.clock.wallMs()) as { id: string } | undefined
+    )?.id;
+  return digest === undefined || selected.includes(digest) ? [...selected] : [...selected, digest];
 }
 
 /** Adds queued hints to a digest that is still queued: membership stays atomic (02 §1.2). */

@@ -18,8 +18,8 @@ describe("pp end to end", () => {
       join(s.fauxDir, "coordinator.json"),
       JSON.stringify({
         steps: [
-          terminal("reply", { event_ids: "$delivered", text: "hello operator", kind: "info" }, "r0"),
-          terminal("reply", { event_ids: "$delivered", text: "second answer", kind: "info" }, "r1"),
+          terminal("reply", { text: "hello operator", kind: "info" }, "r0"),
+          terminal("reply", { text: "second answer", kind: "info" }, "r1"),
         ],
       }),
     );

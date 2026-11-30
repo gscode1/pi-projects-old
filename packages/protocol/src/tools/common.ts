@@ -28,8 +28,6 @@ export const Args = <P extends TProperties>(props: P) => Type.Object(props, { ad
 
 export const ULID_PATTERN = "^[0-9A-HJKMNP-TV-Z]{26}$";
 export const Ulid = Type.String({ pattern: ULID_PATTERN });
-/** Acked event ids (04 §1.3 `Ids`). */
-export const Ids = Type.Array(Ulid, { minItems: 1, maxItems: 50 });
 export const TID_PATTERN = "^t[0-9]+$";
 export const Tid = Type.String({ pattern: TID_PATTERN });
 /** "3-6 words" is guidance; the length is code. */

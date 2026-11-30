@@ -52,7 +52,7 @@ export function formatStats(s: StatsView): string[] {
     roleLine("coordinator", s["M-RC1"].coordinator),
     roleLine("thread", s["M-RC1"].thread),
     `M-DEAD       ${s["M-DEAD"].dead} dead event(s), ${val(s["M-DEAD"].per_100_runs)} per 100 runs`,
-    `M-RC2        ${s["M-RC2"].terminal_reject} terminal reject, ${s["M-RC2"].e_stale_run} E_STALE_RUN, ${s["M-RC2"].e_not_delivered} E_NOT_DELIVERED, ${s["M-RC2"].e_needs_reply} E_NEEDS_REPLY (${val(s["M-RC2"].per_100_runs)} per 100 runs)`,
+    `M-RC2        ${s["M-RC2"].terminal_reject} terminal reject, ${s["M-RC2"].e_stale_run} E_STALE_RUN, ${s["M-RC2"].e_needs_reply} E_NEEDS_REPLY (${val(s["M-RC2"].per_100_runs)} per 100 runs)`,
     `M-COST       $${s["M-COST"].usd.toFixed(2)}, ${s["M-COST"].input_tokens} in / ${s["M-COST"].output_tokens} out tokens, ${s["M-COST"].cap_hits} cap hit(s)`,
     `M-TURN       ${val(s["M-TURN"].thread_turns_per_run)} turns per thread run, done in p50 ${val(s["M-TURN"].thread_done_wall_ms_p50, " ms")}`,
   ];

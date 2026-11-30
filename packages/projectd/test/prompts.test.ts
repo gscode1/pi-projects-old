@@ -4,7 +4,7 @@
 
 import { mkdirSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { isToolName, ROLE_TOOLS, TOOL_NAMES, TOOLS, type ToolName, type ToolRole } from "@pp/protocol";
+import { isToolName, ROLE_TOOLS, TOOLS, type ToolName, type ToolRole } from "@pp/protocol";
 import { describe, expect, it } from "vitest";
 import {
   type Handoff,
@@ -28,7 +28,7 @@ const ROLES: readonly ToolRole[] = ["coordinator", "code", "readonly"];
 const T0 = Date.UTC(2026, 10, 29, 12, 3, 30);
 
 /** snake_case words in a prompt that are not tool names; anything else snake_case must be a real tool. */
-const NOT_TOOLS = new Set(["operator_attached", "base_dirty", "ticket_id"]);
+const NOT_TOOLS = new Set(["operator_attached", "base_dirty"]);
 /** Other roles' tools a prompt may name, and why. */
 const CROSS_ROLE: Partial<Record<ToolRole, readonly ToolName[]>> = {
   // The coordinator is told what threads ask with.
@@ -66,9 +66,11 @@ function gateClaims(text: string): string[] {
   });
 }
 
-/** Lines about operator messages/events that name an ack-taking tool other than `reply` (D17, D287). */
+/** Lines about operator messages/events that name a coordinator action other than `reply` (D17, D287, D303). */
 function operatorAckViolations(text: string): string[] {
-  const ackTools = TOOL_NAMES.filter((n) => TOOLS[n].acks && n !== "reply");
+  const ackTools = ROLE_TOOLS.coordinator.filter(
+    (n) => n !== "reply" && (TOOLS[n].terminal || n.startsWith("thread_")),
+  );
   return text
     .split("\n")
     .filter((l) => /operator (message|event)/i.test(l) && (ackTools.some((t) => l.includes(t)) || /thread_\*/.test(l)));

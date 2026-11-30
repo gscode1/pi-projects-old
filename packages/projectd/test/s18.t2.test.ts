@@ -120,7 +120,7 @@ describe("S18: coordinator + 2 threads", () => {
       const messages = Math.ceil(SOAK_MS / MESSAGE_MS) + 5;
       project.writeScript("coordinator", {
         steps: Array.from({ length: messages }, (_, i) =>
-          terminal("reply", { event_ids: "$delivered", text: `ok ${i}`, kind: "info" }, `r${i}`, USAGE),
+          terminal("reply", { text: `ok ${i}`, kind: "info" }, `r${i}`, USAGE),
         ),
       });
 

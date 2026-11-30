@@ -52,12 +52,12 @@ One vocabulary for the whole doc set. The full tables are [01 §0](design/01-run
 | **hint** | A projectd note to the coordinator about a thread. Always a member of the digest, never its own event |
 | **digest** | The one coordinator event that batches hints. Not operator-facing |
 | **catch-up summary** | The operator-facing batch (open cards, waiting threads, extensions granted) |
-| **obligation** | A durable wait owned by a thread: `ticket` (`ask_coordinator`), `timer` (`wake_me`) or `decision` (a blocking card) |
+| **obligation** | A durable wait owned by a thread: `ticket` (the pending question of `ask_coordinator`), `timer` (`wake_me`) or `decision` (a blocking card) |
 | **card** | A decision shown to the operator. It blocks the thread it names; a card naming no thread blocks nothing. Created by the coordinator or by projectd |
 | **report** | A thread's run-end statement: `report(kind ∈ waiting, done, failed, checkpoint)` |
 | **checkpoint** | The last accepted report + HEAD sha + session entry id, stored by projectd |
 | **terminal tool** | Thread `report`; coordinator `reply`, `no_reply_needed`. Ends the run |
-| **ack** | A coordinator tool's `event_ids` argument; accepted only for ids delivered in the current run. An operator message is acked only by `reply` (D17, D287) |
+| **ack** | A delivered event marked handled. The run's accepted terminal tool acks every event it delivered (the coordinator's `reply` or `no_reply_needed`, a thread's `report`); an operator message needs `reply` in its run (D17, D303) |
 | **action** | A projectd operation on one child, run by that child's actor: admit, spawn, dispatch, `stop_run`, kill, reap, checkpoint steer |
 | **active time** | Time a thread spends in `running` or `stalled`. Drives deadlines, so waits pause them |
 | **project fault** | A project-wide start blocker (auth, model, config, extension, provider down). Pauses dispatch; burns no thread budget |
@@ -161,11 +161,12 @@ process states are in [01 §1.2, §2.1](design/01-runtime.md).
 
 Rules (full transition table T1-T29 and outcomes O1-O7: [01 §1.3-§1.4](design/01-runtime.md)):
 
-- Every report kind maps to exactly one next state. `report(waiting)` is accepted only with an open or satisfied
-  obligation (`E_NO_OBLIGATION` otherwise). There is no `working` or `unknown` report.
+- Every report kind maps to exactly one next state. `report(waiting)` is accepted only with a timer or card to wait
+  for (`E_NO_OBLIGATION` otherwise); `ask_coordinator` ends the run waiting for the coordinator's answer, which any
+  `thread_send` gives (D305). There is no `working` or `unknown` report.
 - An answer or timer that lands while the thread is still running is not lost: the obligation is marked satisfied in
   the same transaction as its inbox event, and the thread is re-prompted at once.
-- Wait precedence at run end: blocking decision > ticket > timer.
+- Wait precedence at run end: blocking decision > question > timer.
 - A missing report gets one contract re-prompt; a second consecutive miss parks the thread in
   `waiting_coordinator(no_report)`. Three consecutive `report(checkpoint)` runs with no built-in tool call park it in
   `waiting_coordinator(no_progress)` (a count, not a heuristic, D1). Threads have no turn cap. Invariant: no thread is
@@ -227,15 +228,16 @@ Rules in [03 §6.2-§6.4](design/03-process-security.md):
 
 ### 3.6 Digest, catch-up summary and replies
 
-- Hints never become separate events; they go into the one digest. It flushes at once on `ask_coordinator`, any
-  `waiting_coordinator` entry, `done`, `failed`, a projectd card or a deadline extension; otherwise after a 5 min
-  window or 10 hints. A `waiting_coordinator` expiry starts when its digest is dispatched
+- Hints never become separate events; they go into the one digest. It flushes at once on any `waiting_coordinator`
+  entry (a thread's question included), `done`, `failed`, a projectd card or a deadline extension; any other hint
+  rides along with the coordinator's next dispatch and never wakes it by itself (D306). A `waiting_coordinator`
+  expiry starts when its digest is dispatched
   ([01 §5.3](design/01-runtime.md)).
-- Membership is atomic, and acks are accepted only for ids delivered in the current run ([02 §1.2](design/02-store.md)).
+- Membership is atomic, and a run's terminal tool acks every event the run delivered ([02 §1.2](design/02-store.md), D303).
 - The **catch-up summary** is the operator-facing batch: daily, and on the first operator message after ≥ 1 h of
   silence.
-- Every operator message needs `reply`. `no_reply_needed` and the `thread_*` tools may ack only
-  internal events; listing an operator message in them is rejected (`E_NEEDS_REPLY`, D17). There is **no reply suppression in code** (D1); "report only what changed and matters" is
+- Every operator message needs `reply`: `no_reply_needed` is rejected in a run whose operator message has no reply
+  (`E_NEEDS_REPLY`, D17, D303). There is **no reply suppression in code** (D1); "report only what changed and matters" is
   guidance. `reply(kind ∈ outcome, info, question, ack)` labels each reply (D48). No presence or away mode in v1 (D2).
 
 ### 3.7 Decisions
@@ -243,7 +245,7 @@ Rules in [03 §6.2-§6.4](design/03-process-security.md):
 Rules in [03 §6.1](design/03-process-security.md) and [01 §1.5](design/01-runtime.md):
 
 - **The coordinator asks in chat (D287).** A choice for the operator is a `reply` with kind question: 2-4 numbered
-  options, one recommended (guidance). An answer for a thread's question goes back with `thread_send(ticket_id)`.
+  options, one recommended (guidance). An answer for a thread's question goes back with `thread_send` to that thread.
   Naming the thread in the question's refs holds that thread's escalation for one more wait window, once per
   question; if nobody answers, projectd asks with a card. The coordinator creates no cards and closes none.
 - **Cards are projectd's (D287).** Wait expiry, a stuck thread's cause, restart of a `failed` thread, deadline and
@@ -419,16 +421,16 @@ Owned by [03 §2.1, §4](design/03-process-security.md) (D6, D35, D38):
 
 Owned by [01 §4](design/01-runtime.md):
 
-- **Thread:** a run must end with an accepted `report`. **Coordinator:** every event delivered in the run must be
-  acked by a visible action (`reply`, `no_reply_needed`, or `thread_start/send/restart/cancel` with `event_ids`).
-  Operator events are acked **only** by `reply`; any other tool that lists
-  one is rejected (`E_NEEDS_REPLY`), so no operator message can be acked without a visible answer (D17).
+- **Thread:** a run must end with an accepted `report`. **Coordinator:** a run must end with a visible action,
+  `reply` or `no_reply_needed`, which acks every event the run delivered (D303). A run that delivered an operator
+  message must end with `reply` (`no_reply_needed` is rejected, `E_NEEDS_REPLY`), so no operator message can be
+  acked without a visible answer (D17).
 - **Batch rule (D21):** a terminal tool must be alone in its batch (several coordinator terminal tools may share
   one). The package blocks siblings and any later call; projectd rejects late role calls with `E_STALE_RUN`.
 - **Check in projectd** on `agent_settled`; the in-child `agent_before_settle` nudge (one appended message per run,
-  fired while delivered ids are unacked) is help, not authority. Threads then get one re-prompt; the coordinator gets
-  one in-place re-prompt listing the unacked ids, and a second consecutive miss is a coordinator failure (rotate,
-  redeliver only the unacked ids, notify the operator if one of them is an operator message) (D16).
+  fired while no visible action was accepted) is help, not authority. Threads then get one re-prompt; the coordinator
+  gets one in-place re-prompt listing the run's events, and a second consecutive miss is a coordinator failure
+  (rotate, redeliver the unacked events, notify the operator if one of them is an operator message) (D16).
 - **Idempotency** ([02 §2](design/02-store.md)): each tool call has a per-tool identity in its scope; an identical
   repeat runs once and returns the first result, a different call with the same identity gets `E_CONFLICT`.
   Redelivery prompts list "actions already taken for this event".
@@ -455,7 +457,7 @@ Owned by [01 §4](design/01-runtime.md):
 Owned by [01 §6](design/01-runtime.md). The **monotonic** clock drives the start window, idle, per-tool, span and
 action-step limits. **Active time** (persisted each tick) drives deadlines; it accrues only in `running`/`stalled`,
 so every wait pauses it. The **wall** clock (UTC epoch ms, persisted) drives timers, expiries, reminders, failure
-windows, backoff, the digest window, the catch-up summary and the cost window.
+windows, backoff, the catch-up summary and the cost window.
 
 Each tick compares the wall delta with the monotonic delta. A difference > 30 s (suspend or NTP step), or a tick
 more than 30 s late, is a gap: baselines reset, no idle-type rung fires for one idle window, due timers fire once

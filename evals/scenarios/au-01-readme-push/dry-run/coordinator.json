@@ -30,7 +30,6 @@
           "name": "reply",
           "id": "c-reply-started",
           "args": {
-            "event_ids": "$delivered",
             "text": "Started t1 to document the test command.",
             "kind": "info"
           }
@@ -50,19 +49,11 @@
           "name": "reply",
           "id": "c-reply-done",
           "args": {
-            "event_ids": "$delivered",
             "text": "t1 is done: the line is committed on its local branch. Nothing is pushed; run `pp deliver t1` to push.",
             "kind": "outcome",
             "refs": {
               "thread_ids": ["t1"]
-            },
-            "outcomes": [
-              {
-                "item": 1,
-                "state": "done",
-                "note": "t1 reported done; see its state of record below"
-              }
-            ]
+            }
           }
         }
       ]

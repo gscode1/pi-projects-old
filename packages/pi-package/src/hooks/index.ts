@@ -62,13 +62,10 @@ export function installHooks(ctx: PackageContext): void {
   // a request that just failed (an overflow, S13), so the nudge is skipped then too.
   pi.on("agent_before_settle", (event) => {
     if (nudged || batch.terminalAccepted || event.outcome === "error") return undefined;
-    const unacked = run.unacked;
-    if (coordinator && unacked.length === 0) return undefined;
+    if (coordinator && run.delivered.length === 0) return undefined;
     nudged = true;
     label({ kind: "nudge_fired" });
-    const content = nudgeText(
-      coordinator ? { role: "coordinator", unacked, delivered: run.delivered } : { role: "thread" },
-    );
+    const content = nudgeText(coordinator ? { role: "coordinator", delivered: run.delivered } : { role: "thread" });
     return {
       entries: [...event.entries, { type: "custom_message" as const, customType: "pp-nudge", content, display: false }],
       continue: true,

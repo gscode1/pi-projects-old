@@ -11,16 +11,14 @@ import { tempDir } from "./helpers.ts";
 import { trials } from "./fs-trials.ts";
 import { alive, rows, startProjectd, until } from "./daemon-t2.ts";
 
-const REPLY = terminal("reply", { event_ids: "$delivered", text: "all done", kind: "info" }, "r0");
+const REPLY = terminal("reply", { text: "all done", kind: "info" }, "r0");
 // With a thread, the reply settles the request (D273): an outcome naming t1, so it holds whether t1 ended first or not.
 const REPLY_OUTCOME = terminal(
   "reply",
   {
-    event_ids: "$delivered",
     text: "all done",
     kind: "outcome",
     refs: { thread_ids: ["t1"] },
-    outcomes: [{ item: 1, state: "done", note: "t1 did it" }],
   },
   "r0",
 );

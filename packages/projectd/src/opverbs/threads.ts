@@ -19,7 +19,7 @@ import { listThreads, readThread } from "../coord/thread-tools/views.ts";
 import { addHint } from "../inbox/digest.ts";
 import { enqueueEvent } from "../inbox/events.ts";
 import type { EventTarget } from "../inbox/kinds.ts";
-import { digestLimits, inboxCtx } from "../cards/env.ts";
+import { inboxCtx } from "../cards/env.ts";
 import { defineMethod, type MethodTable } from "../opsock/methods.ts";
 import type { Db } from "../store/db.ts";
 import { getThread, type ThreadRow, transitionThread } from "../thread/state.ts";
@@ -72,11 +72,11 @@ export function addThreadMethods(table: MethodTable, source: EnvSource): MethodT
               subject: t.id,
               detail: { from: t.state },
             });
-            addHint(
-              inboxCtx(env, db),
-              { origin: "projectd", threadId: t.id, text: `t${t.seq} was cancelled by the operator.` },
-              digestLimits(env),
-            );
+            addHint(inboxCtx(env, db), {
+              origin: "projectd",
+              threadId: t.id,
+              text: `t${t.seq} was cancelled by the operator.`,
+            });
           });
           return { thread_id: t.id, state: "cancelled" as const };
         });

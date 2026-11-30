@@ -15,7 +15,7 @@ import { postOperator } from "../inbox/posts.ts";
 import type { Db } from "../store/db.ts";
 import { getThread, transitionThread } from "../thread/state.ts";
 import { cancelThreadByCard } from "./cancel.ts";
-import { type CardEnv, digestLimits, extensionMs, inboxCtx } from "./env.ts";
+import { type CardEnv, extensionMs, inboxCtx } from "./env.ts";
 import { type OptionAction, TEXT_ACTIONS } from "./options.ts";
 import { cardActions, cardCause, cardOptions, type CardRow, getCard, hasOpenBlockingCard } from "./rows.ts";
 
@@ -112,11 +112,7 @@ function applyBlocking(
   const target = threadId as EventTarget;
   const notice = (msg: string) => enqueueEvent(ctx, { kind: "notice", target, payload: { text: msg } });
   const hint = (msg: string) =>
-    addHint(
-      ctx,
-      { origin: "projectd", threadId, text: msg, flush: "card_answered", data: { decision_id: card.id } },
-      digestLimits(env),
-    );
+    addHint(ctx, { origin: "projectd", threadId, text: msg, flush: "card_answered", data: { decision_id: card.id } });
   hint(`card ${card.id} for t${t.seq} answered: option ${String(answer["option"])} "${String(answer["label"])}".`);
 
   switch (action) {

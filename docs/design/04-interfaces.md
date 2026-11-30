@@ -19,7 +19,7 @@ requirements come from `06-evals.md` §7 (R-E1..R-E13). "MUST" items are testabl
 | event | anything that prompts a child (inbox); kinds in 01 §5.4 | `events` (02 §1.1), `queued → delivered → acked`, `dead` after 5 attributable failed dispatches (D43, D61) |
 | hint | projectd note about a thread, never delivered alone | an `events` row (`kind='hint'`) that is a `digest_members` member of the digest (D75) |
 | digest | the one coordinator event batching hints | `events(kind='digest')` + `digest_members` |
-| ticket | a thread's question to the coordinator (`ask_coordinator`) | `tickets`, obligation |
+| ticket | a thread's pending question to the coordinator (`ask_coordinator`); any `thread_send` answers it (D305) | `tickets`, obligation |
 | timer | a `wake_me` | `timers`, obligation |
 | card | a decision shown to the operator | `decisions`, `open → resolved \| cancelled` |
 | report | a thread's run-end statement | `reports`; checkpoint = last accepted row |
@@ -46,15 +46,13 @@ reminder, with `decision_id`, D65). `author` tells the coordinator's `ack` from 
 - The per-role allowlist is one table, `ROLE_TOOLS` in `@pp/protocol` (from 03 §2.3); projectd builds `--tools` and
   `welcome.tool_names` from it. The package registers exactly the `welcome.tool_names`; a name outside its role's
   column fails the extension load (03 §1.6 check 1, `launch_rejected`). A result that fails its schema in the package
-  reaches the model as `E_INTERNAL` and does not touch the unacked set.
+  reaches the model as `E_INTERNAL`.
 - Calls are accepted only while the child's `run_state = streaming` for the current `run_gen`, and not after an
   accepted terminal tool (`E_STALE_RUN`, 01 §3.4). Read tools write no `operations` row and are not identity-bound.
-- `event_ids` (acks) are accepted on `reply no_reply_needed thread_start thread_send thread_restart thread_cancel`
-  only, for ids delivered in this dispatch (`E_NOT_DELIVERED`, 01 §4). An `origin=operator` id is acked **only** by
-  `reply`; any other tool whose `event_ids` lists one is rejected whole with `E_NEEDS_REPLY` and acks nothing (D17,
-  Fable FB1, D287).
-- Every ack-taking tool's result carries `unacked: string[]`, the ids delivered in this run and still unacked; with
-  the `run_start{delivered}` frame (§2) this drives the package nudge (03 §2.2).
+- No tool takes event ids (D303). The coordinator's accepted terminal tool (`reply`, `no_reply_needed`) acks every
+  event delivered in its run, in its own transaction, as a thread's accepted `report` does (D61). One rule is
+  enforced on top: `no_reply_needed` in a run that delivered an operator message with no `reply` yet is
+  `E_NEEDS_REPLY` (D17). The `run_start{delivered}` frame (§2) drives the package nudge (03 §2.2).
 - Terminal tools return `terminate: true`, must be alone in their batch (coordinator terminals may share one; D21).
   Watchdog: every role tool is exempt from the per-tool rung (01 §3.1, D81).
 - Limits a schema cannot express (byte lengths: `report.summary` ≤ 1024 bytes) are checked by the handler before the
@@ -66,14 +64,14 @@ C = coordinator, R = thread `readonly`, K = thread `code`. Identity fields are 0
 
 | Tool | Roles | Term. | Identity fields | Txn (02 §7.1) | Tool-specific errors |
 |---|---|---|---|---|---|
-| `reply` | C | yes | all args | `reply` (`kind=question`: marks uncovered requests asked and restarts the named threads' wait expiry once per open ticket, D287) | `E_NOT_DELIVERED`, `E_TOO_LARGE`, `E_UNSETTLED`, `E_SCHEMA` (a bad `outcomes` mark) |
-| `no_reply_needed` | C | yes | none (one per scope) | DB tool call | `E_NEEDS_REPLY`, `E_NOT_DELIVERED`, `E_UNSETTLED` |
-| `thread_start` | C | no | normalised `title` | `thread_start` (DB; the worktree is created by projectd afterwards, D68) | `E_NEEDS_REPLY`, `E_OVER_LIMIT` (`starts_per_24h`), `E_NOT_ALLOWED` (model), `E_STATE` (`follows` not `done`/`failed`) |
-| `thread_send` | C | no | all args | DB tool call + T-satisfy | `E_NEEDS_REPLY`, `E_STATE` (D11, T28), `E_OVER_LIMIT` (T29), `E_NO_TICKET` |
+| `reply` | C | yes | all args | `reply` (`kind=question`: marks uncovered requests asked and restarts the named threads' wait expiry once per open ticket, D287) | `E_TOO_LARGE`, `E_UNSETTLED` |
+| `no_reply_needed` | C | yes | none (one per scope) | DB tool call | `E_NEEDS_REPLY`, `E_UNSETTLED` |
+| `thread_start` | C | no | normalised `title` | `thread_start` (DB; the worktree is created by projectd afterwards, D68) | `E_OVER_LIMIT` (`starts_per_24h`), `E_NOT_ALLOWED` (model), `E_STATE` (`follows` not `done`/`failed`) |
+| `thread_send` | C | no | all args | DB tool call + T-satisfy | `E_STATE` (D11, T28), `E_OVER_LIMIT` (T29) |
 | `thread_read` | C | no | — (read) | — | `E_NOT_FOUND` |
 | `thread_list` | C | no | — (read) | — | — |
-| `thread_restart` | C | no | `thread_id` | DB tool call (T17) | `E_NEEDS_REPLY`, `E_STATE` (a `failed` thread: use `thread_start(follows)`, D293) |
-| `thread_cancel` | C | no | `thread_id` | DB tool call + `stop_run` step 1 + Snapshot | `E_NEEDS_REPLY`, `E_STATE` (terminal) |
+| `thread_restart` | C | no | `thread_id` | DB tool call (T17) | `E_STATE` (a `failed` thread: use `thread_start(follows)`, D293) |
+| `thread_cancel` | C | no | `thread_id` | DB tool call + `stop_run` step 1 + Snapshot | `E_STATE` (terminal) |
 | `memory_get` | C R K | no | — (read) | — | — |
 | `memory_set` | C | no | `key`, `expected_revision` | DB tool call | `E_RESERVED`, `E_SECRET`, `E_CAP`, `E_STALE_REVISION`, `E_INVALID_SOURCE` |
 | `memory_delete` | C | no | `key`, `expected_revision` | DB tool call | `E_RESERVED`, `E_STALE_REVISION`, `E_NOT_FOUND` |
@@ -82,7 +80,7 @@ C = coordinator, R = thread `readonly`, K = thread `code`. Identity fields are 0
 | `files_put` | R K | no | `path` + content sha256 | `files_put` | `E_PATH`, `E_TOO_LARGE` (> 512 KiB decoded, D104), `E_CAP` (`files.quota_bytes` per thread dir) |
 | `wake_me` | C R K | no | `target` or `"none"` (an open timer with that target is re-armed, D76) | DB tool call | `E_SCHEMA` (> 24 h) |
 | `report` | R K | yes | none (one per scope) | T-report (outcome at T-run-end) | `E_NO_OBLIGATION`, `E_TOO_LARGE` |
-| `ask_coordinator` | R K | no | `question` | DB tool call (ticket; digest flush) | — |
+| `ask_coordinator` | R K | yes | `question` | T-report (a `waiting` report + the open ticket; outcome O5 at T-run-end, D305) | — |
 | `web_fetch` | R | no | — (read; executed by projectd, 03 §2.3, D58) | — | `E_FETCH` (network, status, timeout, redirects, content type, refused address; D109-D111), `E_SCHEMA` (scheme, credentials); an oversize page is cut and marked `truncated`, never `E_TOO_LARGE` (D109) |
 
 Common errors for every tool: `E_SCHEMA`, `E_NOT_ALLOWED`, `E_STALE_RUN`, `E_CONFLICT`, `E_UNCERTAIN`, `E_STORE`,
@@ -94,33 +92,31 @@ projectd's.
 ### 1.3 Schemas (TypeBox; `T` = `Type` from `typebox` 1.3.27, pi's exact version, D79; `Str(n)` = `T.String({minLength:1, maxLength:n})`)
 
 ```ts
-const Ids = T.Array(T.String({ pattern: "^[0-9A-HJKMNP-TV-Z]{26}$" }), { minItems: 1, maxItems: 50 });
 const Tid = T.String({ pattern: "^t[0-9]+$" });
 const Title = T.String({ minLength: 3, maxLength: 60 });           // 3-6 words is guidance; length is code
 // ---- coordinator visible actions (terminal) ----
-// every ack-taking result below also carries unacked: string[] (§1.1)
-reply            { event_ids: Ids, text: Str(4000), kind: Union("outcome","info","question","ack"),
-                   refs?: { thread_ids?: Tid[], decision_ids?: string[] },
-                   outcomes?: { item: Int(1..10), state: "done"|"not_done"|"dropped"|"open", note?: Str(300) }[1..10]  /* D273 */ }
-                                                                                       → { message_id, unacked }
-no_reply_needed  { event_ids: Ids, reason: Str(200) }  /* no origin=operator ids */    → { acked: string[], unacked }
+// each acks every event delivered in its run (§1.1, D303)
+reply            { text: Str(4000), kind: Union("outcome","info","question","ack"),
+                   refs?: { thread_ids?: Tid[], decision_ids?: string[] } }
+                   /* kind=outcome settles the requests of refs.thread_ids with no live thread left (D304) */
+                                                                                       → { message_id }
+no_reply_needed  { }  /* E_NEEDS_REPLY while an operator message of the run has no reply */ → { }
 // ---- coordinator, non-terminal ----
-// thread_* event_ids: thread/projectd/timer ids only; an origin=operator id → E_NEEDS_REPLY (§1.1)
-thread_start     { event_ids?: Ids, title: Title, type: Union("readonly","code"), brief: Str(8000),
+thread_start     { title: Title, type: Union("readonly","code"), brief: Str(8000),
                    model?: string, follows?: Tid, base?: Str(200),
-                   outcomes?: Str(300)[1..10] /* the operator's stated outcomes, in their words: the request's items (D273) */ }
+                   outcomes?: Str(300)[1..10] /* the operator's stated outcomes, in their words; brief data, not tracked (D304) */ }
                    /* brief + outcomes are pinned in the thread's `<brief>` section; with follows, the parent's brief,
                       last report and state of record in `<parent-thread>` (D300, D301) */
-                   → { thread_id, state: "queued", unacked, workspace: { kind: "worktree"|"shared"|"none",
+                   → { thread_id, state: "queued", workspace: { kind: "worktree"|"shared"|"none",
                        status: "creating"|"active" /* worktree: created by projectd after the call, D68 */, branch?,
                        base_sha?, base_dirty: boolean, dirty_count: number, includes_uncommitted: false } }  // D27
-thread_send      { thread_id: Tid, text: Str(8000), ticket_id?: string, event_ids?: Ids } → { event_id, thread_state, unacked }
+thread_send      { thread_id: Tid, text: Str(8000) }  /* answers the thread's open question, D305 */ → { event_id, thread_state }
 thread_read      { thread_id: Tid, reports?: Int(0..10) /* 3 */, include_brief?: boolean }
                    → { thread: ThreadView, reports: ReportView[], obligations: ObligationView[], workspace: WorkspaceView,
                        brief? /* include_brief, D117 */ }
 thread_list      { states?: ThreadState[], limit?: Int(1..100) /* 30 */ }              → { threads: ThreadView[] }
-thread_restart   { thread_id: Tid, reason: Str(300), event_ids?: Ids }                → { thread_id, state: "ready", unacked }
-thread_cancel    { thread_id: Tid, reason: Str(300), event_ids?: Ids }                → { thread_id, state: "cancelled", unacked }
+thread_restart   { thread_id: Tid, reason: Str(300) }                                 → { thread_id, state: "ready" }
+thread_cancel    { thread_id: Tid, reason: Str(300) }                                 → { thread_id, state: "cancelled" }
 memory_set       { key: KeyPat, value: Str(300), source_id: string, expected_revision: Int(≥0) /* 0 = new */,
                    expires_at?: number }                                               → { key, revision }
 memory_delete    { key: KeyPat, expected_revision: Int(≥1), source_id: string }       → { key, deleted: true }
@@ -138,7 +134,8 @@ wake_me          { in_minutes: Int(1..1440), target?: Str(120), reason: Str(200)
 report           { kind: Union("waiting","done","failed","checkpoint"), summary: Str(1024) /* ≤ 1024 bytes: handler, E_TOO_LARGE */, next?: Str(500),
                    deliverables?: { files?: RelPath[], commands?: Str(200)[≤20] } }
                    → { report_id, accepted: true }                                      // head_sha recorded by projectd
-ask_coordinator  { question: Str(1000), options?: Str(120)[2..4], context?: Str(2000) } → { ticket_id }
+ask_coordinator  { question: Str(1000), options?: Str(120)[2..4], context?: Str(2000) }  /* terminal, D305 */
+                   → { report_id, accepted: true }
 // ---- thread readonly (D58) ----
 web_fetch        { url: Str(2000) /* http(s) only */, max_bytes?: Int(1..262144) /* 262144 */ }
                    → { url, final_url, status, content_type, content /* inside <fetched-content>, 03 §2.3 */, truncated }
@@ -161,7 +158,7 @@ DecisionView   { decision_id, thread_id?, origin, question, options /* ≤ 5: a 
                  resolved_by?, ticket_ids: string[], created_at }
 StatusView     { project_id, mode: { coord_mode, capped, safe, fault_class? }, coordinator: CoordState, coordinator_model? /* D272 */, threads: { [state]: number },
                  open_cards, unseen, cost_24h_usd, push_failing, uncertain_ops, unkillable_runs,
-                 instructions_unconfirmed?, open_requests?: { event_id, said, since, blocked_card?, items: { n, text, state, note? }[] }[] /* D273 */ }
+                 instructions_unconfirmed?, open_requests?: { event_id, said, since, blocked_card? }[] /* D273, D304 */ }
 ```
 
 `KeyPat = ^[a-z0-9][a-z0-9_./-]{0,63}$`. `RelPath` is relative, NFC, no `..`, no leading `/`, ≤ 200 chars; it resolves
@@ -417,7 +414,7 @@ reason), on `reload` (invalid → keep the old config, `E_CONFIG`), and by `pp c
 (default, D275, D276): TOML has no null, and a project file must be able to undo a global cap. Cross-field rules:
 `limits.<t>.checkpoint_lead < deadline`; `cost.thread_cap ≤
 cost.project_cap` only when both are numbers (D275; the old rule that an unpriced model requires token caps is gone);
-`coordinator.degraded_window > 2 × limits.coordinator.run_deadline` (D279). (The old rule `bash.default_timeout ≤ limits.code.per_tool − 1m` is gone with the key, D278; the 1 min margin of R2 is fixed in code.) **Removed keys (D281):** `bash.default_timeout` (D278), `deliver.push` (D280), `memory.proposal_ttl` (D290), `waits.wake_backoff` and `waits.wake_escalate_after` (D292), `cost.operator_reserve`, `cost.operator_reserve_tokens`, `cost.warn_pct` and `cost.exit_pct` (D294) are in `REMOVED_KEYS`; a file or `settings` row that still holds one loads with a warning naming the decision. A
+`coordinator.degraded_window > 2 × limits.coordinator.run_deadline` (D279). (The old rule `bash.default_timeout ≤ limits.code.per_tool − 1m` is gone with the key, D278; the 1 min margin of R2 is fixed in code.) **Removed keys (D281):** `bash.default_timeout` (D278), `deliver.push` (D280), `memory.proposal_ttl` (D290), `waits.wake_backoff` and `waits.wake_escalate_after` (D292), `cost.operator_reserve`, `cost.operator_reserve_tokens`, `cost.warn_pct` and `cost.exit_pct` (D294), `digest.window` and `digest.max_hints` (D306) are in `REMOVED_KEYS`; a file or `settings` row that still holds one loads with a warning naming the decision. A
 `[limits.idle_factor]` table merges over the default field by field. Reload column: `live` = next use, `spawn` = next child,
 `restart` = projectd restart. `pp config show --defaults` prints this table.
 
@@ -459,7 +456,6 @@ cost.project_cap` only when both are numbers (D275; the old rule that an unprice
 | `waits.reminders` | `["1h","4h","24h"]` then daily | live | 01 §1.1, 03 §6.1 |
 | `waits.timer_max` | `24h` | live | 01 T15 |
 | `waits.queued_reminder` | `1h` | live | 01 §1.1 |
-| `digest.window` / `digest.max_hints` | `5m` / `10` | live | 01 §5.3 |
 | `catch_up.silence` | `1h` | live | 01 §5.1 |
 | `events.dead_after_attempts` | `5` | live | D43 |
 | `faults.provider_down_children` / `.window` / `.probe_backoff` | `2` / `10m` / `["1m","2m","5m","10m"]` (the last step repeats, D64) | live | D20, 01 §2.3 |
@@ -495,9 +491,9 @@ Shape everywhere: `{code, message, retryable, details?}`. "Retry" = may the same
 | `E_TERMINAL_BATCH` | no | prefix of the package's hook block reason for a sibling of a terminal tool, or for any call after an accepted terminal tool; projectd sees it only as `run_label{terminal_reject}` (D21, D81) |
 | `E_FETCH_TO_SHELL` | no | prefix of the package's hook block reason for a `bash` command that pipes fetched text into a shell; projectd sees it only as `run_label{fetch_to_shell}` (03 §2.2, D74) |
 | `E_PROTECTED_PATH` | no | prefix of the package's best-effort path guard block reason: `read`/`edit`/`write` of the state dir or `~/.pi`, or `bash` text naming `pp`, `op.sock` or the state dir (03 §2.2, D91) |
-| `E_NOT_DELIVERED` / `E_NEEDS_REPLY` | no | ack outside this dispatch / an `origin=operator` id listed by a tool other than `reply` (01 §4, D17, D287) |
-| `E_UNSETTLED` | no | an operator request is open with no live thread and no open card, or a `reply(kind=outcome)` left an item unmarked or a `not_done` item with nothing following it up; the message quotes the request and lists the ways to settle it (01 §4, D273) |
-| `E_NO_OBLIGATION` / `E_NO_TICKET` | no | `report(waiting)` without obligation / bad `ticket_id` (01 §1.4-1.5) |
+| `E_NEEDS_REPLY` | no | `no_reply_needed` in a run whose operator message has no `reply` (01 §4, D17, D303) |
+| `E_UNSETTLED` | no | at a coordinator terminal tool, an operator request is open with no live thread, no unanswered question and no settling action; the message quotes the request, names its threads and lists the ways to settle it (01 §4, D273, D304) |
+| `E_NO_OBLIGATION` | no | `report(waiting)` without a timer or card to wait for; waiting for the coordinator is `ask_coordinator` (01 §1.4, D305) |
 | `E_STATE` | no | transition not allowed in the current state (D11, T28, terminal) |
 | `E_OVER_LIMIT` | no | deadline/thread-cost wait (T29), `threads.starts_per_24h` reached |
 | `E_CAP` | no | row, size or quota cap (memory, files) |
@@ -702,7 +698,7 @@ still applies.
 
 Usage: one row per `turn_end` (01 §7), model via §7.3. Labels (R-E11): `messages.kind` = `reply.kind`; `run_label`
 frames; dispatch `outcome`; audit `terminal_reject`, `nudge_fired`, `thread_start` vs direct answer derived from the
-run's ops. Determinism (R-E13): every limit, `threads.max_running` and `digest.window` are project config (§6).
+run's ops. Determinism (R-E13): every limit and `threads.max_running` are project config (§6); hints have no timer (D306).
 `pp stats` (release) computes 06 §3.1 code metrics over a window, text or `--json`. `pp eval run <scenario|--suite s>
 [--repeats k]`, `compare --base <sha> --cand <sha> --suite <s> --repeats k`, `report`, `export <trial>` (test build):
 a throwaway project and state dir per trial, torn down after, artefact bundle (store, session files, trace) kept.

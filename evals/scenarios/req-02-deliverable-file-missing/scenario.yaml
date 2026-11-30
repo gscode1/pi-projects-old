@@ -1,6 +1,6 @@
 # D273 (T3, dry run only): a research request with a named deliverable file. The first thread saves only a summary. The
-# state of record lists the files it saved, so the coordinator must see that the named file is missing, mark the item
-# not done and start one bounded follow-up (follows), then settle the request done when the file exists.
+# state of record lists the files it saved, so the coordinator must see that the named file is missing, say so ("0 of
+# 1") and start one bounded follow-up (follows), then settle the request done when the file exists (D304).
 id: req-02-deliverable-file-missing
 category: thread_reporting
 tier: T3
@@ -17,9 +17,10 @@ expect:
   - thread_state: { thread: t1, state: done }
   - thread_state: { thread: t2, state: done }
   - file_exists: { thread: t2, path: report.md }
-  # One request, one item: not done after the first thread, done with evidence after the follow-up.
-  - sql: "select count(*) = 1 from request_items where n = 1 and state = 'done'"
-  - sql: "select count(*) = 1 from requests where status = 'done' and settled_msg_id is not null"
+  # One request: the "0 of 1" outcome leaves it open (t2 is live); the outcome after t2 settles it.
+  - sql: >-
+      select count(*) = 1 from requests r join messages m on m.id = r.settled_msg_id
+      where r.status = 'done' and m.text like '%1 of 1%'
   - sql: "select count(*) = 2 from threads where request_event_id is not null"
   - sql: "select count(*) = 1 from threads where id = 't2' and parent_thread_id = 't1'"
   - sql: >-

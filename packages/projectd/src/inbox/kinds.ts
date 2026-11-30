@@ -41,17 +41,3 @@ export function targetRole(target: string): EventTargetRole {
   if (/^t[1-9][0-9]*$/.test(target)) return "thread";
   throw new RangeError(`invalid event target ${target}`);
 }
-
-/** Origin `operator` is reserved for `operator_message`; only `reply` acks it (D17, D287). */
-export const OPERATOR_ACK_TOOLS = ["reply"] as const;
-
-/** Tools whose `event_ids` ack (04 §1.1). */
-export const ACK_TOOLS = [
-  "reply",
-  "no_reply_needed",
-  "thread_start",
-  "thread_send",
-  "thread_restart",
-  "thread_cancel",
-] as const;
-export type AckTool = (typeof ACK_TOOLS)[number];

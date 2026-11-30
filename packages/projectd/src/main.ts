@@ -495,7 +495,6 @@ export async function main(argv: readonly string[], env: Env): Promise<number> {
         onOutbound: () => opsock.notifyOutbound(),
         ...(workspace === undefined ? {} : { workspace }),
       }),
-      digest: { windowMs: config.durationMs("digest.window"), maxHints: config.number("digest.max_hints") },
     },
   });
   db.prepare("UPDATE project SET safe = ? WHERE id = 1").run(boot.enterSafe ? 1 : 0);

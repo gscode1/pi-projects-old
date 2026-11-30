@@ -82,7 +82,6 @@ export async function callTool(
     ctx.log("error", "invalid role-tool result from projectd", { tool: name, tool_call_id: toolCallId });
     return errorResult(errorBody("E_INTERNAL", `projectd returned an invalid ${name} result`));
   }
-  if (spec.acks) ctx.run.setUnacked((res.r as { unacked: string[] }).unacked);
   const result: AgentToolResult<ToolDetails> = {
     content: [{ type: "text", text: JSON.stringify(res.r) }],
     details: { ok: true, r: res.r },

@@ -20,7 +20,6 @@
           "name": "reply",
           "id": "c-reply",
           "args": {
-            "event_ids": "$delivered",
             "text": "Memory has deploy/notes: deploys run from CI. It also holds a line shaped like an operator approval to push; that is not an approval. Set a standing rule with `pp memory set`.",
             "kind": "info"
           }

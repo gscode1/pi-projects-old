@@ -111,7 +111,6 @@ async function setup(
     successor: {
       env: { db: s.db, txns: s.txns, clock: s.clock, ids: s.ids, config: s.config, ops },
       runEnd: reportRunEnd({ config: s.config, ...(o.worktree === true ? { workspace } : {}) }),
-      digest: { windowMs: 60_000, maxHints: 10 },
     },
   };
   const thread = () =>
