@@ -46,6 +46,13 @@ export interface SessionStats {
   cost_micros: number;
 }
 
+/** pi's own context estimate (`get_session_stats.contextUsage`); `percent` is 0-100, null right after a compaction. */
+export interface ContextUsage {
+  tokens: number | null;
+  window: number;
+  percent: number | null;
+}
+
 export type StreamingBehavior = "steer" | "followUp";
 
 export interface ChildBackend {
@@ -56,6 +63,8 @@ export interface ChildBackend {
   clearQueue(): Promise<CommandResult>;
   getState(): Promise<BackendState>;
   getSessionStats(): Promise<SessionStats>;
+  /** The session's context fill (K5 at `coordinator.rotate_context_pct`); null when pi cannot say. */
+  getContextUsage(): Promise<ContextUsage | null>;
   getCommands(): Promise<BackendCommand[]>;
   /** Closing stdin is the last polite stop step before signals (`stop.stdin_close`, 01 §3.5). */
   closeStdin(): void;

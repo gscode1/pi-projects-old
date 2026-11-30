@@ -264,7 +264,7 @@ tool call id (bash.ts:79-95), so the override's `execute(toolCallId, …)` build
   this hook (#36); projectd covers them. The memory save nudge is cut (D1, P38).
 - **Compaction (D14, P28).** Coordinator: `session_before_compact` → `{ cancel: true }` for every reason
   (extensions.md:539-546) and `compaction_blocked{reason}` on fd 3; projectd rotates (01 K5) at once on `overflow`,
-  else at settle, and at 80 % context (#25). pi calls the hook only when it finds history to compact (spike S13); with
+  else at settle, and at 80 % context (D224: pi's `contextUsage` read after a passing run). pi calls the hook only when it finds history to compact (spike S13); with
   too little history the overflow surfaces directly as an assistant error stop, so projectd also rotates on an error
   stop that pi-ai's `isContextOverflow` matches. Threads keep pi auto-compaction (observed as a span). `RpcBackend` has
   no `setAutoCompaction`; a test asserts `set_auto_compaction` is never written to a child [code; S13].

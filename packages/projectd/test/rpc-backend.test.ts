@@ -90,6 +90,30 @@ describe("RpcBackend (T1)", () => {
     expect(await stats).toEqual({ input_tokens: 10, output_tokens: 5, cache_tokens: 3, cost_micros: 42_100 });
   });
 
+  it("reads the context fill from get_session_stats (K5 at 80 %, D224)", async () => {
+    const pi = fakePi();
+    const b = new RpcBackend({ child: pi.child, clock: new FakeClock() });
+    const filled = b.getContextUsage();
+    await tick();
+    const stats = (contextUsage?: unknown) => ({
+      type: "response",
+      command: "get_session_stats",
+      success: true,
+      data: { tokens: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 }, cost: 0, contextUsage },
+    });
+    pi.send({ id: "r1", ...stats({ tokens: 82_000, contextWindow: 100_000, percent: 82 }) });
+    expect(await filled).toEqual({ tokens: 82_000, window: 100_000, percent: 82 });
+    // After a compaction pi reports an unknown fill; with no window at all it reports nothing.
+    const unknown = b.getContextUsage();
+    await tick();
+    pi.send({ id: "r2", ...stats({ tokens: null, contextWindow: 100_000, percent: null }) });
+    expect(await unknown).toEqual({ tokens: null, window: 100_000, percent: null });
+    const none = b.getContextUsage();
+    await tick();
+    pi.send({ id: "r3", ...stats(undefined) });
+    expect(await none).toBeNull();
+  });
+
   it("maps pi events to 01 §3.1 signals and parses turn usage", () => {
     const usage = { input: 1234, output: 56, cacheRead: 7, cacheWrite: 8, totalTokens: 1305, cost: { total: 0.0421 } };
     const cases: [Record<string, unknown>, BackendEvent | undefined][] = [

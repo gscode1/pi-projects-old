@@ -74,6 +74,9 @@ function scriptedUsage(u: Usage): AssistantMessage["usage"] {
   };
 }
 
+/** pi's compaction prompt (`SUMMARIZATION_SYSTEM_PROMPT`) names this role. */
+const SUMMARIZER_MARK = "context summarization assistant";
+
 const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 
 /** Resolves when the signal aborts; without a signal it never resolves (the child is killed instead). */
@@ -232,9 +235,14 @@ export function createFauxStream(deps: FauxStreamDeps): StreamSimple {
 
   return (model, context, options) => {
     const out = createAssistantMessageEventStream();
+    // pi's own compaction summary call (a thread's auto-compaction, S18b) is not a scripted turn: it gets a fixed
+    // summary and leaves the cursor alone, so the script's steps still line up with the runs.
+    const summary = systemPromptText(context).includes(SUMMARIZER_MARK);
     // `expect(...)` steps are checks, not responses: each one this call reaches is checked and passed over.
-    let index = deps.takeIndex();
-    let step = deps.script.steps[index];
+    let index = summary ? -1 : deps.takeIndex();
+    let step: Step | undefined = summary
+      ? { kind: "text", text: "## Summary\npp-faux compaction summary." }
+      : deps.script.steps[index];
     let failed: string | undefined;
     while (step?.kind === "expect" && failed === undefined) {
       const f = expectFailures(step.predicates, context);
