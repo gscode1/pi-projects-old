@@ -16,8 +16,8 @@ export const FAILED_AGENT_KEEP_MS = 7 * DAY_MS;
 
 /**
  * Step 6, "push (outbox `sending`)": a send in flight when projectd died either goes out again (an idempotent row:
- * back to `pending`) or is `uncertain` (the receiver may have it). There is no send loop before M9-1, so in M5 this
- * only holds the rule for the rows that loop will write.
+ * back to `pending`) or is `uncertain` (the receiver may have it). The send loop that writes `sending` rows is
+ * `outbox/send.ts` (D238).
  */
 export function reconcileOutbox(txns: Txns, clock: Clock): { requeued: number; uncertain: number } {
   return txns.tx("push_send", (tx) => {

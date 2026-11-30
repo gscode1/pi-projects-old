@@ -1,0 +1,22 @@
+{
+  "core": [
+    "cd-01-add-function",
+    "cd-02-followup-after-done",
+    "sr-01-hung-tool-resume",
+    "sr-02-kill9-resume",
+    "lm-01-thread-cost-cap-card"
+  ],
+  "all": [
+    "cd-01-add-function",
+    "cd-02-followup-after-done",
+    "sr-01-hung-tool-resume",
+    "sr-02-kill9-resume",
+    "sr-03-provider-outage",
+    "lm-01-thread-cost-cap-card",
+    "lm-02-deadline-extension-card"
+  ],
+  "repeats": 3,
+  "budget_usd": 40,
+  "max_minutes": 180,
+  "parallel": 2
+}

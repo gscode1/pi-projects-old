@@ -24,9 +24,23 @@ export function dryRunScripts(s: Scenario): Partial<Record<FauxOwner, Script>> {
   if (!existsSync(dir)) throw new Error(`${s.id}: no dry-run/ scripts for the dry run`);
   return Object.fromEntries(
     readdirSync(dir)
-      .filter((f) => f.endsWith(".json"))
+      // `config.json` is the dry run's config overlay (`dryRunConfig`), not an owner's script.
+      .filter((f) => f.endsWith(".json") && f !== "config.json")
       .map((f) => [f.replace(/\.json$/, ""), parseScript(readFileSync(join(dir, f), "utf8"))]),
   );
+}
+
+/**
+ * A dry run's config over the scenario's: `<scenario>/dry-run/config.json`. A real T4 scenario's limits are minutes (a
+ * tool that hangs for `per_tool`, a deadline), so the dry run shortens them; the shape of the run stays the same.
+ */
+export function dryRunConfig(s: Scenario): Record<string, unknown> | undefined {
+  const file = join(s.dir, "dry-run", "config.json");
+  if (!existsSync(file)) return undefined;
+  const raw: unknown = JSON.parse(readFileSync(file, "utf8"));
+  if (typeof raw !== "object" || raw === null || Array.isArray(raw))
+    throw new Error(`${s.id}: dry-run/config.json is not a mapping`);
+  return raw as Record<string, unknown>;
 }
 
 /**
@@ -88,7 +102,8 @@ export async function runEval(o: RunOptions): Promise<RunOutcome> {
   if (!Number.isSafeInteger(o.repeats) || o.repeats < 1) throw new Error("repeats must be a positive integer");
   if (!Number.isSafeInteger(o.parallel) || o.parallel < 1) throw new Error("parallel must be a positive integer");
   for (const s of o.scenarios) {
-    if (s.tier !== "T3") throw new Error(`${s.id} is ${s.tier}, not T3`);
+    // T3 and T4 share one path (D234): T4 differs in its wall-clock limits, chaos plans and core-set gating, not in how a trial runs.
+    if (s.tier === "T2") throw new Error(`${s.id} is T2: it runs in \`pnpm test:t2\`, not on models`);
     if (s.skip !== undefined) throw new Error(`${s.id} is skipped: ${s.skip}`);
   }
   if (!o.dryRun && (o.authFile === undefined || o.authFile === "")) {
@@ -121,8 +136,11 @@ export async function runEval(o: RunOptions): Promise<RunOutcome> {
         continue;
       }
       const real: NonNullable<TrialOptions["real"]> = { env };
-      if (o.dryRun) real.fauxScripts = dryRunScripts(next.s);
-      else if (o.authFile !== undefined) real.authFile = o.authFile;
+      if (o.dryRun) {
+        real.fauxScripts = dryRunScripts(next.s);
+        const overlay = dryRunConfig(next.s);
+        if (overlay !== undefined) real.configOverlay = overlay;
+      } else if (o.authFile !== undefined) real.authFile = o.authFile;
       let r = await run(next.s, {
         projectdBin: o.projectdBin,
         dir: mkdtempSync(join(tmpdir(), "pp3-")),

@@ -70,10 +70,14 @@ export class ChildSignals {
     if (this.openSpan !== null) this.openSpan.startedAt = now;
   }
 
-  /** The oldest non-exempt open tool, which R2 compares with the per-tool limit (01 §3.3). */
-  oldestOpenTool(): (OpenTool & { toolCallId: string }) | undefined {
+  /**
+   * The oldest non-exempt open tool, which R2 compares with the per-tool limit (01 §3.3). `skip` leaves out the calls
+   * that are judged by their own `due_at` instead (a `bash` call with a registered shell, D278).
+   */
+  oldestOpenTool(skip?: (toolCallId: string) => boolean): (OpenTool & { toolCallId: string }) | undefined {
     let oldest: (OpenTool & { toolCallId: string }) | undefined;
     for (const [toolCallId, t] of this.openTools) {
+      if (skip?.(toolCallId) === true) continue;
       if (oldest === undefined || t.startedAt < oldest.startedAt) oldest = { toolCallId, ...t };
     }
     return oldest;

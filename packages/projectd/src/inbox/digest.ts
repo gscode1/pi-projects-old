@@ -6,6 +6,7 @@
 
 import { writeAudit } from "../audit/audit.ts";
 import type { Db } from "../store/db.ts";
+import { forwardWhileDegraded } from "../mode/degraded.ts";
 import { coordinatorSingleMode, digestsHeld } from "./dispatch.ts";
 import { createDigest, enqueueEvent, type InboxContext } from "./events.ts";
 
@@ -63,6 +64,7 @@ export function addHint(ctx: InboxContext, h: NewHint, limits: DigestLimits): Hi
     payload,
     ...(h.threadId === undefined ? {} : { threadId: h.threadId }),
   });
+  if (h.flush !== undefined && h.threadId !== undefined) forwardWhileDegraded(ctx, h.threadId, h.flush);
   return { hintId, digestId: flushDigest(ctx, limits) };
 }
 

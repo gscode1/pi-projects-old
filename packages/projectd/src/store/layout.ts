@@ -42,6 +42,10 @@ export interface StatePaths {
   backups: string;
   logs: string;
   projectdLog: string;
+  /** Touched on every on-time tick; `pp watchdog check` reads its mtime (04 §7.4). */
+  heartbeat: string;
+  /** One JSON line per action `pp watchdog check` took (04 §7.4). */
+  watchdogLog: string;
 }
 
 export function statePaths(root: string, projectId: string): StatePaths {
@@ -61,6 +65,8 @@ export function statePaths(root: string, projectId: string): StatePaths {
     backups: join(stateDir, "backups"),
     logs,
     projectdLog: join(logs, "projectd.jsonl"),
+    heartbeat: join(stateDir, "heartbeat"),
+    watchdogLog: join(logs, "watchdog.jsonl"),
   };
 }
 

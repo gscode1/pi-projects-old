@@ -24,7 +24,7 @@ Ship pi-projects v1: one operator, one project, a coordinator chat that delegate
 | Store | better-sqlite3, WAL, `synchronous=FULL` (D29), DDL v1, forward-only migrations, operations with per-tool identity (D28) | 02 §1-§2, §7 |
 | Children | pi 1.7.0 RPC children via `ChildHost` (D24); `--no-mcp` for every child (D45 withdrawn); per-child agent dir with `auth.json` symlink (D14); `--offline` for every child (D80); agent channel on an inherited socketpair (D5); a child exits within 5 s of losing projectd (FB5) | 03 §1, §3, §4 |
 | Package | `pi-projects` pi package: 23 role tools (incl. `web_fetch` for `readonly`, D58; no `react`/`thread_retitle`, D47), bash override with gate and shell registry (D6, D35), batch rule (D21), raw-args check, nudge, compaction cancel | 03 §2, 04 §1 |
-| Threads | `readonly` and `code` types; 11 states; worktree / shared / none via `WorkspaceProvider` (D27; a dirty base warns); `max_running` 2; `threads.starts_per_24h` (D52); `queued` without expiry (D2); follow-up threads (D11); auto-close after `workspace.retention_days` | 01 §1, 02 §5 |
+| Threads | `readonly` and `code` types; 11 states; worktree / shared / none via `WorkspaceProvider` (D27; a dirty base warns); `max_running` 10 (D276); `threads.starts_per_24h` (D52); `queued` without expiry (D2); follow-up threads (D11); auto-close after `workspace.retention_days` | 01 §1, 02 §5 |
 | Liveness | Watchdog rungs R0-R8c after D1 cuts; no thread turn cap, checkpoint no-progress count (D1); checkpoint steer and one +50 % extension (D9); restart budget; run-end contract; provider-outage fault incl. a single child (D20); clock gaps | 01 §3-§4, §6 |
 | Coordinator | One in-place re-prompt for a first run-end miss, rotate on every other failure (D16); rotation at 80 % context; idle stop after 30 min (D8); degraded mode; D17 reply rule; D22 | 01 §2 |
 | Operator | `pp` CLI (22 commands), operator socket (0700 dir, uid, ancestry best effort; no TTY gate, D32 reversed), cards that block their named thread (D10), `pp attach` relay (D12), `pp deliver` with diff stat and confirmation (D39), `pp run forget` (D40) | 04 §3, §5 |
@@ -232,7 +232,7 @@ the M4 gate; T3 smoke per prompt/tool/limit/model PR from M6; the core T4 set (D
 - **Goal:** the delegation loop: coordinator starts a thread, the thread works in its workspace, reports, and the
   coordinator replies.
 - **Deliverables:** thread state machine and admission with `max_running` (01 §1.1-§1.3); thread tools
-  (`thread_start/send/read/list/cancel/close/restart`, D11 follow-ups, D47; rolling `threads.starts_per_24h` with one
+  (`thread_start/send/read/list/cancel/close/restart`, D11 follow-ups, D47; optional rolling `threads.starts_per_24h` (default `none`, D276) with one
   operator post per window, D52; asynchronous worktree creation, D68); report outcomes O1-O7 incl. thread acks (D61),
   the checkpoint no-progress count (O4, D1), obligations, tickets and basic `wake_me` timers (`tm.wake_due`, T15, O6,
   re-arm; D77), late events `superseded` (D71) (01 §1.4-§1.5); the decision-card core (`decision_request`,
@@ -287,7 +287,7 @@ the M4 gate; T3 smoke per prompt/tool/limit/model PR from M6; the core T4 set (D
 - **Goal:** the operator uses pi-projects from a terminal; the eval harness drives it headless.
 - **Deliverables:** `pp` with global flags, project discovery, on-demand start, exit codes, `--json` (04 §5); full
   `pp init` on top of M3-11 (`instructions.md`, warnings, token caps, ntfy topic; it prints "watchdog: not
-  installed" until M9-2 adds the watchdog); `pp chat/send/inbox/status/threads/thread/attach/decide/deliver/run
+  installed" only with `--no-watchdog` or a failed install since M9-2); `pp chat/send/inbox/status/threads/thread/attach/decide/deliver/run
   forget/op resolve/logs/config/daemon/trace export`; attach sanitizer in projectd (03 §5, SEC-6); card reminders as
   card posts, `pp decide` (incl. `--text`) and the T-decision race tests (01 §1.5, 03 §6.1; the card core is M4-10);
   `pp deliver` with diff stat, skipped-snapshot warning and confirmation; interactive confirmation for
@@ -429,13 +429,13 @@ worktrees; "→ #" means it starts after that issue merges. Paths are under `pac
 | M8-1 | `wake_me` per-thread backoff, T16 escalation, gap coalescing | fake-clock backoff; T16 at the 4th wake; one coalesced dispatch after gap | A |
 | M8-2 | Cost guard: admission and turn_end, token caps, R7, capped mode, reserve | 80 % warn, 100 % capped, reserve answer; coordinator overshoot ≤ one turn at provider latency (D72, D236); FS-18 with a token-capped variant; reserve guard in tokens (`cost.operator_reserve_tokens`) stops an operator run on a $0 model; token cap trips on a $0 model | B |
 | M8-3 | Coordinator rotation, full handoff builder, idle stop | rotate at 80 % and overflow (K5); handoff has last 20 messages, open threads and cards; idle 30 min → stop, `--session` respawn (K7); S18b: pp-faux reports input tokens proportional to context so thread compaction and coordinator rotation at 80 % fire; 30 min with one long-lived thread and the coordinator; ≤ 300 MB per child (if S18b fails, revisit the budget with operator OK; D134) | C |
-| M8-4 | Degraded mode, D22, project faults (expiry from entry under `capped`/faults, D72) | FS-8, FS-12 10/10; pending messages template-answered at entry (D63); probe ladder continues every 10 min (D64); one post per fault set/clear | → M8-3 |
+| M8-4 | Degraded mode, D22, project faults (expiry from entry under `capped`/faults, D72; D228-D231) | FS-8, FS-12 10/10; pending messages template-answered at entry (D63); probe ladder continues every 10 min (D64); one post per fault set/clear | → M8-3 |
 | M8-5 | pp-chaos, T4 stall/limit and core code-delivery scenarios | `branch_tests_pass` grader; 3 stall-recovery, 2 limit and the 2 core code-delivery T4 scenarios green on the default model; core T4 set (D56) passes | → M8-1, M8-2, M8-3, M8-4 (`evals/`) |
 | M9-1 | ntfy channel and outbox retries | content-free payload; retry schedule; `dead` after 24 h | A |
 | M9-2 | Heartbeat watchdog: systemd unit + timer, LaunchAgents, pp watchdog | hang recovered by `pp watchdog check` on Linux and macOS; no `systemd-notify` in the code | B |
 | M9-3 | pp doctor full and pp stats | fixture per doctor check; stats JSON per metric catalogue incl. M-G4a1, M-RC1 by role, M-DEAD | C |
-| M9-4 | Release bundle, tarball proof, clean-VM install smoke | 04 §8.6 checks 1-4; install + loop on both OSes | D |
-| M9-5 | Upgrade, migration test, pi-pin resume CI job | v1 fixture DB migrates; S9 on previous-pin sessions as a CI job | → M9-4 |
+| M9-4 | Release bundle, tarball proof, clean-VM install smoke | 04 §8.6 checks 1-4; install + loop on both OSes. Done as `check:pack`, `scripts/smoke-install.mjs` and the `install-smoke` CI job; the loop runs on a test-build tarball (D245-D248) | D |
+| M9-5 | Upgrade, migration test, pi-pin resume CI job | v1 fixture DB migrates; S9 on previous-pin sessions as a CI job. Done as `migration-fixture.test.ts` over `fixtures/store/v1.db` (D258), the `pi-pin-resume` job over `fixtures/pi-sessions/` (D257), and the upgrade step of `install-smoke` (D259, D260) | → M9-4 |
 | M9-6 | Eval compare/report, nightly, pre-release jobs, infra void rule | compare prints the 06 §5.3 decision; voids ≤ 10 % reported; nightly baseline | E (`evals/`) |
 | M9-7 | Docs, threat-model README, F9 no-plugin test, 72 h soak, macOS suspend check | soak 0 leaked pgids, 0 M-INV; README per 03 §5; manual suspend/resume recorded | F |
 | M9-8 | Persona operator, judge and calibration, holdout split | judge TPR/TNR ≥ 0.85 on held-back labels; persona void rule; split stratified 70/30 | G (`evals/`) |
@@ -497,7 +497,7 @@ pnpm check =
 `test:t2` joined in M2-5; since M2-6 it is `scripts/run-t2.mjs` (budget 10 min, 06 §2; `--repeat n`). It runs on both
 OSes in PR CI while it stays short (≈ 20 s at M2-6); the nightly workflow runs T2 three times on both OSes (the
 macOS nightly of 06 §2, and the K8 flake watch). The macOS PR run moves to nightly only when T2 grows. From M3 add `test:invariants` (part of T2, listed separately so a
-failure names the invariant). From M9 add `check:pack` (04 §8.6 tarball proof 1-4). CI runs `pnpm check` on Linux and
+failure names the invariant). From M9 add `check:pack` (04 §8.6 tarball proof 1-4), run by the CI `pack` job and by hand, not by `pnpm check`. CI runs `pnpm check` on Linux and
 macOS for every PR; T3 smoke runs per 06 §6 triggers.
 
 ## 6. Risks and open decisions

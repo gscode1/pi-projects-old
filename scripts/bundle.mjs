@@ -25,7 +25,9 @@ const rawPlugin = {
   },
 };
 
+/** The package version; `PP_PACK_VERSION` overrides it so `scripts/pack.mjs` can build a "newer" tarball for the upgrade proof. */
 export async function pkgVersion() {
+  if (process.env.PP_PACK_VERSION !== undefined) return process.env.PP_PACK_VERSION;
   const pkg = JSON.parse(await readFile(join(ROOT, "packages/pi-projects/package.json"), "utf8"));
   return pkg.version;
 }
@@ -97,4 +99,14 @@ export async function bundlePiPackage({ outdir, test }) {
     join(outdir, "package.json"),
     JSON.stringify({ type: "module", pi: { extensions: ["./index.js"] } }, null, 2) + "\n",
   );
+}
+
+/** The test-only pp-faux extension as one file, for the test tarball of the install smoke (04 §8.6, never released). */
+export function bundleFaux({ outfile }) {
+  return bundle({
+    entry: "packages/testing/pp-faux/src/index.ts",
+    outfile,
+    test: true,
+    external: ["@earendil-works/*", "typebox", "typebox/*"],
+  });
 }

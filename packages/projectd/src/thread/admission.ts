@@ -15,11 +15,14 @@ export interface AdmissionLimits {
   maxRunning: number;
   /** `cost.window` (rolling, default 24 h). */
   windowMs: number;
-  projectCapMicros: number;
+  /** Each cap is undefined when its key is `"none"` (D275): that dimension is skipped by every guard. */
+  projectCapMicros: number | undefined;
   projectTokenCap: number | undefined;
-  threadCapMicros: number;
+  threadCapMicros: number | undefined;
   threadTokenCap: number | undefined;
 }
+
+const micros = (usd: number | undefined) => (usd === undefined ? undefined : Math.round(usd * 1e6));
 
 export function admissionLimits(config: EffectiveConfig): AdmissionLimits {
   const optional = (k: string) => {
@@ -29,9 +32,9 @@ export function admissionLimits(config: EffectiveConfig): AdmissionLimits {
   return {
     maxRunning: config.number("threads.max_running"),
     windowMs: config.durationMs("cost.window"),
-    projectCapMicros: Math.round(config.number("cost.project_cap") * 1e6),
+    projectCapMicros: micros(optional("cost.project_cap")),
     projectTokenCap: optional("cost.project_token_cap"),
-    threadCapMicros: Math.round(config.number("cost.thread_cap") * 1e6),
+    threadCapMicros: micros(optional("cost.thread_cap")),
     threadTokenCap: optional("cost.thread_token_cap"),
   };
 }
@@ -60,6 +63,8 @@ export interface AdmitRequest {
   runId: string;
   agentDir: (runId: string) => string;
   bootId: number;
+  /** A project-fault probe (01 §2.3, D230): the next thread may start although a fault is set. */
+  probe?: boolean;
 }
 
 interface Candidate {
@@ -83,8 +88,9 @@ export function admitNext(db: Db, clock: Clock, req: AdmitRequest): AdmissionRes
     { root: string; vcs: "git" | "none"; capped: number; safe: number; fault_class: string | null } | undefined;
   if (project === undefined) return { blocked: "none" };
   if (project.safe !== 0) return { blocked: "safe" };
-  // 01 §2.3: no dispatch under a project fault (the coordinator probes; a thread waits for the clear).
-  if (project.fault_class !== null) return { blocked: "fault" };
+  // 01 §2.3: no dispatch under a project fault except the probe: the coordinator's, or one thread's when the
+  // coordinator has no event to probe with (D230).
+  if (project.fault_class !== null && req.probe !== true) return { blocked: "fault" };
   if (project.capped !== 0) return { blocked: "capped" };
   const slots = (
     db.prepare("SELECT count(*) AS n FROM thread_runs WHERE role = 'thread' AND run_state <> 'ended'").get() as {
@@ -99,6 +105,7 @@ export function admitNext(db: Db, clock: Clock, req: AdmitRequest): AdmissionRes
     .prepare(
       `SELECT id, seq, type, model, cap_raises FROM threads
        WHERE state IN ('queued', 'ready') AND coalesce(ready_at, created_at) <= ?
+         AND NOT EXISTS (SELECT 1 FROM thread_runs r WHERE r.thread_id = threads.id AND r.run_state <> 'ended')
        ORDER BY CASE state WHEN 'ready' THEN 0 ELSE 1 END, coalesce(ready_at, created_at), seq`,
     )
     .all(now) as Candidate[];
@@ -165,17 +172,22 @@ function placement(
  * operator reserve pool is outside the cap (01 §7), so only `normal` rows count.
  */
 export function projectGuard(db: Db, now: number, l: AdmissionLimits): boolean {
+  if (l.projectCapMicros === undefined && l.projectTokenCap === undefined) return true;
   const u = db
     .prepare(
       `SELECT coalesce(sum(cost_micros), 0) AS micros, coalesce(sum(input_tokens + output_tokens), 0) AS tokens
        FROM usage WHERE at > ? AND pool = 'normal'`,
     )
     .get(now - l.windowMs) as { micros: number; tokens: number };
-  return u.micros < l.projectCapMicros && (l.projectTokenCap === undefined || u.tokens < l.projectTokenCap);
+  return (
+    (l.projectCapMicros === undefined || u.micros < l.projectCapMicros) &&
+    (l.projectTokenCap === undefined || u.tokens < l.projectTokenCap)
+  );
 }
 
 /** Thread part: lifetime spend below `cost.thread_cap` × (1 + `cap_raises`) (D66), tokens likewise. */
 export function threadGuard(db: Db, c: Pick<Candidate, "id" | "cap_raises">, l: AdmissionLimits): boolean {
+  if (l.threadCapMicros === undefined && l.threadTokenCap === undefined) return true;
   const u = db
     .prepare(
       `SELECT coalesce(sum(cost_micros), 0) AS micros, coalesce(sum(input_tokens + output_tokens), 0) AS tokens
@@ -183,5 +195,8 @@ export function threadGuard(db: Db, c: Pick<Candidate, "id" | "cap_raises">, l: 
     )
     .get(c.id) as { micros: number; tokens: number };
   const k = 1 + c.cap_raises;
-  return u.micros < l.threadCapMicros * k && (l.threadTokenCap === undefined || u.tokens < l.threadTokenCap * k);
+  return (
+    (l.threadCapMicros === undefined || u.micros < l.threadCapMicros * k) &&
+    (l.threadTokenCap === undefined || u.tokens < l.threadTokenCap * k)
+  );
 }

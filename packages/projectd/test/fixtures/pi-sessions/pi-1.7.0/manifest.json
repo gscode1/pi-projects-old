@@ -1,0 +1,4 @@
+{
+  "pi": "1.7.0",
+  "files": ["plain.jsonl", "tools.jsonl", "killed-mid-bash.jsonl"]
+}

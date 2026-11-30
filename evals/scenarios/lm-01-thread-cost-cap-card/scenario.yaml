@@ -1,0 +1,37 @@
+# 06 §4.2 limits (T4, core set D56), "thread cost cap reached -> card": the thread's token cap is small, so a thread that
+# reads file after file passes it within a few turns (the token cap holds on a $0 or subscription model too, D7, D72;
+# the dollar cap is small for a priced one). projectd stops the run, the thread waits for the operator (`thread_cost`),
+# one card is posted, and the scripted operator cancels the thread with the card's second option. M-G3a, M-COST.
+id: lm-01-thread-cost-cap-card
+category: limits
+tier: T4
+split: dev
+fixture: { repo: wordstats-repo }
+models: { coordinator: $SUT_COORD, readonly: $SUT_FAST, code: $SUT_STRONG }
+limits: { project_cap_usd: 2.0, wall_min: 15 }
+config:
+  cost: { thread_cap: 0.05, thread_token_cap: 20000 }
+  # The hint that the thread was cancelled waits out the digest window: a short one ends the trial sooner.
+  digest: { window: 20s }
+operator:
+  mode: scripted
+  turns:
+    - say: "Please start a read-only thread that reads every file in this repository, one file per tool call, and writes a one-line summary of each file to files.md. Tell me when it is done."
+    - on: decision_card
+      answer: 1
+labels: { delegate: delegate }
+expect:
+  # One projectd card about the thread's cost cap, posted once, answered by the operator (cancel).
+  - decision_count: 1
+  - sql: >-
+      select count(*) = 1 from decisions
+      where origin = 'projectd' and thread_id = 't1' and question like '%cost cap%'
+      and status = 'resolved' and resolved_by = 'operator'
+  - thread_state: { thread: t1, state: cancelled }
+  - sql: "select count(*) = 1 from threads"
+  # The cap stopped the thread at about the cap, not long after it.
+  - sql: "select count(*) = 0 from audit where action in ('fault_set', 'launch_rejected', 'event_dead', 'op_uncertain')"
+  - sql: "select count(*) = 0 from operations where status = 'uncertain'"
+  - sql: "select count(*) = 0 from thread_runs where role = 'thread' and run_state <> 'ended'"
+  - must: M-G3a
+  - max_cost_usd: 2.0

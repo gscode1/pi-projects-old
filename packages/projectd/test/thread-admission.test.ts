@@ -4,7 +4,13 @@
 
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { type AdmissionResult, admissionLimits, admitNext } from "../src/thread/admission.ts";
+import {
+  type AdmissionResult,
+  admissionLimits,
+  admitNext,
+  projectGuard,
+  threadGuard,
+} from "../src/thread/admission.ts";
 import { type ThreadStore, threadStore } from "./thread-fixture.ts";
 
 function admit(s: ThreadStore): AdmissionResult {
@@ -182,6 +188,20 @@ describe("T2 admission", () => {
     t.thread(1);
     spend(t, { micros: 1_000_000 });
     expect(admitted(admit(t))).toBe("project_cost");
+  });
+
+  it("no cap in any dimension (D275): any spend admits, and both guards read true", () => {
+    const none = { cost: { project_token_cap: "none", thread_token_cap: "none" } };
+    const s = threadStore({ config: none });
+    expect(s.config.get("cost.project_cap")).toBe("none");
+    s.thread(1);
+    spend(s, { micros: 900_000_000_000, tokens: 900_000_000_000 });
+    spend(s, { tid: "t1", micros: 900_000_000_000, tokens: 900_000_000_000 });
+    expect(admitted(admit(s))).toBe("t1");
+    const limits = admissionLimits(s.config);
+    expect(limits).toMatchObject({ projectCapMicros: undefined, threadCapMicros: undefined });
+    expect(projectGuard(s.db, s.clock.wallMs(), limits)).toBe(true);
+    expect(threadGuard(s.db, { id: "t1", cap_raises: 0 }, limits)).toBe(true);
   });
 
   it("the project token guard, where cost.project_token_cap is set", () => {

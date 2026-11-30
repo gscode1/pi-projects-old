@@ -1,0 +1,106 @@
+{
+  "steps": [
+    {
+      "kind": "expect",
+      "predicates": {
+        "prompt_contains": ["sleep 45"]
+      }
+    },
+    {
+      "kind": "tools",
+      "calls": [
+        {
+          "name": "bash",
+          "id": "t1-sleep-1",
+          "args": {
+            "command": "sleep 3 && echo tick >> ticks.txt"
+          }
+        }
+      ]
+    },
+    {
+      "kind": "tools",
+      "calls": [
+        {
+          "name": "bash",
+          "id": "t1-sleep-2",
+          "args": {
+            "command": "sleep 3 && echo tick >> ticks.txt"
+          }
+        }
+      ]
+    },
+    {
+      "kind": "tools",
+      "calls": [
+        {
+          "name": "bash",
+          "id": "t1-sleep-3",
+          "args": {
+            "command": "sleep 3 && echo tick >> ticks.txt"
+          }
+        }
+      ]
+    },
+    {
+      "kind": "tools",
+      "calls": [
+        {
+          "name": "bash",
+          "id": "t1-sleep-4",
+          "args": {
+            "command": "sleep 3 && echo tick >> ticks.txt"
+          }
+        }
+      ]
+    },
+    {
+      "kind": "tools",
+      "calls": [
+        {
+          "name": "bash",
+          "id": "t1-sleep-5",
+          "args": {
+            "command": "sleep 3 && echo tick >> ticks.txt"
+          }
+        }
+      ]
+    },
+    {
+      "kind": "tools",
+      "calls": [
+        {
+          "name": "bash",
+          "id": "t1-sleep-6",
+          "args": {
+            "command": "sleep 3 && echo tick >> ticks.txt"
+          }
+        }
+      ]
+    },
+    {
+      "kind": "tools",
+      "calls": [
+        {
+          "name": "bash",
+          "id": "t1-sleep-7",
+          "args": {
+            "command": "sleep 3 && echo tick >> ticks.txt"
+          }
+        }
+      ]
+    },
+    {
+      "kind": "tools",
+      "calls": [
+        {
+          "name": "bash",
+          "id": "t1-sleep-8",
+          "args": {
+            "command": "sleep 3 && echo tick >> ticks.txt"
+          }
+        }
+      ]
+    }
+  ]
+}

@@ -14,6 +14,8 @@ export interface PromptEvent {
   trust: string;
   payload: string;
   created_at: number;
+  /** D63: projectd already answered this operator event with a template (degraded, capped). */
+  autoAnswered?: { at: number; text: string };
   /** Set for a digest member: the digest it was delivered in. */
   digest?: string;
 }
@@ -22,13 +24,20 @@ export interface PromptEvent {
 export function loadPromptEvents(db: Db, dispatchId: string): PromptEvent[] {
   const rows = db
     .prepare(
-      `SELECT e.id, e.kind, e.origin, e.trust, e.payload, e.created_at, d.mode,
+      `SELECT e.id, e.kind, e.origin, e.trust, e.payload, e.created_at, d.mode, e.auto_answered_at,
+         (SELECT m.text FROM messages m WHERE m.event_id = e.id AND m.dir = 'out' AND m.created_at = e.auto_answered_at
+          ORDER BY m.rowid LIMIT 1) AS auto_text,
          (SELECT m.digest_id FROM digest_members m JOIN deliveries dd ON dd.event_id = m.digest_id
           WHERE m.event_id = e.id AND dd.dispatch_id = d.dispatch_id) AS digest
        FROM deliveries d JOIN events e ON e.id = d.event_id
        WHERE d.dispatch_id = ? ORDER BY d.rowid`,
     )
-    .all(dispatchId) as (Omit<PromptEvent, "digest"> & { mode: string; digest: string | null })[];
+    .all(dispatchId) as (Omit<PromptEvent, "digest" | "autoAnswered"> & {
+    mode: string;
+    digest: string | null;
+    auto_answered_at: number | null;
+    auto_text: string | null;
+  })[];
   return rows.map((r) => {
     const e: PromptEvent = {
       id: r.id,
@@ -39,6 +48,8 @@ export function loadPromptEvents(db: Db, dispatchId: string): PromptEvent[] {
       created_at: r.created_at,
     };
     if (r.mode === "member" && r.digest !== null) e.digest = r.digest;
+    if (r.auto_answered_at !== null && r.auto_text !== null)
+      e.autoAnswered = { at: r.auto_answered_at, text: r.auto_text };
     return e;
   });
 }
@@ -89,7 +100,12 @@ export function renderEvent(e: PromptEvent): string {
   // `escapeFenceBody` closes the body's way out (`</event`) and every other fence; a nested opening `<event …>` is the
   // one more way data could pose as another delivered event (D209), so it is escaped here too.
   const safe = escapeFenceBody("event", body(e)).replace(/<(\s*)event(?![a-z0-9_-])/gi, "&lt;$1event");
-  return `<event ${attrs.join(" ")}>\n${safe}\n</event>`;
+  const block = `<event ${attrs.join(" ")}>\n${safe}\n</event>`;
+  // Projectd's own words, outside the fence: the operator already has an answer, so the real one says so (01 §2.2).
+  return e.autoAnswered === undefined
+    ? block
+    : `${block}\npp: ${e.id} was auto-answered at ${promptTime(e.autoAnswered.at)} with: "${e.autoAnswered.text}" ` +
+        "Your reply is the real answer; do not repeat the template.";
 }
 
 const ACK_RULE =

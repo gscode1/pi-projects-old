@@ -19,6 +19,7 @@
   },
   "devDependencies": {
     "@pp/cli": "workspace:*",
+    "@pp/chaos": "workspace:*",
     "@pp/faux": "workspace:*",
     "@pp/pi-package": "workspace:*"
   }

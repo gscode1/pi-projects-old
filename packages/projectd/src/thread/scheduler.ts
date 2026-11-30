@@ -6,10 +6,13 @@ import type { ToolName } from "@pp/protocol";
 import type { Logger } from "../log/logger.ts";
 import { safe } from "../log/logger.ts";
 import { join } from "node:path";
+import { coordinatorDeliverable } from "../inbox/dispatch.ts";
+import { faultClass, probeDue, takeProbe } from "../mode/fault.ts";
 import { admissionLimits, admitNext } from "./admission.ts";
 import type { Operations } from "../ops/operations.ts";
 import type { WebFetchDeps } from "../webfetch/fetch.ts";
 import { ActiveTime } from "../watchdog/active.ts";
+import { stuckLimits } from "../watchdog/limits.ts";
 import { ThreadActor, type ThreadActorDeps } from "./actor.ts";
 import { threadToolHandlers } from "./handlers.ts";
 import { ThreadTools } from "./tools.ts";
@@ -74,10 +77,22 @@ export class ThreadScheduler {
    * live actor's rungs, then admission.
    */
   tick(): void {
-    this.d.shells.poll().catch((err: unknown) => this.d.log.error("shells.poll_failed", {}, err));
+    this.d.shells
+      .poll()
+      .then(() => this.stopStuckShells())
+      .catch((err: unknown) => this.d.log.error("shells.poll_failed", {}, err));
     this.active.tick();
     for (const a of this.actors.values()) a.tick();
     this.kick();
+  }
+
+  /** D278: one `sampleGroups` call for every open bash shell; each shell found quiet is stopped by its actor. */
+  private async stopStuckShells(): Promise<void> {
+    const { stuck, error } = await this.d.shells.detectStuck(stuckLimits(this.d.config));
+    if (error !== undefined) this.d.log.warn("shells.sample_failed", {}, error);
+    for (const s of stuck) {
+      for (const a of this.actors.values()) if (a.runId === s.runId && !a.ended) void a.stopShell(s.pgid, s.quietS);
+    }
   }
 
   /** `int.gap` (01 §6): every live actor opens its grace window. */
@@ -121,9 +136,14 @@ export class ThreadScheduler {
       const runId = ids();
       let r: ReturnType<typeof admitNext>;
       try {
-        r = txns.tx("admit", (db) =>
-          admitNext(db, clock, { limits, runId, agentDir: (id) => join(paths.agents, id), bootId }),
-        );
+        r = txns.tx("admit", (db) => {
+          const now = clock.wallMs();
+          // D230: with a fault set and the probe due, a thread is the probe when the coordinator has no event for it.
+          const probe = faultClass(db) !== null && probeDue(db, now) && !coordinatorDeliverable(db, now);
+          const res = admitNext(db, clock, { limits, runId, agentDir: (id) => join(paths.agents, id), bootId, probe });
+          if (probe && "admitted" in res) takeProbe(db, clock, config);
+          return res;
+        });
       } catch (err) {
         // The admission may have committed before the failure (a full disk, FS-16): such a run has no actor, so it
         // would hold its slot until the next restart. A store failure is `safe` mode's, not ours.

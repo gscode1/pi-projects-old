@@ -155,6 +155,7 @@ describe("--no-start and the read-only fallback", () => {
       "logs",
       "doctor",
       "trace",
+      "stats",
     ]);
   });
 });

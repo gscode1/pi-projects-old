@@ -20,9 +20,14 @@ export function projectUse(db: Db, now: number, l: CostLimits): WindowUse {
     .get(now - l.windowMs) as WindowUse;
 }
 
-/** How full the project cap is, 0..: the larger of the dollar and (where set) the token fraction. */
+/** How full the project cap is, 0..: the larger of the dollar and the token fraction, each only where set (D275). */
 export function fullness(u: WindowUse, l: CostLimits): number {
-  const dollars = l.projectCapMicros > 0 ? u.micros / l.projectCapMicros : Number.POSITIVE_INFINITY;
+  const dollars =
+    l.projectCapMicros === undefined
+      ? 0
+      : l.projectCapMicros > 0
+        ? u.micros / l.projectCapMicros
+        : Number.POSITIVE_INFINITY;
   const tokens = l.projectTokenCap === undefined ? 0 : u.tokens / l.projectTokenCap;
   return Math.max(dollars, tokens);
 }

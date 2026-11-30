@@ -129,6 +129,7 @@ describe("run_stamp (04 §7.3, R-E10)", () => {
       role_prompt_hash: null,
       prompt_hashes: {},
       instructions_hash: null,
+      capabilities_hash: null,
       model: "pp-faux/faux-1",
       thinking: null,
       limits_snapshot_hash: expect.stringMatching(/^[0-9a-f]{64}$/) as unknown,

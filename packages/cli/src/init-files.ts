@@ -36,6 +36,16 @@ export function initWarnings(vcs: "git" | "none"): string[] {
   out.push(
     "threat model (03 §5): a hostile thread, or code a code thread runs, acts as your OS user: it can read ~/.pi/agent/auth.json and your files, and use the network",
     "no irreversible gate in v1 (D3): a code thread can merge, force-push, deploy or send mail; protect with branch protection and scoped tokens",
+    "threads can push and publish with your credentials when asked (D274), and a running code thread can use your SSH agent (threads.ssh_agent, on by default); also `gh` auth and git credential helpers in HOME, and any env named in threads.bash_env_passthrough",
   );
   return out;
 }
+
+/** D275: the text `pp init` prints and `pp doctor` warns with while no cost cap is set. */
+export const NO_LIMIT_TEXT =
+  "No spending limit is set. The coordinator and threads can use your provider account without a cap; projectd " +
+  "records usage (`pp status`, `pp stats`) but stops nothing. To set one: `pp config set cost.project_cap <USD per " +
+  "24 h>` and `pp config set cost.thread_cap <USD>`.";
+
+/** D275: appended to the no-limit text when a mapped model has no price. */
+export const UNPRICED_TEXT = "This model has no price, so dollars read $0; use `cost.project_token_cap`.";

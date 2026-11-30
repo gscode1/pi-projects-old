@@ -1,8 +1,8 @@
 // `pp init` (04 §5; D77, D115, D178-D181): registers the project in `index.db`, creates the state dir and a
-// `config.toml` holding the model map (and the token caps an unpriced model needs, D7), validates it with projectd's
+// `config.toml` holding the model map (and optional token caps, D275), validates it with projectd's
 // own loader, then runs pi's `pi auth check --provider <p>` (03 §1.3) per provider with the bundled pi. A provider
 // that is not ready is a warning naming `pi auth login <p>`, not a failure: the registration stands and the operator
-// logs in afterwards. It also writes `instructions.md` and a generated ntfy topic, and always warns about the threat model. The watchdog is M9-2.
+// logs in afterwards. It also writes `instructions.md` and a generated ntfy topic, and always warns about the threat model. The watchdog is installed here unless `--no-watchdog` (M9-2).
 
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
@@ -24,8 +24,9 @@ import {
 } from "@pp/projectd";
 import { CliError, EXIT, lastValue, parseFlags, usage } from "../args.ts";
 import type { Ctx, Result } from "../context.ts";
-import { generateNtfyTopic, initWarnings, instructionsTemplate } from "../init-files.ts";
+import { generateNtfyTopic, initWarnings, instructionsTemplate, NO_LIMIT_TEXT, UNPRICED_TEXT } from "../init-files.ts";
 import type { Command } from "./command.ts";
+import { installForProject } from "./watchdog.ts";
 
 const ROLES = ["coordinator", "readonly", "code"] as const;
 type Role = (typeof ROLES)[number];
@@ -100,7 +101,11 @@ export function configToml(
     ...ROLES.map((r) => `${r} = ${JSON.stringify(models[r])}`),
   ];
   if (caps !== undefined) {
-    lines.push("", "# Required while a mapped model has no price (D7).", "[cost]");
+    lines.push(
+      "",
+      "# Optional token caps (D275); a model with no price reads $0, so token caps are its only bound.",
+      "[cost]",
+    );
     lines.push(`project_token_cap = ${caps.project}`, `thread_token_cap = ${caps.thread}`);
   }
   if (pushRemote !== undefined) lines.push("", "[workspace]", `push_remote = ${JSON.stringify(pushRemote)}`);
@@ -150,9 +155,6 @@ async function run(ctx: Ctx, argv: readonly string[]): Promise<Result> {
   const capsText = lastValue(p, "--token-cap");
   const caps = capsText === undefined ? undefined : parseTokenCaps(capsText);
   const unpriced = [...new Set(Object.values(models))].filter((m) => !isPriced(PI_CATALOG_PRICES, m));
-  if (unpriced.length > 0 && caps === undefined) {
-    throw usage(`${unpriced.join(", ")} has no price: --token-cap project=N,thread=N is required (D7)`);
-  }
 
   const data = dataRoot(ctx.env);
   const indexDb = statePaths(data, "x").indexDb;
@@ -196,6 +198,8 @@ async function run(ctx: Ctx, argv: readonly string[]): Promise<Result> {
   }
 
   const warnings = initWarnings(vcs);
+  // D275: no cap is the default; --token-cap sets the token dimension, so only a project with neither is told.
+  if (caps === undefined) warnings.push(unpriced.length > 0 ? `${NO_LIMIT_TEXT} ${UNPRICED_TEXT}` : NO_LIMIT_TEXT);
   let skip: ReadonlySet<string> = new Set();
   if (__PP_TEST__) skip = (await import("../testing/faux.ts")).FAUX_PROVIDERS;
   const providers = [...new Set(Object.values(models).map((m) => m.slice(0, m.indexOf("/"))))];
@@ -205,6 +209,21 @@ async function run(ctx: Ctx, argv: readonly string[]): Promise<Result> {
   for (const a of auth) {
     if (a.status === "not_ready" || a.status === "invalid") {
       warnings.push(`auth: ${a.provider} is ${a.status} (${a.reason ?? "?"}); run \`pi auth login ${a.provider}\``);
+    }
+  }
+  // The watchdog (04 §7.4): installed unless `--no-watchdog`. A failure is a warning, never a failed init.
+  let watchdog: "installed" | "not_installed" = "not_installed";
+  let watchdogLine = "watchdog: not installed (--no-watchdog)";
+  if (!p.bools.has("--no-watchdog")) {
+    try {
+      const w = await installForProject(ctx, { id, root, paths });
+      watchdog = "installed";
+      watchdogLine = `watchdog: installed (${w.files.length} files)`;
+      warnings.push(...w.notes);
+    } catch (e) {
+      const why = e instanceof Error ? e.message : String(e);
+      watchdogLine = "watchdog: not installed";
+      warnings.push(`watchdog: not installed (${why}); run \`pp watchdog install\``);
     }
   }
   for (const w of warnings) ctx.warn(w);
@@ -218,7 +237,7 @@ async function run(ctx: Ctx, argv: readonly string[]): Promise<Result> {
       models,
       instructions: paths.instructions,
       ntfy: { enabled: false, topic_set: true },
-      watchdog: "not_installed",
+      watchdog,
       auth,
       warnings,
     },
@@ -229,7 +248,7 @@ async function run(ctx: Ctx, argv: readonly string[]): Promise<Result> {
       `instructions ${paths.instructions}`,
       "ntfy       topic generated (channels.ntfy.topic), disabled until you set channels.ntfy.url",
       ...auth.map((a) => `auth       ${a.provider}: ${a.status}${a.reason ? ` (${a.reason})` : ""}`),
-      "watchdog: not installed",
+      watchdogLine,
     ],
   };
 }

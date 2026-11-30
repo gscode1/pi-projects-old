@@ -11,7 +11,7 @@
 // recovery are M5 (D97).
 
 import { type InstructionsEnv, pinnedInstructions } from "../instructions/pin.ts";
-import { parseDuration, type Payload, TOOLS } from "@pp/protocol";
+import { type Payload, TOOLS } from "@pp/protocol";
 import type { AttachHub } from "../attach/hub.ts";
 import { createProjectdCard } from "../cards/create.ts";
 import { fault } from "../fault/index.ts";
@@ -44,7 +44,8 @@ import type { ToolRun } from "../coord/tools.ts";
 import { type EnvInput, packageToolsFor } from "../host/launch.ts";
 import { prepareSpawn, type TestSpawnHooks } from "../host/spawn-spec.ts";
 import type { ChildHost, ChildIdentity, ExitInfo, SpawnResult } from "../host/types.ts";
-import { clearFaultOnProgress, classifyProviderStop, faultClass } from "../restart/provider.ts";
+import { setProjectFault } from "../mode/fault.ts";
+import { clearFaultOnProgress, classifyProviderStop, faultClass, probeAt } from "../restart/provider.ts";
 import { callsSinceCheckpoint, renderResumeCalls, threadRunIds } from "../restart/calls.ts";
 import { applyResume, applyStopDecision, applyWait, type SuccessorEnv } from "../restart/successor.ts";
 import { reapable, settleShellRows } from "../restart/shell-rows.ts";
@@ -57,14 +58,21 @@ import { enqueueEvent, type InboxContext } from "../inbox/events.ts";
 import { postOperator } from "../inbox/posts.ts";
 import { type SettleCause, settleDispatch } from "../inbox/settle.ts";
 import { type Logger, safe } from "../log/logger.ts";
-import { promptStamp, readRepoContext, welcomeSections } from "../prompts/index.ts";
+import {
+  capabilitiesHash,
+  capabilityFacts,
+  codeEnvOf,
+  promptStamp,
+  readRepoContext,
+  welcomeSections,
+} from "../prompts/index.ts";
 import type { Db } from "../store/db.ts";
 import type { StatePaths } from "../store/layout.ts";
 import type { Txns } from "../store/txn.ts";
 import { auditRung, auditStateChange } from "../trace/schema.ts";
 import { costLimits, evaluateCostMode } from "../cost/index.ts";
 import { capFailure } from "../watchdog/caps.ts";
-import { extensionMs, watchdogLimits } from "../watchdog/limits.ts";
+import { extensionMs, stuckLimits, watchdogLimits } from "../watchdog/limits.ts";
 import { GapGrace } from "../watchdog/gap.ts";
 import { type CapFailure, type Rung, selectRung } from "../watchdog/rungs.ts";
 import { writeRunStamp } from "../trace/stamp.ts";
@@ -185,6 +193,9 @@ export class ThreadActor {
   private readonly a: Admitted;
   private readonly mailbox: Mailbox;
   private child: Child | undefined;
+  /** Retains the OS identity even if constructing or wiring the child fails. */
+  private spawned: SpawnResult | undefined;
+  private setupError: string | undefined;
   private run: Run | undefined;
   private phase: ActorPhase = "launching";
   /** `thread_cancel` came while the child was still being spawned: the launch ends it instead of dispatching. */
@@ -221,7 +232,9 @@ export class ThreadActor {
 
   /** projectd shutdown: the child stops; the thread goes back to `ready`, not counted (01 §3.6). */
   stop(): Promise<void> {
-    return this.enqueue("stop", () => this.failure("projectd_stop", { counted: false }));
+    return this.enqueue("stop", () =>
+      this.spawned !== undefined ? this.cleanupSpawn() : this.failure("projectd_stop", { counted: false }),
+    );
   }
 
   drain(): Promise<void> {
@@ -318,6 +331,7 @@ export class ThreadActor {
           model,
           processEnv: this.d.spawn.processEnv,
           auth: this.d.spawn.auth,
+          codeEnv: codeEnvOf(config),
           ...(sessionFile === undefined ? {} : { sessionFile }),
         },
         this.d.spawn.test,
@@ -355,78 +369,172 @@ export class ThreadActor {
       return;
     }
 
-    const limits = welcomeLimits(config);
-    const stamp = promptStamp(a.type);
-    // One observation per spawn: the stamp's hash and the section's text come from the same pinned version (D213).
-    const pinned = pinnedInstructions(this.instructionsEnv(), paths.instructions);
-    const runGen = txns.tx("admit", (db) => {
-      const id = res.identity;
-      db.prepare(
-        `UPDATE thread_runs SET pid = ?, pgid = ?, pid_start = ?, os_boot_id = ?, containment = ?, proc_status = 'alive'
-         WHERE id = ?`,
-      ).run(id.leaderPid, id.pgid, id.leaderStart, id.osBootId, id.containment, a.runId);
-      const g = getThread(db, a.threadId)?.run_gen ?? 0;
-      writeRunStamp(db, clock, {
-        runId: a.runId,
-        model,
-        limits: { welcome: limits, thread: this.limitsSnapshot() },
-        configRevision: (db.prepare("SELECT coalesce(max(revision), 0) AS r FROM settings").get() as { r: number }).r,
-        thinking: config.string(`models.thinking.${a.type}`),
-        rolePromptHash: stamp.rolePromptHash,
-        instructionsHash: pinned.hash,
-        promptHashes: stamp.promptHashes,
-        runGen: g,
+    this.spawned = res;
+    try {
+      // Record the OS identity before any of the remaining, fallible setup work.
+      txns.tx("admit", (db) => {
+        const id = res.identity;
+        db.prepare(
+          `UPDATE thread_runs SET pid = ?, pgid = ?, pid_start = ?, os_boot_id = ?, containment = ?, proc_status = 'alive' WHERE id = ?`,
+        ).run(id.leaderPid, id.pgid, id.leaderStart, id.osBootId, id.containment, a.runId);
       });
-      return g;
-    });
+      const limits = welcomeLimits(config);
+      const stamp = promptStamp(a.type);
+      const caps = capabilityFacts(config);
+      // One observation per spawn: the stamp's hash and the section's text come from the same pinned version (D213).
+      const pinned = pinnedInstructions(this.instructionsEnv(), paths.instructions);
+      const runGen = txns.tx("admit", (db) => {
+        const g = getThread(db, a.threadId)?.run_gen ?? 0;
+        writeRunStamp(db, clock, {
+          runId: a.runId,
+          model,
+          limits: { welcome: limits, thread: this.limitsSnapshot() },
+          configRevision: (db.prepare("SELECT coalesce(max(revision), 0) AS r FROM settings").get() as { r: number }).r,
+          thinking: config.string(`models.thinking.${a.type}`),
+          rolePromptHash: stamp.rolePromptHash,
+          instructionsHash: pinned.hash,
+          capabilitiesHash: capabilitiesHash(a.type, caps),
+          promptHashes: stamp.promptHashes,
+          runGen: g,
+        });
+        return g;
+      });
 
-    const backend = this.d.makeBackend(res, a.runId);
-    const child: Child = {
-      identity: res.identity,
-      backend,
-      channel: new AgentChannel(res.agent),
-      exited: res.exited,
-      spawnedMono: clock.monotonicMs(),
-      grace: new GapGrace(),
-      handshake: new AbortController(),
-      owned: false,
-    };
-    this.child = child;
-    if (this.cancelRequested) {
-      txns.tx("run_end", (db) => this.markOwned(db, child, "stop_run", "cancel"));
-      return this.endChild(child, "cancel", { clean: false }, { kind: "none" });
+      const backend = this.d.makeBackend(res, a.runId);
+      const child: Child = {
+        identity: res.identity,
+        backend,
+        channel: new AgentChannel(res.agent),
+        exited: res.exited,
+        spawnedMono: clock.monotonicMs(),
+        grace: new GapGrace(),
+        handshake: new AbortController(),
+        owned: false,
+      };
+      this.child = child;
+      if (this.cancelRequested) {
+        txns.tx("run_end", (db) => this.markOwned(db, child, "stop_run", "cancel"));
+        await this.endChild(child, "cancel", { clean: false }, { kind: "none" });
+        this.spawned = undefined;
+        return;
+      }
+      backend.onEvent((e) => void this.enqueue(`rpc.${e.type}`, () => this.onBackendEvent(child, e)));
+      this.wireAttach(a.threadId, backend);
+      child.channel.onEvent((m, p) => void this.enqueue(`agent.${m}`, () => this.onAgentEvent(child, m, p)));
+      child.channel.setRequestHandler(
+        threadRequestHandler(
+          { threadId: a.threadId, type: a.type, runId: a.runId, run: () => this.toolRun(child) },
+          this.d.tools,
+          this.d.shells,
+        ),
+      );
+      void child.channel.closed.then(() => this.enqueue("agent.closed", () => this.onChannelClosed(child)));
+
+      const welcome: WelcomeBody = {
+        role: "thread",
+        thread_type: a.type,
+        run_id: a.runId,
+        run_gen: runGen,
+        limits,
+        sections: welcomeSections(a.type, {
+          instructions: pinned.text,
+          instructionsPending: pinned.pending_hash,
+          memory: loadMemory(db),
+          repoContext: readRepoContext(a.cwd, a.cwd, config.sizeBytes("threads.repo_context_max")),
+          nowMs: clock.wallMs(),
+          capabilities: caps,
+        }),
+        tool_names: packageToolsFor(a.type),
+        ...(a.type === "code" ? { bash_env_passthrough: [...codeEnvOf(config).bashPassthrough] } : {}),
+      };
+      const handshake = this.d.handshake ?? launchHandshake;
+      void handshake(child.channel, backend, this.d.expect, welcome, contract, { signal: child.handshake.signal }).then(
+        (r) => this.enqueue("handshake", () => this.onHandshake(child, r)),
+      );
+      this.spawned = undefined;
+    } catch (err) {
+      this.setupError = err instanceof Error ? err.message : String(err);
+      await this.cleanupSpawn();
     }
-    backend.onEvent((e) => void this.enqueue(`rpc.${e.type}`, () => this.onBackendEvent(child, e)));
-    this.wireAttach(a.threadId, backend);
-    child.channel.onEvent((m, p) => void this.enqueue(`agent.${m}`, () => this.onAgentEvent(child, m, p)));
-    child.channel.setRequestHandler(
-      threadRequestHandler(
-        { threadId: a.threadId, type: a.type, runId: a.runId, run: () => this.toolRun(child) },
-        this.d.tools,
-        this.d.shells,
-      ),
-    );
-    void child.channel.closed.then(() => this.enqueue("agent.closed", () => this.onChannelClosed(child)));
+  }
 
-    const welcome: WelcomeBody = {
-      role: "thread",
-      thread_type: a.type,
-      run_id: a.runId,
-      run_gen: runGen,
-      limits,
-      sections: welcomeSections(a.type, {
-        instructions: pinned.text,
-        instructionsPending: pinned.pending_hash,
-        memory: loadMemory(db),
-        repoContext: readRepoContext(a.cwd, a.cwd, config.sizeBytes("threads.repo_context_max")),
-        nowMs: clock.wallMs(),
-      }),
-      tool_names: packageToolsFor(a.type),
-    };
-    const handshake = this.d.handshake ?? launchHandshake;
-    void handshake(child.channel, backend, this.d.expect, welcome, contract, { signal: child.handshake.signal }).then(
-      (r) => this.enqueue("handshake", () => this.onHandshake(child, r)),
-    );
+  /** A spawned process is never treated as never-started, even if setup or a store write fails. */
+  private async cleanupSpawn(): Promise<void> {
+    const res = this.spawned;
+    if (res === undefined) return;
+    const { txns, clock, host, config } = this.d;
+    const detail = this.setupError ?? "projectd stopping during setup";
+    let intentError: unknown;
+    let alreadyEnded = false;
+    try {
+      txns.tx("admit", (db) => {
+        const state = (
+          db.prepare("SELECT run_state FROM thread_runs WHERE id = ?").get(this.runId) as { run_state: string }
+        ).run_state;
+        if (state === "ended") {
+          alreadyEnded = true;
+          return;
+        }
+        const id = res.identity;
+        db.prepare(
+          `UPDATE thread_runs SET pid = ?, pgid = ?, pid_start = ?, os_boot_id = ?, containment = ?,
+        proc_status = 'alive' WHERE id = ?`,
+        ).run(id.leaderPid, id.pgid, id.leaderStart, id.osBootId, id.containment, this.runId);
+        if (state !== "ending") {
+          claimAction(db, clock, this.runId, "kill", "setup_failed");
+          setRunState(db, clock, this.runId, null, "ending", "kill:setup_failed");
+          if (!this.cancelRequested) {
+            this.faultSet(db, "config", `launch setup: ${detail}`);
+            transitionThread(db, clock, {
+              threadId: this.threadId,
+              row: "T4",
+              to: "ready",
+              cause: "config",
+              readyAt: this.probeAt(),
+            });
+          }
+        }
+      });
+    } catch (err) {
+      // Even a failed store must not leave a live child behind. Keep the handle for reconciliation on a later tick.
+      intentError = err;
+    }
+    if (alreadyEnded) {
+      this.spawned = undefined;
+      this.child = undefined;
+      this.phase = "ended";
+      this.d.onReaped();
+      return;
+    }
+    if (this.child !== undefined) {
+      this.child.owned = true;
+      this.child.handshake.abort();
+      this.child.channel.close();
+    }
+    const shells = this.d.shells.groups(this.runId);
+    const killed = await host.killTree(res.identity, shells, { graceMs: config.durationMs("stop.term_grace") });
+    const reap = await host.reap(res.identity, reapable(shells, killed.shells), {
+      timeoutMs: config.durationMs("stop.reap_confirm"),
+    });
+    if (intentError !== undefined) throw intentError;
+    txns.txn2("reap", (db) => {
+      db.prepare(
+        "UPDATE thread_runs SET proc_status = ?, end_cause = ?, ended_at = ?, pending_action = NULL WHERE id = ?",
+      ).run(reap.confirmed ? "reaped" : "unkillable", "setup_failed", clock.wallMs(), this.runId);
+      for (const text of settleShellRows(db, clock, this.runId, killed.shells, reap)) {
+        postOperator(this.postCtx(db), { kind: "notice", text: `t${this.a.seq}: ${text}` });
+      }
+      if (reap.confirmed) setRunState(db, clock, this.runId, "ending", "ended", "int.reaped");
+      else
+        postOperator(this.postCtx(db), {
+          kind: "notice",
+          text: `t${this.a.seq}: process group ${res.identity.pgid} survived SIGKILL; its slot stays held.`,
+        });
+    });
+    this.spawned = undefined;
+    this.child = undefined;
+    this.phase = "ended";
+    if (reap.confirmed) this.d.onReaped();
   }
 
   private async onHandshake(child: Child, r: HandshakeResult): Promise<void> {
@@ -492,7 +600,7 @@ export class ThreadActor {
     child: Child,
     mode: DispatchMode,
     opts: { eventIds?: readonly string[]; continues?: string; db?: Db; completesAction?: boolean } = {},
-  ): void {
+  ): () => void {
     let text = "";
     // A resume tells the model what already ran (01 §3.5); read from the RPC logs before the transaction.
     const resume = mode === "resume" ? this.resumeLines() : undefined;
@@ -532,30 +640,34 @@ export class ThreadActor {
       return c;
     };
     const c = opts.db !== undefined ? commit(opts.db) : this.d.txns.tx("dispatch", commit);
-    const run: Run = {
-      dispatchId: c.dispatchId,
-      runGen: c.runGen,
-      scope: c.scopeEventId,
-      terminalAccepted: false,
-      dispatchedMono: this.d.clock.monotonicMs(),
-      started: false,
-      toolEnds: 0,
-      toolNames: new Map(),
-      builtinToolEnds: 0,
-      assistantMessages: 0,
-      lastStop: null,
-      signals: new ChildSignals(this.d.clock, ROLE_TOOL_NAMES),
-      progress: false,
-      cap: null,
+    const send = () => {
+      const run: Run = {
+        dispatchId: c.dispatchId,
+        runGen: c.runGen,
+        scope: c.scopeEventId,
+        terminalAccepted: false,
+        dispatchedMono: this.d.clock.monotonicMs(),
+        started: false,
+        toolEnds: 0,
+        toolNames: new Map(),
+        builtinToolEnds: 0,
+        assistantMessages: 0,
+        lastStop: null,
+        signals: new ChildSignals(this.d.clock, ROLE_TOOL_NAMES),
+        progress: false,
+        cap: null,
+      };
+      this.run = run;
+      // The prompt result is an input like any other: the mailbox never waits on the child.
+      child.backend.prompt(text).then(
+        (res) => void this.enqueue("rpc.prompt", () => this.onPromptResult(child, run, res)),
+        () => undefined,
+      );
+      // The stdin write is issued: the 02 §7.1 "Dispatch" effect boundary (04 §8.2).
+      if (__PP_TEST__) fault.at("dispatch:after_effect");
     };
-    this.run = run;
-    // The prompt result is an input like any other: the mailbox never waits on the child.
-    child.backend.prompt(text).then(
-      (res) => void this.enqueue("rpc.prompt", () => this.onPromptResult(child, run, res)),
-      () => undefined,
-    );
-    // The stdin write is issued: the 02 §7.1 "Dispatch" effect boundary (04 §8.2).
-    if (__PP_TEST__) fault.at("dispatch:after_effect");
+    if (opts.db === undefined) send();
+    return send;
   }
 
   /** The lines a resume prompt adds: the interrupted run and the calls completed since the last checkpoint. */
@@ -654,6 +766,7 @@ export class ThreadActor {
 
   private onAgentEvent(child: Child, m: string, p: Payload): Promise<void> | void {
     if (m === "shell_exit") return this.d.shells.shellExit(this.runId, p);
+    if (m === "shell_output") return this.d.shells.shellOutput(this.runId, p);
     if (child !== this.child || child.owned) return;
     if (m === "run_label" || m === "compaction_blocked") {
       recordLabel(
@@ -688,14 +801,13 @@ export class ThreadActor {
       if (fenced(db, clock, this.threadId, run.runGen, "agent_settled")) return "fenced" as const;
       setRunState(db, clock, this.runId, ["dispatching", "streaming"], "settled", "T9");
       const decision = this.decide(db, run);
-      this.run = undefined;
       if (decision.next === "dispatch") {
-        this.dispatch(child, decision.mode, {
+        const send = this.dispatch(child, decision.mode, {
           db,
           ...(decision.eventIds === undefined ? {} : { eventIds: decision.eventIds }),
           ...(decision.continues === undefined ? {} : { continues: decision.continues }),
         });
-        return "dispatched" as const;
+        return { send } as const;
       }
       if (decision.to === "running") throw new RangeError("a stop decision cannot keep the thread running");
       transitionThread(db, clock, {
@@ -707,11 +819,17 @@ export class ThreadActor {
         ...(decision.readyAt === undefined ? {} : { readyAt: decision.readyAt }),
       });
       if (decision.card !== undefined) this.waitCard(db, decision.card);
-      this.markOwned(db, child, "reap", `T9:${decision.to}`);
+      this.markOwned(db, child, "reap", `T9:${decision.to}`, false);
       return decision.afterReap === undefined ? ({} as const) : { afterReap: decision.afterReap };
     });
+    if (next !== "fenced") this.run = undefined;
+    if (next !== "fenced" && "send" in next) {
+      next.send();
+      return;
+    }
     // O1-O3, O5, O6 and O7 miss 2 are clean ends (03 §4.2): stdin closed first.
-    if (next !== "dispatched" && next !== "fenced") {
+    if (next !== "fenced") {
+      this.ownChild(child);
       return this.endChild(child, "run_end", { clean: true }, { kind: "none", ...next });
     }
   }
@@ -792,6 +910,7 @@ export class ThreadActor {
 
   /** 01 §3.1 tick: a stop step past its deadline, else the rungs on the signals as they stand. */
   private async onTick(at: number): Promise<void> {
+    if (this.spawned !== undefined && this.setupError !== undefined) return this.cleanupSpawn();
     const child = this.child;
     if (child === undefined || child.owned) return;
     if (this.action !== undefined) {
@@ -810,6 +929,29 @@ export class ThreadActor {
     // The await let nothing else run in this mailbox, but a stop may have been claimed from outside it.
     if (child !== this.child || child.owned || this.action !== undefined) return;
     await this.evaluate(alive, at);
+  }
+
+  /**
+   * D278: the detector found the shell quiet. Audit `wd.shell_stuck` and tell the package to stop that group (its
+   * TERM, grace, KILL) and fail the tool. The run continues; no restart is counted. If the package does not act, R2
+   * fires a minute past the shell's `due_at`.
+   */
+  stopShell(pgid: number, quietS: number): Promise<void> {
+    return this.enqueue("shell_stop", async () => {
+      const child = this.child;
+      if (child === undefined || child.owned || this.action !== undefined) return;
+      // One DB-only audit row: the 02 §7.1 "DB tool call" shape, so `PP_FAULT` brackets it like any such write.
+      this.d.txns.tx("tool_call", (db) => {
+        auditRung(db, this.d.clock, {
+          rung: "shell_stuck",
+          subject: this.threadId,
+          runGen: this.run?.runGen ?? 0,
+          successor: "shell_stop",
+          detail: { pgid, quiet_s: quietS },
+        });
+      });
+      await child.channel.sendEvent("shell_stop", { pgid, reason: "stuck", quiet_s: quietS }).catch(() => undefined);
+    });
   }
 
   /** `int.gap` (01 §6): baselines restart and one idle window of grace opens; active time adds only `dm` (D73). */
@@ -837,6 +979,9 @@ export class ThreadActor {
     };
     const runState =
       this.phase === "launching" ? "launching" : run === undefined ? "idle" : run.started ? "streaming" : "dispatching";
+    // D278: an open `bash` call with a registered shell is judged by its own `due_at`, not by the per-tool wall clock.
+    const bashDue = this.d.shells.bashDue(this.runId, stuckLimits(config));
+    const openBash = [...bashDue].filter(([id]) => run?.signals.openTools.has(id) === true).map(([, due]) => due);
     const rung = selectRung({
       now,
       limits: watchdogLimits(config, this.a.type),
@@ -849,6 +994,8 @@ export class ThreadActor {
       steer: { extensions: t.extensions, sentPeriod: t.steer_sent_period },
       cap: run?.cap ?? null,
       oldestToolAt: run?.signals.oldestOpenTool()?.startedAt ?? null,
+      perToolAt: run?.signals.oldestOpenTool((id) => bashDue.has(id))?.startedAt ?? null,
+      bashDueAt: openBash.length === 0 ? null : Math.min(...openBash),
       spanAt: run?.signals.openSpan?.startedAt ?? null,
       lastEventAt: run?.signals.lastEventAt ?? now,
     });
@@ -965,13 +1112,17 @@ export class ThreadActor {
   // ---- process end (01 §3.5 steps 4-5, 03 §4.2) ----
 
   /** Takes the child out of the actor's hands in the transaction that decides its end. */
-  private markOwned(db: Db, child: Child, kind: ActionKind, detail: string): void {
-    child.owned = true;
-    child.handshake.abort();
-    this.phase = "ending";
+  private markOwned(db: Db, child: Child, kind: ActionKind, detail: string, own = true): void {
+    if (own) this.ownChild(child);
     // 01 §3.4: the claim is the persisted CAS; a child another action already holds cannot take a second one.
     claimAction(db, this.d.clock, this.runId, kind, detail);
     setRunState(db, this.d.clock, this.runId, null, "ending", `${kind}:${detail}`);
+  }
+
+  private ownChild(child: Child): void {
+    child.owned = true;
+    child.handshake.abort();
+    this.phase = "ending";
   }
 
   // ---- stop_run (01 §3.5) ----
@@ -1162,7 +1313,7 @@ export class ThreadActor {
   /** T11: the resume prompt goes to the same child; the dispatch clears the claim (`int.action_done`). */
   private resumeInPlace(child: Child, action: StopAction, s: { rung: string; counted: boolean }): void {
     const { clock } = this.d;
-    this.d.txns.tx("dispatch", (db) => {
+    const send = this.d.txns.tx("dispatch", (db) => {
       setRunState(db, clock, this.runId, ["dispatching", "streaming"], "settled", "int.abort_settled");
       if (s.counted) db.prepare("UPDATE threads SET restarts_used = restarts_used + 1 WHERE id = ?").run(this.threadId);
       transitionThread(db, clock, { threadId: this.threadId, row: "T11", to: "running", cause: `resume:${s.rung}` });
@@ -1172,13 +1323,14 @@ export class ThreadActor {
         subject: this.threadId,
         detail: { kind: "stop_run", successor: encodeSuccessor({ kind: "resume", ...s }), in_place: true },
       });
-      this.dispatch(child, "resume", {
+      return this.dispatch(child, "resume", {
         db,
         completesAction: true,
         ...(action.run === undefined ? {} : { continues: action.run.dispatchId }),
       });
     });
     this.action = undefined;
+    send();
   }
 
   /**
@@ -1190,7 +1342,6 @@ export class ThreadActor {
     const { clock } = this.d;
     const run = action.run;
     if (run === undefined) return this.escalate("settled");
-    this.run = undefined;
     const result = this.d.txns.tx("run_end", (db) => {
       setRunState(db, clock, this.runId, ["dispatching", "streaming"], "settled", "int.abort_settled");
       const decision = this.decide(db, run);
@@ -1202,21 +1353,26 @@ export class ThreadActor {
       });
       if (decision.next === "dispatch") {
         transitionThread(db, clock, { threadId: this.threadId, row: "T14", to: "running", cause: "finalize" });
-        this.dispatch(child, decision.mode, {
+        const send = this.dispatch(child, decision.mode, {
           db,
           completesAction: true,
           ...(decision.eventIds === undefined ? {} : { eventIds: decision.eventIds }),
           ...(decision.continues === undefined ? {} : { continues: decision.continues }),
         });
-        return "dispatched" as const;
+        return { send } as const;
       }
       this.applyStop(db, "T14", decision);
       clearAction(db, this.runId);
-      this.markOwned(db, child, "reap", `T14:${decision.to}`);
+      this.markOwned(db, child, "reap", `T14:${decision.to}`, false);
       return decision.afterReap === undefined ? ({} as const) : { afterReap: decision.afterReap };
     });
+    this.run = undefined;
     this.action = undefined;
-    if (result === "dispatched") return;
+    if ("send" in result) {
+      result.send();
+      return;
+    }
+    this.ownChild(child);
     return this.endChild(child, "run_end", { clean: true }, { kind: "none", ...result });
   }
 
@@ -1385,28 +1541,19 @@ export class ThreadActor {
 
   // ---- project faults (01 §2.3) ----
 
-  /** `int.fault_set`: one operator post on set; the coordinator's probes clear it (D64). */
+  /** `int.fault_set`: one operator post on set; probes clear it (D64, D228). */
   private faultSet(db: Db, cls: string, detail: string): void {
-    const cur = (db.prepare("SELECT fault_class FROM project WHERE id = 1").get() as { fault_class: string | null })
-      .fault_class;
-    if (cur !== null) return;
-    db.prepare("UPDATE project SET fault_class = ? WHERE id = 1").run(cls);
-    writeAudit(db, this.d.clock, {
-      actor: "projectd",
-      action: "fault_set",
-      subject: "project",
-      detail: { class: cls, detail, thread: this.threadId },
-    });
-    postOperator(this.postCtx(db), {
-      kind: "notice",
+    setProjectFault(this.postCtx(db), this.d.config, {
+      class: cls,
+      by: this.threadId,
+      detail: { detail },
       text: `Pi cannot start: ${cls}: ${detail.slice(0, 300)}; fix it (see \`pp status\`); projectd retries on its own.`,
     });
   }
 
-  /** D64: a thread stopped by a fault is `ready` again at the next probe time (the first backoff step). */
+  /** D64: a thread stopped by a fault is `ready` again at the next probe (the ladder's next step). */
   private probeAt(): number {
-    const steps = (this.d.config.get("faults.probe_backoff") as string[]).map(parseDuration);
-    return this.d.clock.wallMs() + (steps[0] ?? 60_000);
+    return probeAt(this.d.db, this.d.clock);
   }
 
   // ---- helpers ----

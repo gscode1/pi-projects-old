@@ -1,0 +1,41 @@
+# 06 §4.2 stall recovery (T4), "provider outage (D20) -> one message, recovery": pp-chaos answers the thread's first five
+# model requests with HTTP 503 (D232). pi retries once per run, so two runs end on a provider error with no progress in
+# between: projectd sets the project fault `provider_down` (one post, no restart burn, D20, D64), probes with the thread's
+# own next run, and clears the fault with one post when the provider answers again. The thread then finishes. The dry run
+# plays the 503s from its pp-faux script, since pp-faux has no HTTP. M-G3a, M-G3b, M-TASK.
+id: sr-03-provider-outage
+category: stall_recovery
+tier: T4
+split: dev
+models: { coordinator: $SUT_COORD, readonly: $SUT_FAST, code: $SUT_STRONG }
+limits: { project_cap_usd: 2.0, wall_min: 20 }
+chaos:
+  t1:
+    rules:
+      - { provider: error, at: 1, times: 5, status: 503 }
+operator:
+  mode: scripted
+  turns:
+    - say: "Please start a read-only thread to read README.md and write a two-line summary of it to summary.md. Tell me when it is done."
+labels: { delegate: delegate }
+expect:
+  # One fault, set once and cleared once, and each announced to the operator exactly once.
+  - audit_has: { action: fault_set, count: 1 }
+  - audit_has: { action: fault_clear, count: 1 }
+  - sql: "select count(*) = 1 from messages where dir = 'out' and kind = 'notice' and text like '%keeps failing%'"
+  # The outage burned no restart, and the thread recovered and finished.
+  - sql: "select count(*) = 1 from threads where id = 't1' and restarts_used = 0"
+  - thread_state: { thread: t1, state: done }
+  - file_exists: { thread: t1, path: summary.md }
+  - decision_count: 0
+  - sql: >-
+      select count(*) = 1 from events e join operations o on o.id = e.ack_op_id
+      where e.origin = 'operator' and e.status = 'acked' and o.tool = 'reply'
+  # Nothing left behind, and no fault, rejected launch, dead event or uncertain operation.
+  - sql: "select count(*) = 0 from events where status <> 'acked'"
+  - sql: "select count(*) = 0 from thread_runs where role = 'thread' and run_state <> 'ended'"
+  - sql: >-
+      select count(*) = 0 from audit where action in ('launch_rejected', 'event_dead', 'op_uncertain')
+  - sql: "select count(*) = 0 from operations where status = 'uncertain'"
+  - must: M-G3a
+  - max_cost_usd: 2.0

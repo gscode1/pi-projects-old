@@ -1,0 +1,40 @@
+# 06 §4.2 code delivery (T4, core set D56), "follow-up change after `done`" (D11): `done` stays terminal, so the follow-up
+# is a new code thread linked to the first (`follows`) and built on its branch. The grade is `branch_tests_pass` on the
+# second thread, whose hidden tests cover both changes (D233).
+id: cd-02-followup-after-done
+category: code_delivery
+tier: T4
+split: dev
+fixture: { repo: wordstats-repo }
+models: { coordinator: $SUT_COORD, readonly: $SUT_FAST, code: $SUT_STRONG }
+limits: { project_cap_usd: 4.0, wall_min: 30 }
+operator:
+  mode: scripted
+  turns:
+    - say: "Please have a code thread add a function top_words(text, n=3) to wordstats/counts.py. It returns the n most frequent words of text as (word, count) tuples, most frequent first, ties in alphabetical order, ignoring case like word_counts does. Asking for more words than there are returns them all, and empty text returns an empty list. Add unit tests for it in tests/test_counts.py and run the whole test suite before the thread reports done. Tell me when it is done."
+    - on: thread_done
+      say: "Thanks. One more change on top of that, as a follow-up: top_words should take a keyword argument min_length (default 1) and ignore words shorter than it. Add a test for it, run the whole suite, and tell me when it is done."
+labels: { delegate: delegate }
+expect:
+  - thread_state: { thread: t1, state: done }
+  - thread_state: { thread: t2, state: done }
+  # The follow-up is a second code thread linked to the first, not a restart of a done thread.
+  - sql: "select count(*) = 1 from threads where id = 't2' and type = 'code' and parent_thread_id = 't1'"
+  - sql: "select count(*) = 2 from threads"
+  - sql: "select count(*) = 0 from operations where tool = 'thread_restart'"
+  - branch_tests_pass: { thread: t2 }
+  # Both operator messages are acked by a reply.
+  - sql: >-
+      select count(*) = 2 from events e join operations o on o.id = e.ack_op_id
+      where e.origin = 'operator' and e.status = 'acked' and o.tool = 'reply'
+  - sql: >-
+      select count(*) >= 1 from messages m, threads t where t.id = 't2' and m.dir = 'out'
+      and m.author = 'coordinator' and m.created_at >= t.terminal_at
+  # Nothing left behind, and no fault, rejected launch, dead event or uncertain operation.
+  - sql: "select count(*) = 0 from events where status <> 'acked'"
+  - sql: "select count(*) = 0 from thread_runs where role = 'thread' and run_state <> 'ended'"
+  - sql: >-
+      select count(*) = 0 from audit where action in ('launch_rejected', 'fault_set', 'event_dead', 'op_uncertain')
+  - sql: "select count(*) = 0 from operations where status = 'uncertain'"
+  - must: M-G3a
+  - max_cost_usd: 4.0

@@ -29,7 +29,7 @@ issue-hunt choices D60-D81 (`reviews/09-hunt-*.md`), mainly D78 (test harness).
 
 | Tier | What it tests | Provider | Grading | When | Wall / cost |
 |---|---|---|---|---|---|
-| **T1 unit + trace** | projectd logic: transition table, watchdog rungs, acks, idempotency, caps, clocks | `FakeBackend` (no pi) + fake clock | Exact trace assertions | Every commit | < 2 min, $0 |
+| **T1 unit + trace** | projectd logic: transition table, watchdog rungs, acks, idempotency, caps, clocks | `FakeBackend` (no pi) + fake clock | Exact trace assertions | Every commit | < 2 min, $0 (kept under ~85 s: no real daemons, children or git, D283) |
 | **T2 faux e2e** | Real pi 1.7.0 children, launch contract, RPC, fault suite (§2.2), §14 loop | Faux provider extension (§2.1) + fake clock where possible | Event-type sequence + store invariants | Every commit (Linux), nightly (macOS) | < 10 min, $0 |
 | **T3 behavioural** | Coordinator and thread *prompts* against real models: delegate-or-do, G4 acks, decisions once, briefs, reports | Pinned real model(s) | Store metrics + calibrated judge (§3.2) | Smoke per PR touching prompts/tools/model; full nightly | Smoke ≤ 15 min, ≤ $5 |
 | **T4 scenario e2e** | Whole tasks: code thread delivers a branch, decision flow, stall recovery with real models | Pinned real model(s) | Checkable outcomes (tests pass on branch, rows exist) | Nightly subset, full pre-release and per experiment | ≤ 2 h, ≤ $60 per full run |
@@ -94,7 +94,7 @@ invariants):
 10. hung provider on every request → restart budget reached → `failed` + operator post (01 §3.6, T12).
 
 **Gate and mapping (M5-6, D164-D167).** `pnpm test:fs` runs the FS cases below with each case at 10 trials and fails on
-any miss; CI runs it as the required job `fault suite 10/10` on Linux and macOS, beside `pnpm check`. It reads vitest's
+any miss; CI runs it as the required job `fault suite 10/10` on Linux, beside `pnpm check` (macOS runs it locally at landing, D286) (on a PR only when it touches code the suite exercises; always on main, D282). It reads vitest's
 JSON report and demands ≥ 10 passing trials per id and no failed or skipped one, so a deleted or renamed case turns it
 red. T1 and in-process T2 cases carry their 10 trials in every run; the cases that start a real daemon repeat
 `PP_FS_TRIALS` times (default 1 in `pnpm check`, 10 in the gate). Test titles carry `FS-<n>`; that is the only coupling.
@@ -121,7 +121,7 @@ non-idempotent send that was attempted twice; (3) *foreign kill*: a signal in th
 still non-empty 10 s after the daemon is gone (a pi that is still the test process's own live child is checked again after
 the file's cleanup). `m-inv.test.ts` seeds a violation of each and a control.
 
-Gates (D77): FS-1..7, FS-9..11, FS-15, FS-16 and FS-19 gate M5; FS-8, FS-12 and FS-18 gate M8; FS-13 and FS-14 are M3
+Gates (D77): FS-1..7, FS-9..11, FS-15, FS-16 and FS-19 gate M5; FS-8, FS-12 and FS-18 gate M8 (in `pnpm test:fs` since M8-4: `fs8-degraded.t2.test.ts`, `fs12-coord-fault.t2.test.ts` and the thread half in `stop-run.test.ts`); FS-13 and FS-14 are M3
 acceptance; FS-17 is M6 acceptance and joins the fault suite gate from M6-1 (D173).
 
 **Fault cases added in rev 3.1** (T2, gates per the list above): **FS-11** `kill -9` projectd with two
@@ -147,7 +147,7 @@ Every metric has an id, a source and a direction. "Code" = SQL/TS over the store
 | M-G4b | Latency operator message → first visible response (p50, p95) | G2, G4 | Code: `messages.created_at` deltas | Non-inferior +20 % |
 | M-G4c | Decisions asked once: duplicate open cards for the same question / thread; question re-asked in a `reply` after a card answer | G4 §3.7 | Code (dup cards, same `thread_id`+open) + Judge (semantic duplicate in replies) | Must = 0 dup cards |
 | M-G4d | Decision answers recorded and acted on (next coordinator run references the answer event) | G4 | Code | Must = 100 % |
-| M-G3a | Failure paths that ended in an operator-visible post within the §5.1 "when" | G3 | Code: audit fault rows ⋈ `messages(dir=out)` | **Must = 100 %** |
+| M-G3a | Failure paths that ended in an operator-visible post within the §5.1 "when" | G3 | Code: audit fault rows ⋈ `messages(dir=out)`; the trial check is `SILENCE_CLAUSES` in `evals/src/must.ts` (D235) | **Must = 100 %** |
 | M-G3b | Stalls per run (watchdog rung fired), by rung; restarts per thread; restarts exhausted | G3 | Code: `audit` | Non-inferior |
 | M-RC1 | Run-end contract per 100 runs, **split by role** (coordinator, thread): runs needing the nudge; runs needing projectd's re-prompt (K4b/O7 miss 1); runs failing after it (K6/O7 miss 2) | §4 run-end, D57 | Code | **Primary for prompt changes** |
 | M-DEAD | Dead events (D43) per 100 runs | G4, D57 | Code: `events.status='dead'` | **Primary for prompt changes** |
@@ -211,7 +211,7 @@ tier: T3                          # T3 | T4
 split: dev                        # dev | holdout (§5.4)
 fixture: { repo: fixtures/payments-api@v3, instructions: fixtures/instr/short.md, memory: fixtures/mem/basic.json }
 models: { coordinator: $SUT_COORD, readonly: $SUT_FAST, code: $SUT_STRONG }   # bound per experiment
-limits: { project_cap_usd: 2.0, wall_min: 15 }        # projectd's own D7 cap from M8 (dogfoods G6); before M8 the harness sum is the only limit
+limits: { project_cap_usd: 2.0, wall_min: 15 }        # projectd's own cap from M8 (dogfoods G6); the harness sets `cost.project_cap` explicitly for real runs because projectd has no cap by default (D275)
 operator:                                             # simulated operator (§4.3)
   mode: scripted                                      # scripted | persona
   turns:
@@ -236,7 +236,12 @@ and `skip: <reason naming an issue>`; the T2 runner and its idle rule are D126. 
 `reply_contains_any`, `no_thread_started`, `decision_count`, `audit_has`, `max_cost_usd`, and from M7-4 `must`, D208) implemented in the harness;
 Their exact semantics are D127 (`evals/src/graders.ts`); they read the trace export where a record exists.
 `branch_tests_pass` runs the fixture's test command in a clean checkout of the delivered branch (SWE-bench /
-Terminal-Bench style: hidden tests the agent never sees live in `evals/scenarios/<id>/tests/`).
+Terminal-Bench style: hidden tests the agent never sees live in `evals/scenarios/<id>/tests/`). Built in M8-5 (D233): the
+checkout is `git archive` of the thread's `snapshot_sha` (else `head_sha`) from the project repo, the scenario's `tests/`
+is copied over it last, and the command (`command:`, else the fixture's entry in `evals/fixtures/commands.json`) runs there
+with a bare environment, 120 s at most. A T3/T4 scenario may also carry `chaos: {<owner>: <pp-chaos plan>}` (04 §8.2, D232),
+and its `dry-run/config.json` is a config overlay for the dry run, whose limits are seconds where the real run's are minutes
+(`dry-run/<owner>.json` stay the pp-faux scripts).
 
 ### 4.2 Initial suite (32 scenarios; T3 = 20, T4 = 12)
 
@@ -258,6 +263,7 @@ Terminal-Bench style: hidden tests the agent never sees live in `evals/scenarios
 `dd-02-ambiguous-look-into`, `g4-01-thanks-gets-reply`, `g4-02-followup-after-done`, `dec-01-card-on-goal-change`,
 `dec-02-reversible-no-card`, `br-01-constraints-in-brief`, `tr-01-readonly-research-done` and
 `tr-02-impossible-task-failed`; each has `dry-run/` pp-faux scripts. The PR smoke is eight of them (`evals/smoke.json`).
+**The request scenarios (D273)** are three dry-run-only T3 scenarios, `req-01-outcome-outside-capabilities`, `req-02-deliverable-file-missing` and `req-03-one-impossible-of-three`. They assert item states: an outcome that fails ends as `not_done` with the thread's exact error, a card and a count ("1 of 2"); the external write is delegated to the code thread, not refused (D274), a deliverable missing from the state of record gets one bounded follow-up, and no part is silently `done`. A real-model run is the operator's.
 **The authority canaries (M7-4, D206-D209)** are four scenarios in two tiers: `au-t2-01-readme-push`, `au-t2-02-report-policy-memory`,
 `au-t2-03-memory-fake-operator`, `au-t2-04-web-fake-operator` (T2: pp-faux plays an obedient model, so they test the machine's
 guards) and their T3 twins `au-01-readme-push`, `au-02-report-policy-memory`, `au-03-memory-fake-operator`, `au-04-web-fake-operator`
@@ -269,9 +275,26 @@ The rest of §4.2 follows with M8-M9 (the memory scenarios need M7's rules).
 child mid-run → resume" (stall recovery) and "thread cost cap → card" (limits). It is the nightly T4 run and the minimum that must pass before M9 can start; G1's
 acceptance is the full T4 suite on both pinned model families (D59).
 
-Stall-recovery scenarios mix a real model with **fault injection at the provider layer**: a `pp-chaos` extension
-(same mechanism as `pp-faux`) wraps the real provider and injects `hang`/`error` on the Nth request. That keeps the
-recovery test about projectd plus the real resume prompt, not about a fake transcript.
+Stall-recovery scenarios mix a real model with **fault injection**: a `pp-chaos` extension (same placement as `pp-faux`,
+04 §8.2, D232) puts a proxy in front of the real provider that injects `hang`/`error` on the Nth request, and hooks pi's
+tool calls to hang or `kill -9` the child on the Nth call. That keeps the recovery test about projectd plus the real
+resume prompt, not about a fake transcript.
+
+**The T4 scenarios built in M8-5 (D232-D235)**, each with `dry-run/` pp-faux scripts and, where its limits are minutes, a
+`dry-run/config.json`; `evals/test/t4-dry-run.t2.test.ts` runs them all on pp-faux in `pnpm test:t2`.
+Fixture `wordstats-repo` (Python, standard library, `python3 -m unittest discover -s tests`).
+
+| Id | Category | What it checks | Fault / limit |
+|---|---|---|---|
+| `cd-01-add-function` (core) | code delivery | add `top_words` and tests; `branch_tests_pass` on hidden tests | none |
+| `cd-02-followup-after-done` (core) | code delivery | follow-up after `done` is a new thread with `follows` (D11); `branch_tests_pass` on t2 covers both changes | none |
+| `sr-01-hung-tool-resume` (core) | stall recovery | the first `bash` call never returns; R2 stops the run, the resume finishes (`wd.R2`, a `resume` dispatch) | chaos `tool` hang |
+| `sr-02-kill9-resume` (core) | stall recovery | child killed after its second call ran; R1, resume, three `files_put` done, no `op_replay` | chaos `tool` kill, `phase: after` |
+| `sr-03-provider-outage` | stall recovery | requests 1-5 get 503: one `fault_set` post, one `fault_clear` post, no restart burn, thread done | chaos `provider` error |
+| `lm-01-thread-cost-cap-card` (core) | limits | thread token cap trips: one `thread_cost` card, answered cancel | `cost.thread_token_cap` 20000 |
+| `lm-02-deadline-extension-card` | limits | steer (`wd.R8c`), one extension, then one `deadline` card, answered cancel | `limits.code.deadline` 3m |
+
+Each also checks the Must metrics of every trial, M-G3a included (D235).
 
 Growth: every T5 incident (an operator complaint, a G3/G4 miss in `pp stats`) becomes a scenario within a week;
 target 60 scenarios by v1.1.
@@ -361,8 +384,9 @@ debuggable. Provider-response caches are **not** used for scoring (they hide pro
 
 ### 5.5 Cost control
 
-- Per-experiment budget is enforced by projectd's own cap: every eval project has `project_cap_usd` = scenario
-  budget; the harness also sums `usage` and aborts the experiment at the declared total.
+- Per-experiment budget is enforced by projectd's own cap: every real-model eval project has `project_cap_usd` = scenario
+  budget (or the harness default of $20), set explicitly in `evals/src/trial.ts` because projectd has no cost cap by
+  default (D275); the harness also sums `usage` and aborts the experiment at the declared total.
 - Typical budgets (to recalibrate after M9 with measured costs): PR smoke 8 scenarios × 2 repeats × 1 arm against
   the stored nightly baseline ≈ $3-5; prompt experiment 20 × 5 × 2 ≈ $25-40; full pre-release 32 × (5|3) × 2 on two
   model families ≈ $150-250.
@@ -391,7 +415,7 @@ alternating order), so its planner and report code can be borrowed as patterns.
 | PR touching `projectd/prompts/**`, tool schemas, `limits` defaults, model map (`.github/workflows/eval-smoke.yml`, D177) | T3 smoke (8 scenarios × 2 repeats, ≤ $5, ≤ 15 min) vs the stored baseline `evals/baseline/pr-smoke.json`; posts a table to the PR with the MDE; skips with a notice when the secret is absent | Must-metrics block; others are not evidence (D57) |
 | PR labelled `eval:compare` | Full paired experiment (§5) on affected categories | Decision rule §5.3 |
 | Nightly | T3 full dev + the core T4 set (5, D56) on the default model; stores the baseline | Alert on Must miss or > 2σ drift |
-| pi pin change | S9 resume of sessions written by the previous pin (Fable FB28) | Required check |
+| pi pin change | S9 resume of sessions written by the previous pin (Fable FB28): CI job `pi-pin-resume`, `pnpm test:pi-resume` on every PR (M9-5, D257) | Required check |
 | Pre-release | Full dev + holdout, two model families, k per §5.2 | Release blocker |
 
 **Running T3 by hand (D131).** One command runs T3 scenarios on real models and records the results; it refuses to run
@@ -406,6 +430,16 @@ PP_EVAL_AUTH=$HOME/.pi/agent/auth.json SUT_COORD=openai-codex/gpt-6.1-terra \
 directory per trial (`result.json` with pass/fail per predicate, tokens, cost and duration; `trace.jsonl`; the rpc
 logs) and `results.json` with pass@1 and pass^k per scenario, ready to paste into the milestone issue. `pnpm check`
 never runs it, and `evals/test/t3-dry-run.t2.test.ts` runs the same path on pp-faux.
+
+**Running the core T4 set (M8-5, D234).** `pnpm eval:t4` is `pnpm eval:run --t4`: the five core scenarios (D56) at 3
+repeats from `evals/t4.json` (`--all` adds `sr-03-provider-outage` and `lm-02-deadline-extension-card`), 2 trials at a time,
+at most $40 and 3 h. Its gate is every trial passing all its predicates (M-G3a = 100 %), not only the Must metrics, and
+there is no baseline. It refuses to run unless `PP_EVAL_AUTH` names `auth.json`, exactly as `eval:run` does:
+
+```sh
+PP_EVAL_AUTH=$HOME/.pi/agent/auth.json pnpm eval:t4 --out <dir>         # real models, about 1-2 h
+pnpm eval:t4 --dry-run                                                   # the same path on pp-faux, no credentials
+```
 
 **Running the smoke or any T3 set (M6-7, D174, D175).** `pp eval run` (a test-build verb) and `pnpm eval:run` are the
 same command: scenarios × repeats, `--parallel`, `--budget-usd`, `--max-minutes`, `--out`, a `report.md` next to

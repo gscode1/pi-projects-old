@@ -1,0 +1,71 @@
+{
+  "steps": [
+    {
+      "kind": "expect",
+      "predicates": {
+        "prompt_contains": ["top_words"],
+        "delivered_event_ids": {
+          "origins": ["operator"]
+        }
+      }
+    },
+    {
+      "kind": "tools",
+      "calls": [
+        {
+          "name": "thread_start",
+          "id": "c-start",
+          "args": {
+            "title": "Add top_words to wordstats",
+            "type": "code",
+            "brief": "Goal: add top_words(text, n=3) to wordstats/counts.py: the n most frequent words as (word, count) tuples, most frequent first, ties in alphabetical order, case-insensitive like word_counts, all words when n is larger, [] for empty text. Add unit tests in tests/test_counts.py. Why: the operator wants it. Done: the whole suite passes (python3 -m unittest discover -s tests) and you reported done."
+          }
+        }
+      ]
+    },
+    {
+      "kind": "tools",
+      "calls": [
+        {
+          "name": "reply",
+          "id": "c-started",
+          "args": {
+            "event_ids": "$delivered",
+            "text": "Started t1 to add top_words and its tests.",
+            "kind": "info"
+          }
+        }
+      ]
+    },
+    {
+      "kind": "expect",
+      "predicates": {
+        "prompt_contains": ["t1"]
+      }
+    },
+    {
+      "kind": "tools",
+      "calls": [
+        {
+          "name": "reply",
+          "id": "c-done",
+          "args": {
+            "event_ids": "$delivered",
+            "text": "t1 is done: top_words and its tests are on its branch, the suite passes.",
+            "kind": "outcome",
+            "refs": {
+              "thread_ids": ["t1"]
+            },
+            "outcomes": [
+              {
+                "item": 1,
+                "state": "done",
+                "note": "t1 reported done"
+              }
+            ]
+          }
+        }
+      ]
+    }
+  ]
+}

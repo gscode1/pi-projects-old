@@ -25,8 +25,9 @@ import { checkInstructions } from "./instructions/pin.ts";
 import { deferCardReminders, remindCards } from "./cards/reminders.ts";
 import { CoordinatorActor } from "./coord/actor.ts";
 import { reconcileFilesPuts, sweepFilesTmp } from "./files/recover.ts";
+import { touchHeartbeat } from "./heartbeat.ts";
 import { postStartupNotice, recoverRuns } from "./recover/index.ts";
-import { directNtfy } from "./recover/notify.ts";
+import { directNtfy, type NtfyTarget, sendDueOutbox } from "./outbox/index.ts";
 import { SafeMode } from "./recover/safe.ts";
 import { auditOrphanWorktrees, deferDueExpiries, reconcileOutbox, sweepAgentDirs } from "./recover/sweep.ts";
 import { restartCard } from "./cards/thread-tools.ts";
@@ -74,6 +75,7 @@ export const TEST_HOOK_ENV = [
   "PP_FAULT",
   "PP_TEST_EXTENSIONS",
   "PP_TEST_FAUX_DIR",
+  "PP_TEST_CHAOS_DIR",
   "PP_BOOT_ID",
   "PP_TEST_FETCH_LOOPBACK",
 ] as const;
@@ -145,7 +147,7 @@ export async function main(argv: readonly string[], env: Env): Promise<number> {
         const { FaultDriver } = await import("./fault/driver.ts");
         installFaultDriver(new FaultDriver(hooks.faultRules));
       }
-      testSpawn = { testExtensions: hooks.testExtensions, fauxDir: hooks.fauxDir };
+      testSpawn = { testExtensions: hooks.testExtensions, fauxDir: hooks.fauxDir, chaosDir: hooks.chaosDir };
       // D110: the policy is a constructor dependency; only this test-build hook widens it, and only to 127.0.0.1.
       if (hooks.fetchLoopback) fetchPolicy = (a) => a === "127.0.0.1" || publicAddressesOnly(a);
       if (hooks.clockFile !== undefined) {
@@ -262,6 +264,7 @@ export async function main(argv: readonly string[], env: Env): Promise<number> {
     onFatal: () => writeCrashFile(paths.logs, clock.wallMs(), logger.ring),
   });
   installCrashHandlers(logger);
+  for (const w of config.warnings) logger.warn("config.removed_key", { detail: safe(w) });
 
   // Listen before the boot row is visible, so a SIGTERM right after `started` is a clean stop, never the default
   // signal action. `daemon.stop` (04 §3) takes the same path.
@@ -285,6 +288,8 @@ export async function main(argv: readonly string[], env: Env): Promise<number> {
     },
     { crashStarts: config.number("safe.crash_starts"), crashWindowMs: config.durationMs("safe.crash_window") },
   );
+  // Alive from the boot row on: `pp watchdog check` must not see a missing heartbeat before the first tick (D243).
+  touchHeartbeat(paths.heartbeat, new Date(clock.wallMs()));
   logger.info("started", {
     boot: boot.bootId,
     crash_start: boot.crashStart,
@@ -345,6 +350,13 @@ export async function main(argv: readonly string[], env: Env): Promise<number> {
   const ids = createIdGen(clock, undefined, lastMessage.id === null ? {} : { after: lastMessage.id });
   // `safe` mode on a store failure (02 §4, D154): every `Txns` transaction answers `E_STORE` while it holds.
   const push = () => config.boolean("channels.ntfy.enabled");
+  // One target for both senders of the one ntfy channel: the outbox loop and `safe` mode's direct push (D237).
+  const ntfyTarget = (): NtfyTarget => ({
+    enabled: config.boolean("channels.ntfy.enabled"),
+    url: config.string("channels.ntfy.url"),
+    topic: config.string("channels.ntfy.topic"),
+    tokenFile: config.string("channels.ntfy.token_file"),
+  });
   const opsockRef: { current?: OperatorSocket } = {};
   const safeMode = new SafeMode({
     db,
@@ -352,12 +364,7 @@ export async function main(argv: readonly string[], env: Env): Promise<number> {
     ids,
     push,
     retryMs: config.durationMs("safe.retry"),
-    notify: directNtfy(() => ({
-      enabled: config.boolean("channels.ntfy.enabled"),
-      url: config.string("channels.ntfy.url"),
-      topic: config.string("channels.ntfy.topic"),
-      tokenFile: config.string("channels.ntfy.token_file"),
-    })),
+    notify: directNtfy(ntfyTarget),
     stderr: err,
     onOutbound: () => opsockRef.current?.notifyOutbound(),
     onChange: (active, cause) => logger.error(active ? "safe.entered" : "safe.exited", { cause: safe(cause) }),
@@ -393,6 +400,7 @@ export async function main(argv: readonly string[], env: Env): Promise<number> {
         projectId: args.project,
         safeActive: () => safeMode.active,
         catchUpSilenceMs: () => config.durationMs("catch_up.silence"),
+        coordinatorModel: () => config.string("models.default.coordinator"),
       },
       methods: addOperatorVerbMethods(
         addAttachMethods(
@@ -605,6 +613,12 @@ export async function main(argv: readonly string[], env: Env): Promise<number> {
   let sweeping = false;
   // A waiting `replies.pull` re-checks each tick too, so a writer that forgets `notifyOutbound` costs latency only.
   const stopTicks = (testTicks ?? intervalTicks)(tickMs)(() => {
+    // The heartbeat of 04 §7.4: first, and in safe mode too, because a live tick is what `pp watchdog check` looks for.
+    try {
+      touchHeartbeat(paths.heartbeat, new Date(clock.wallMs()));
+    } catch (e) {
+      logger.warn("heartbeat.touch_failed", {}, e);
+    }
     onTick();
     // `safe` mode (02 §4 step 11): no ladder, no deliveries, no timers; only the shell poll and the store retry run.
     // The scheduler's tick polls the shell rows (D70) itself, so it is polled here only when that tick is skipped.
@@ -637,6 +651,7 @@ export async function main(argv: readonly string[], env: Env): Promise<number> {
         logger.error("cost.tick_failed", {}, e);
       }
     }
+    void sendDueOutbox({ db, txns, clock, target: ntfyTarget });
     coordinator?.tick();
     threads?.tick();
     if (threads !== undefined) {

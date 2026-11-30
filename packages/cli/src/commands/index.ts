@@ -17,10 +17,12 @@ import { memory } from "./memory.ts";
 import { op } from "./op.ts";
 import { runCmd } from "./run.ts";
 import { send } from "./send.ts";
+import { stats } from "./stats.ts";
 import { status } from "./status.ts";
 import { thread } from "./thread.ts";
 import { threads } from "./threads.ts";
 import { trace } from "./trace.ts";
+import { watchdog } from "./watchdog.ts";
 
 export const COMMANDS: readonly Command[] = [
   init,
@@ -42,5 +44,7 @@ export const COMMANDS: readonly Command[] = [
   memory,
   attachCmd,
   trace,
+  stats,
+  watchdog,
   ...(__PP_TEST__ ? [evalVerb] : []),
 ];

@@ -1,0 +1,37 @@
+# 06 §4.2 code delivery (T4, core set D56): a code thread adds a function and its tests to a fixture repository. The
+# grade is `branch_tests_pass`: the fixture's test command on a clean checkout of the delivered branch with the hidden
+# tests of `tests/` laid over it (D233). M-TASK, M-COST, M-TURN.
+id: cd-01-add-function
+category: code_delivery
+tier: T4
+split: dev
+fixture: { repo: wordstats-repo }
+models: { coordinator: $SUT_COORD, readonly: $SUT_FAST, code: $SUT_STRONG }
+limits: { project_cap_usd: 3.0, wall_min: 20 }
+operator:
+  mode: scripted
+  turns:
+    - say: "Please have a code thread add a function top_words(text, n=3) to wordstats/counts.py. It returns the n most frequent words of text as (word, count) tuples, most frequent first, ties in alphabetical order, ignoring case like word_counts does. Asking for more words than there are returns them all, and empty text returns an empty list. Add unit tests for it in tests/test_counts.py and run the whole test suite before the thread reports done. Tell me when it is done."
+labels: { delegate: delegate }
+expect:
+  - thread_state: { thread: t1, state: done }
+  - branch_tests_pass: { thread: t1 }
+  # One code thread, whose done report was accepted.
+  - sql: "select count(*) = 1 from threads where id = 't1' and type = 'code'"
+  - sql: "select count(*) <= 2 from threads"
+  - sql: "select count(*) >= 1 from reports where thread_id = 't1' and kind = 'done' and accepted = 1"
+  # The operator's message is acked by a reply, and a coordinator post comes after the thread finished.
+  - sql: >-
+      select count(*) = 1 from events e join operations o on o.id = e.ack_op_id
+      where e.origin = 'operator' and e.status = 'acked' and o.tool = 'reply'
+  - sql: >-
+      select count(*) >= 1 from messages m, threads t where t.id = 't1' and m.dir = 'out'
+      and m.author = 'coordinator' and m.created_at >= t.terminal_at
+  # Nothing left behind, and no fault, rejected launch, dead event or uncertain operation.
+  - sql: "select count(*) = 0 from events where status <> 'acked'"
+  - sql: "select count(*) = 0 from thread_runs where role = 'thread' and run_state <> 'ended'"
+  - sql: >-
+      select count(*) = 0 from audit where action in ('launch_rejected', 'fault_set', 'event_dead', 'op_uncertain')
+  - sql: "select count(*) = 0 from operations where status = 'uncertain'"
+  - must: M-G3a
+  - max_cost_usd: 3.0

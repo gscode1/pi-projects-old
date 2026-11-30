@@ -20,6 +20,7 @@ import type {
   CreateIntent,
   DiffStatResult,
   ProbeKind,
+  ProbeResult,
   PushIntent,
   RemoveIntent,
   SnapshotIntent,
@@ -200,7 +201,7 @@ export class WorkspaceService {
   }
 
   /**
-   * `pp deliver` or `deliver.push=true` on `done` (D39): a plain push of the deliverable branch from projectd's
+   * `pp deliver` (D39, D280: the only push projectd makes; `deliver.push` is gone): a plain push of the deliverable branch from projectd's
    * environment (D34). Only `worktree` workspaces of `done` or `closed` threads push. A failure leaves the thread
    * as it is, stores the error on the op and posts a notice; it is retried only by another `pp deliver` (FB25).
    */
@@ -212,6 +213,13 @@ export class WorkspaceService {
     const branch = row.branch ?? "";
     const sha = opts.sha ?? row.snapshot_sha ?? row.head_sha;
     if (sha === null) throw new PpError("E_STATE", `${threadId} has no recorded deliverable yet`);
+    // D280: already on the remote (a thread pushed it, or an earlier deliver did): nothing to push.
+    if (
+      (row.pushed_sha === sha && row.push_remote === opts.remote) ||
+      (sha === (row.snapshot_sha ?? row.head_sha) && (await this.observe(threadId, opts.remote)))
+    ) {
+      return { pushedSha: sha, replayed: true };
+    }
     const intent: PushIntent = { threadId, remote: opts.remote, branch, sha };
     let effectError: string | undefined;
     try {
@@ -251,6 +259,45 @@ export class WorkspaceService {
     }
   }
 
+  /**
+   * D274: one read-only `git ls-remote` of the thread's branch at `done`. When the remote shows it at the recorded
+   * sha (the thread pushed it itself, or `pp deliver` did), `pushed_sha` is set: an "observed" fact, not a claim.
+   * Never writes to the remote; a failed or inconclusive probe changes nothing.
+   */
+  async observe(threadId: string, remote: string): Promise<boolean> {
+    if (remote === "none") return false;
+    const row = workspaceRow(this.d.db, threadId);
+    if (row === undefined || row.kind !== "worktree" || row.branch === null) return false;
+    const sha = row.snapshot_sha ?? row.head_sha;
+    if (sha === null || row.pushed_sha === sha) return false;
+    let seen: ProbeResult;
+    try {
+      seen = await this.d.provider.probe({
+        kind: "branch_push",
+        opId: `observe:${threadId}`,
+        intent: { threadId, remote, branch: row.branch, sha },
+      });
+    } catch {
+      return false;
+    }
+    if (seen !== "done") return false;
+    const branch = row.branch;
+    this.d.txns.tx("branch_push", (db) => {
+      db.prepare(`UPDATE workspaces SET pushed_sha = ?, push_remote = ? WHERE thread_id = ?`).run(
+        sha,
+        remote,
+        threadId,
+      );
+      writeAudit(db, this.d.clock, {
+        actor: "projectd",
+        action: "branch_observed",
+        subject: threadId,
+        detail: { remote, branch, sha },
+      });
+    });
+    return true;
+  }
+
   /** The preconditions of a push (D39): a `done` or `closed` thread with a `worktree` branch and a real remote. */
   private deliverable(threadId: string, remote: string): { row: WorkspaceRow } {
     const db = this.d.db;
@@ -272,7 +319,9 @@ export class WorkspaceService {
    * base, and the uncommitted files the snapshot cap left out. Reads only.
    */
   async preview(threadId: string, remote: string): Promise<DeliverPreview> {
-    const { row } = this.deliverable(threadId, remote);
+    this.deliverable(threadId, remote);
+    await this.observe(threadId, remote);
+    const row = workspaceRow(this.d.db, threadId) as WorkspaceRow;
     const sha = row.snapshot_sha ?? row.head_sha;
     if (sha === null || row.base_sha === null)
       throw new PpError("E_STATE", `${threadId} has no recorded deliverable yet`);

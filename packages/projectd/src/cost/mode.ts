@@ -6,6 +6,7 @@
 import { writeAudit } from "../audit/audit.ts";
 import type { PostContext } from "../inbox/posts.ts";
 import { postOperator } from "../inbox/posts.ts";
+import { stampWaitExpiries } from "../mode/fault.ts";
 import { markAdmissible } from "../store/txn.ts";
 import { projectGuard } from "../thread/admission.ts";
 import { cappedUntil, fullness, projectUse } from "./guard.ts";
@@ -20,7 +21,7 @@ const stamp = (ms: number) => `${new Date(ms).toISOString().slice(0, 16).replace
 const usd = (micros: number) => `$${(micros / 1e6).toFixed(2)}`;
 
 function usedText(micros: number, tokens: number, l: CostLimits): string {
-  const parts = [`${usd(micros)} of ${usd(l.projectCapMicros)}`];
+  const parts = [l.projectCapMicros === undefined ? usd(micros) : `${usd(micros)} of ${usd(l.projectCapMicros)}`];
   if (l.projectTokenCap !== undefined) parts.push(`${tokens} of ${l.projectTokenCap} tokens`);
   return parts.join(", ");
 }
@@ -75,6 +76,7 @@ export function evaluateCostMode(ctx: PostContext, l: CostLimits): CostMode {
   switch (d.next) {
     case "cap": {
       db.prepare("UPDATE project SET capped = 1 WHERE id = 1").run();
+      stampWaitExpiries(db, now, l.waitExpiryMs);
       const until = cappedUntil(db, now, l);
       writeAudit(db, clock, {
         actor: "projectd",

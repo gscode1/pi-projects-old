@@ -26,6 +26,11 @@ const Durations = Type.Array(Duration, { minItems: 1 });
 const Count = (minimum = 0) => Type.Integer({ minimum });
 const Pct = (minimum = 0) => Type.Integer({ minimum, maximum: 100 });
 const Usd = Type.Number({ minimum: 0 });
+/** D275/D276: TOML has no null, so "no limit" is the literal `"none"`, which a project file can set to undo a global cap. */
+export const NONE = "none";
+const None = Type.Literal(NONE);
+const CapUsd = Type.Union([Usd, None]);
+const CapCount = (minimum = 1) => Type.Union([Count(minimum), None]);
 const Model = Type.String({ minLength: 1, maxLength: 200 });
 const Thinking = Type.Union(["off", "minimal", "low", "medium", "high", "xhigh"].map((l) => Type.Literal(l)));
 export const THINKING_LEVELS = ["off", "minimal", "low", "medium", "high", "xhigh"] as const;
@@ -50,6 +55,22 @@ const perType = <T extends string>(
 const ALL = ["readonly", "code", "coordinator"] as const;
 const THREADS = ["readonly", "code"] as const;
 
+/**
+ * Keys that no longer exist (D281). Load ignores them with one warning naming the decision (a project file or
+ * `settings` row that still has one must not stop projectd), `pp doctor` lists them and `pp config set` refuses them.
+ * Drop an entry after one release.
+ */
+export const REMOVED_KEYS: Readonly<Record<string, { decision: string; why: string }>> = {
+  "deliver.push": {
+    decision: "D280",
+    why: "projectd no longer pushes on done; the thread that was asked pushes, or the operator runs `pp deliver <thread>`",
+  },
+  "bash.default_timeout": {
+    decision: "D278",
+    why: "bash has no default timeout; a command is stopped only when it shows no output, no CPU and no process change for bash.stuck_after",
+  },
+};
+
 export const CONFIG_KEYS: Readonly<Record<string, ConfigKey>> = {
   ...perType(ALL, "start_window", Duration, ["2m", "2m", "2m"], "live"),
   ...perType(ALL, "idle_base", Duration, ["10m", "10m", "3m"], "live"),
@@ -63,19 +84,21 @@ export const CONFIG_KEYS: Readonly<Record<string, ConfigKey>> = {
   ),
   ...perType(ALL, "per_tool", Duration, ["5m", "20m", "2m"], "live"),
   ...perType(ALL, "span", Duration, ["10m", "10m", "10m"], "live"),
-  ...perType(THREADS, "deadline", Duration, ["2h", "4h"], "live"),
+  ...perType(THREADS, "deadline", Duration, ["4h", "8h"], "live"),
   ...perType(THREADS, "checkpoint_lead", Duration, ["10m", "15m"], "live"),
-  "limits.coordinator.run_deadline": key(Duration, "10m", "live"),
-  "limits.coordinator.turns": key(Count(1), 30, "live"),
+  "limits.coordinator.run_deadline": key(Duration, "20m", "live"),
+  "limits.coordinator.turns": key(Count(1), 60, "live"),
   "limits.no_progress_checkpoints": key(Count(1), 3, "live"),
   ...perType(THREADS, "restart_budget", Count(), [2, 2], "live"),
   ...perType(THREADS, "free_resumes", Count(), [3, 3], "live"),
   "limits.deadline_extension_pct": key(Pct(), 50, "live"),
-  "bash.default_timeout": key(Duration, "10m", "spawn"),
+  "bash.stuck_after": key(Duration, "10m", "live"),
+  "bash.stuck_cpu": key(Duration, "3s", "live"),
+  "bash.max_timeout": key(Duration, "2h", "spawn"),
   "bash.gate_ack_timeout": key(Duration, "10s", "spawn"),
-  "threads.max_running": key(Count(1), 2, "live"),
-  "threads.starts_per_24h": key(Count(1), 50, "live"),
-  "threads.ssh_agent": key(Type.Boolean(), false, "spawn"),
+  "threads.max_running": key(Count(1), 10, "live"),
+  "threads.starts_per_24h": key(CapCount(), NONE, "live"),
+  "threads.ssh_agent": key(Type.Boolean(), true, "spawn"),
   "threads.bash_env_passthrough": key(Type.Array(Type.String({ pattern: "^[A-Za-z_][A-Za-z0-9_]*$" })), [], "spawn"),
   "threads.repo_context_max": key(Size, "32KiB", "spawn"),
   "files.quota_bytes": key(Size, "100MiB", "live"),
@@ -97,11 +120,11 @@ export const CONFIG_KEYS: Readonly<Record<string, ConfigKey>> = {
   "web_fetch.max_redirects": key(Count(), 5, "live"),
   "auth.source": key(Type.Union([Type.Literal("auth.json"), Type.Literal("env")]), "auth.json", "spawn"),
   "auth.env_keys": key(Type.Array(Type.String({ pattern: "^[A-Za-z_][A-Za-z0-9_]*$" })), [], "spawn"),
-  "cost.project_cap": key(Usd, 20.0, "live"),
+  "cost.project_cap": key(CapUsd, NONE, "live"),
   "cost.window": key(Duration, "24h", "live"),
-  "cost.thread_cap": key(Usd, 5.0, "live"),
-  "cost.project_token_cap": key(Count(1), undefined, "live"),
-  "cost.thread_token_cap": key(Count(1), undefined, "live"),
+  "cost.thread_cap": key(CapUsd, NONE, "live"),
+  "cost.project_token_cap": key(CapCount(), NONE, "live"),
+  "cost.thread_token_cap": key(CapCount(), NONE, "live"),
   "cost.operator_reserve": key(Usd, 1.0, "live"),
   "cost.warn_pct": key(Pct(), 80, "live"),
   "cost.exit_pct": key(Pct(), 95, "live"),
@@ -112,7 +135,7 @@ export const CONFIG_KEYS: Readonly<Record<string, ConfigKey>> = {
   "coordinator.handoff_messages": key(Count(), 20, "live"),
   "coordinator.idle_stop": key(Duration, "30m", "live"),
   "coordinator.degraded_failures": key(Count(1), 2, "live"),
-  "coordinator.degraded_window": key(Duration, "10m", "live"),
+  "coordinator.degraded_window": key(Duration, "45m", "live"),
   "coordinator.backoff": key(Durations, ["1m", "2m", "5m", "10m"], "live"),
   "waits.coordinator_expiry": key(Duration, "30m", "live"),
   "waits.reminders": key(Durations, ["1h", "4h", "24h"], "live"),
@@ -145,7 +168,6 @@ export const CONFIG_KEYS: Readonly<Record<string, ConfigKey>> = {
   "workspace.retention_days": key(Count(1), 7, "live"),
   "workspace.snapshot_max_files": key(Count(1), 1000, "live"),
   "workspace.snapshot_max_bytes": key(Size, "50MiB", "live"),
-  "deliver.push": key(Type.Boolean(), false, "live"),
   "channels.ntfy.enabled": key(Type.Boolean(), false, "live"),
   "channels.ntfy.url": key(Type.String(), "", "live"),
   "channels.ntfy.topic": key(Type.String(), undefined, "live", { derived: "generated 128-bit topic (pp init)" }),

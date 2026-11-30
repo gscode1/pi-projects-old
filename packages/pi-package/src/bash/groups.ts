@@ -16,6 +16,8 @@ export const killGroup: GroupKill = (pgid, sig) => {
 
 export class ShellGroups {
   private readonly held = new Set<number>();
+  /** `shell_stop` (D278): what to do for a group whose command is still running. */
+  private readonly stops = new Map<number, (quietS: number | undefined) => void>();
   private readonly kill: GroupKill;
 
   constructor(kill: GroupKill = killGroup) {
@@ -33,6 +35,20 @@ export class ShellGroups {
    */
   prune(): void {
     for (const pgid of this.held) if (!this.kill(pgid, 0)) this.held.delete(pgid);
+  }
+
+  /** Registers the stop of a running call; the returned function unregisters it. */
+  onStop(pgid: number, stop: (quietS: number | undefined) => void): () => void {
+    this.stops.set(pgid, stop);
+    return () => this.stops.delete(pgid);
+  }
+
+  /** projectd's `shell_stop`: false when no call of ours runs in that group (a late or unknown frame is ignored). */
+  stop(pgid: number, quietS?: number): boolean {
+    const stop = this.stops.get(pgid);
+    if (stop === undefined) return false;
+    stop(quietS);
+    return true;
   }
 
   get pgids(): number[] {

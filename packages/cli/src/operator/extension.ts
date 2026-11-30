@@ -1,14 +1,15 @@
 // The operator's pi extension (D129, 04 §5): `/pp`, `/pp-decide`, chat mode and the `--pp-chat` flag. It runs inside the
 // operator's OWN interactive pi, never in a projectd child (children run `-ne`). Registration invariant, enforced by a
-// test: two commands, one flag, one `input` handler, no tool, no `sendMessage`/`sendUserMessage`, no `context`
-// handler. Everything the operator sees (echo, posts, errors, notices) is written with `appendEntry`, which pi keeps
+// test: two commands, one flag, one `input` handler, no tool, no shortcut, no `sendMessage`/`sendUserMessage`, no
+// `context` handler. `/pp threads` (D271) adds a read-only watch panel: it never calls `attach.input`. Everything the operator sees (echo, posts, errors, notices) is written with `appendEntry`, which pi keeps
 // out of the model context; so no model can ever read the coordinator's replies or send it a message.
 
 import { randomUUID } from "node:crypto";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { decide, type OperatorClient, pullFromCursor } from "@pp/cli/client";
-import { PpError } from "@pp/protocol";
-import type { MessageView } from "@pp/protocol";
+import { PpError, THREAD_STATES } from "@pp/protocol";
+import type { MessageView, StatusView, ThreadView } from "@pp/protocol";
+import { truncateToWidth } from "@earendil-works/pi-tui";
 import { CliError } from "../args.ts";
 import { ENTRY, type NoteData, type PostData, registerRenderers, type SentData } from "./render.ts";
 
@@ -26,6 +27,16 @@ const POLL_WAIT_MS = 25_000;
 const BACKOFF_START_MS = 1_000;
 const BACKOFF_MAX_MS = 30_000;
 const SEEN_MAX = 2_000;
+const WATCH_LINES = 8;
+const TERMINAL = new Set<string>(["done", "failed", "cancelled", "closed"]);
+const LIVE_STATES = THREAD_STATES.filter((st) => !TERMINAL.has(st));
+const STOP_WATCHING = "Stop watching";
+const WATCH_KEY = "pp-watch";
+
+/** Footer parts (D271): zero counts are dropped. */
+function countParts(n: number, m: number): string[] {
+  return [...(n > 0 ? [`${n} active`] : []), ...(m > 0 ? [`${m} needs you`] : [])];
+}
 
 const CHAT_NOTICE =
   "chat mode on: every line you type goes to the coordinator, not to a model. Left as pi does them: built-in " +
@@ -58,6 +69,11 @@ export function createOperator<P extends { id: string }>(pi: ExtensionAPI, deps:
   let polling = false;
   let wake: (() => void) | undefined;
   const shown = new Set<string>();
+  /** The last `status` read: non-terminal threads, open cards, the coordinator's model (D271, D272). */
+  let counts = { active: 0, cards: 0, model: undefined as string | undefined };
+  let footerRender: (() => void) | undefined;
+  /** `/pp threads`: one watch at a time, on its own second connection (D271). */
+  let watch: { threadId: string; conn: OperatorClient } | undefined;
 
   registerRenderers(pi);
 
@@ -139,18 +155,152 @@ export function createOperator<P extends { id: string }>(pi: ExtensionAPI, deps:
   function setStatus(): void {
     if (ui === undefined) return;
     try {
+      const tail = countParts(counts.active, counts.cards);
       let text: string | undefined;
       if (mode) {
+        let id: string;
         try {
-          text = `pp chat: ${project().id}`;
+          id = project().id;
         } catch {
-          text = "pp chat: (no project)";
+          id = "(no project)";
         }
+        text = ["pp chat: " + id, ...tail].join(" · ");
+      } else if (tail.length > 0) {
+        text = ["pp:", tail.join(" · ")].join(" ");
       }
       ui.setStatus("pp", text);
+      footerRender?.();
     } catch {
       // a UI that went away with its session
     }
+  }
+
+  /** One `status` read for the footer counts; a failure keeps the last numbers (the poller says when projectd is gone). */
+  async function refreshCounts(): Promise<void> {
+    try {
+      const p = project();
+      const gen = generation;
+      let st: StatusView;
+      try {
+        st = await (await getClient(p)).call("status", {});
+      } catch (e) {
+        // A shutdown or rebind closed the connection under us: do not open a new one for a footer.
+        if (gen !== generation || !isUnavailable(e)) return;
+        st = await call(p, (c) => c.call("status", {}));
+      }
+      if (gen !== generation) return;
+      let active = 0;
+      for (const [state, n] of Object.entries(st.threads)) if (!TERMINAL.has(state)) active += n ?? 0;
+      counts = { active, cards: st.open_cards, model: st.coordinator_model };
+      setStatus();
+    } catch {
+      // keep the last counts
+    }
+  }
+
+  /** `pp chat` only (D272): pi's own footer shows an unknown model and 0%, which means nothing in a window with no model. */
+  function installFooter(): void {
+    ui?.setFooter((tui, theme) => {
+      footerRender = () => tui.requestRender();
+      return {
+        render: (width: number): string[] => {
+          let id: string;
+          try {
+            id = project().id;
+          } catch {
+            id = "(no project)";
+          }
+          const model = counts.model === undefined ? [] : [`coordinator ${counts.model}`];
+          const text = [id, ...model, ...countParts(counts.active, counts.cards)].join(" · ");
+          return [truncateToWidth(theme.fg("dim", ` ${text}`), width)];
+        },
+        invalidate: () => undefined,
+        dispose: () => {
+          footerRender = undefined;
+        },
+      };
+    });
+  }
+
+  function paintWatch(threadId: string, state: string, title: string, lines: readonly string[]): void {
+    try {
+      ui?.setWidget(WATCH_KEY, [`watching ${threadId} · ${state} · ${title}`, ...lines.slice(-WATCH_LINES)]);
+    } catch {
+      // a UI that went away with its session
+    }
+  }
+
+  function stopWatch(): void {
+    const w = watch;
+    watch = undefined;
+    w?.conn.close();
+    try {
+      ui?.setWidget(WATCH_KEY, undefined);
+    } catch {
+      // a UI that went away with its session
+    }
+  }
+
+  /** Read-only: `attach.open` only, never `attach.input`, `thread.cancel`, `thread.close` or `thread.restart`. */
+  async function startWatch(p: P, t: ThreadView): Promise<void> {
+    stopWatch();
+    const conn = await deps.connect(p, cwd);
+    const mine = { threadId: t.thread_id, conn };
+    watch = mine;
+    const lines: string[] = [];
+    let tail = "";
+    let state: string = t.state;
+    const paint = (): void => {
+      if (watch === mine) paintWatch(t.thread_id, state, t.title, tail === "" ? lines : [...lines, tail]);
+    };
+    paint();
+    try {
+      const res = await conn.request(
+        "attach.open",
+        { thread_id: t.thread_id },
+        {
+          onEvent: (m, pl) => {
+            if (watch !== mine) return;
+            if (m === "attach.state") state = String(pl["state"]);
+            else if (m === "attach.output" && typeof pl["text"] === "string") {
+              const parts = (tail + pl["text"]).split("\n");
+              tail = parts.pop() ?? "";
+              lines.push(...parts);
+              if (lines.length > WATCH_LINES) lines.splice(0, lines.length - WATCH_LINES);
+            }
+            paint();
+          },
+        },
+      );
+      if (watch !== mine) return;
+      stopWatch();
+      note(`${t.thread_id} ${String((res as { state?: unknown } | null)?.state ?? state)}: watch ended`);
+    } catch (e) {
+      if (watch !== mine) return; // our own detach closes the socket
+      stopWatch();
+      note(`watch ${t.thread_id}: ${errorText(e)}`, "error");
+    }
+  }
+
+  async function threadsPicker(): Promise<void> {
+    if (ui === undefined) return;
+    const p = project();
+    const { threads } = await call(p, (c) => c.call("threads.list", { states: [...LIVE_STATES] }));
+    const rows = new Map<string, ThreadView>();
+    for (const t of threads) rows.set(`${t.thread_id} · ${t.state} · ${t.title}`, t);
+    const options = [...(watch === undefined ? [] : [STOP_WATCHING]), ...rows.keys()];
+    if (options.length === 0) {
+      note("no live threads");
+      return;
+    }
+    const pick = await ui.select("Threads", options);
+    if (pick === undefined) return;
+    if (pick === STOP_WATCHING) {
+      stopWatch();
+      return;
+    }
+    const t = rows.get(pick);
+    if (t !== undefined) void startWatch(p, t);
   }
 
   /** Writes the posts that are new to this session; returns how many. */
@@ -201,6 +351,7 @@ export function createOperator<P extends { id: string }>(pi: ExtensionAPI, deps:
       let backoff = BACKOFF_START_MS;
       let failures = 0;
       let lastError = "";
+      void refreshCounts();
       try {
         while (gen === generation) {
           let c: OperatorClient | undefined;
@@ -212,6 +363,7 @@ export function createOperator<P extends { id: string }>(pi: ExtensionAPI, deps:
               { limit: PAGE, wait_ms: POLL_WAIT_MS, mark_seen: true, checkCurrent: () => checkCurrent(gen) },
               (items) => void show(items),
             );
+            void refreshCounts();
             backoff = BACKOFF_START_MS;
             failures = 0;
             lastError = "";
@@ -238,6 +390,7 @@ export function createOperator<P extends { id: string }>(pi: ExtensionAPI, deps:
     generation++;
     polling = false;
     wake?.();
+    stopWatch();
     dropClient();
   }
 
@@ -306,7 +459,9 @@ export function createOperator<P extends { id: string }>(pi: ExtensionAPI, deps:
     stop();
     mode = pi.getFlag("pp-chat") === true;
     locked = mode;
+    counts = { active: 0, cards: 0, model: undefined };
     setStatus();
+    if (locked) installFooter();
     if (mode) ensurePoller();
   });
 
@@ -340,6 +495,14 @@ export function createOperator<P extends { id: string }>(pi: ExtensionAPI, deps:
         note("chat mode off: typed lines go to pi's model again");
         return;
       }
+      if (raw === "threads") {
+        try {
+          await threadsPicker();
+        } catch (e) {
+          note(errorText(e), "error");
+        }
+        return;
+      }
       let rest = raw;
       const at = /^@(\S+)(?:\s+([\s\S]*))?$/.exec(raw);
       if (at !== null) {
@@ -355,6 +518,7 @@ export function createOperator<P extends { id: string }>(pi: ExtensionAPI, deps:
       } catch (e) {
         note(errorText(e), "error");
       }
+      void refreshCounts();
     },
   });
 
@@ -376,6 +540,7 @@ export function createOperator<P extends { id: string }>(pi: ExtensionAPI, deps:
       } catch (e) {
         note(errorText(e), "error");
       }
+      void refreshCounts();
     },
   });
 

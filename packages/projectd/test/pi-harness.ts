@@ -57,6 +57,8 @@ export interface SpawnPiOptions {
   env?: Record<string, string>;
   /** `auth.source` (D33); default `auth.json`. */
   auth?: EnvInput;
+  /** `threads.ssh_agent` and `threads.bash_env_passthrough` (D274); applied to a `code` thread only. */
+  codeEnv?: { sshAgent: boolean; bashPassthrough: readonly string[] };
 }
 
 let runSeq = 0;
@@ -88,6 +90,7 @@ export async function spawnPi(o: SpawnPiOptions = {}): Promise<PiChild> {
       model: FAUX_MODEL,
       processEnv: env,
       auth: o.auth ?? { authSource: "auth.json" },
+      ...(o.codeEnv === undefined ? {} : { codeEnv: o.codeEnv }),
     },
     readTestHooks(env),
   );

@@ -5,12 +5,13 @@ import type { StatusView } from "@pp/protocol";
 import Database from "better-sqlite3";
 import { type Clock, realClock } from "../clock/index.ts";
 import { unconfirmedInstructions } from "../instructions/pin.ts";
+import { statusRequests } from "../requests/store.ts";
 import type { MethodDeps } from "./methods.ts";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
 export function readStatus(
-  deps: Pick<MethodDeps, "db" | "clock" | "projectId" | "safeActive"> & {
+  deps: Pick<MethodDeps, "db" | "clock" | "projectId" | "safeActive" | "coordinatorModel"> & {
     /** `instructions.md`: compared with the pinned hash too, so an edit projectd has not observed yet shows (D204). */
     instructionsPath?: string;
   },
@@ -51,10 +52,12 @@ export function readStatus(
     };
     if (project?.fault_class != null) mode.fault_class = project.fault_class;
     const unconfirmed = unconfirmedInstructions(db, deps.instructionsPath);
+    const requests = statusRequests(db);
     return {
       project_id: projectId,
       mode,
       coordinator: project?.coord_state ?? "down",
+      ...(deps.coordinatorModel === undefined ? {} : { coordinator_model: deps.coordinatorModel() }),
       threads,
       open_cards: count("SELECT count(*) AS n FROM decisions WHERE status = 'open'"),
       unseen: count("SELECT count(*) AS n FROM messages WHERE dir = 'out' AND seen_at IS NULL"),
@@ -63,11 +66,12 @@ export function readStatus(
       push_failing:
         count(
           `SELECT count(*) AS n FROM outbox
-           WHERE status = 'dead' OR (status = 'pending' AND last_error IS NOT NULL)`,
+           WHERE status = 'dead' OR (status = 'pending' AND last_error IS NOT NULL AND attempts >= 5)`,
         ) > 0,
       uncertain_ops: count("SELECT count(*) AS n FROM operations WHERE status = 'uncertain'"),
       unkillable_runs: count("SELECT count(*) AS n FROM thread_runs WHERE proc_status = 'unkillable'"),
       ...(unconfirmed === null ? {} : { instructions_unconfirmed: unconfirmed }),
+      ...(requests.length === 0 ? {} : { open_requests: requests }),
     };
   })();
 }

@@ -12,7 +12,7 @@ import { describe, expect, it, onTestFinished } from "vitest";
 import { installBash } from "../src/bash/index.ts";
 import { BASH_ENV_KEYS, bashEnvKeys, pickEnv } from "../src/bash/env.ts";
 import { killGroup, ShellGroups } from "../src/bash/groups.ts";
-import { clampTimeout, ppBashOperations, STDIN_TRANSPORT_REFUSED } from "../src/bash/operations.ts";
+import { clampTimeout, ppBashOperations, STDIN_TRANSPORT_REFUSED, stuckMessage } from "../src/bash/operations.ts";
 import { PackageChannel } from "../src/channel.ts";
 import type { PackageContext } from "../src/context.ts";
 import { BatchState } from "../src/hooks/batch.ts";
@@ -22,7 +22,7 @@ const LIMITS: WelcomePayload["limits"] = {
   req_timeout_ms: 30_000,
   req_timeout_ms_by_method: {},
   gate_ack_timeout_ms: 2000,
-  bash_default_timeout_s: 600,
+
   bash_max_timeout_s: 1140,
   shell_kill_grace_ms: 300,
   log_max_per_run: 64,
@@ -61,10 +61,20 @@ function harness(policy: Policy = "ack", limits = LIMITS, onExit?: () => void) {
   onTestFinished(() => groups.killAll());
   const dir = mkdtempSync(join(tmpdir(), "pp-bash-"));
   onTestFinished(() => rmSync(dir, { recursive: true, force: true }));
-  const ops = (id = "call-1") => ppBashOperations({ channel, limits, groups, shellConfig: () => SH }, id);
+  const ops = (id = "call-1", outputReportMs?: number) =>
+    ppBashOperations(
+      { channel, limits, groups, shellConfig: () => SH, ...(outputReportMs === undefined ? {} : { outputReportMs }) },
+      id,
+    );
   let out = "";
-  const run = (command: string, o: { timeout?: number; signal?: AbortSignal } = {}) =>
-    ops().exec(command, dir, { onData: (d) => (out += d.toString()), env: { PATH: process.env["PATH"] }, ...o });
+  const run = (command: string, o: { timeout?: number; signal?: AbortSignal; reportMs?: number } = {}) => {
+    const { reportMs, ...rest } = o;
+    return ops("call-1", reportMs).exec(command, dir, {
+      onData: (d) => (out += d.toString()),
+      env: { PATH: process.env["PATH"] },
+      ...rest,
+    });
+  };
   return { channel, parentEnd, frames, groups, dir, ops, run, exits, output: () => out };
 }
 
@@ -208,14 +218,86 @@ describe("bash env and timeout clamp", () => {
     expect(BASH_ENV_KEYS).not.toContain("SSH_AUTH_SOCK");
   });
 
-  it("clamps to min(timeout ?? default, max)", () => {
-    const l = { bash_default_timeout_s: 600, bash_max_timeout_s: 1140 };
-    expect(clampTimeout(undefined, l)).toBe(600);
+  it("carries bash_env_passthrough to code threads only, and never PP_*/PI_* (D274)", () => {
+    const env = { PATH: "/bin", GH_TOKEN: "t", PP_X: "1", PI_Y: "2", OTHER: "o" };
+    const names = ["GH_TOKEN", "PP_X", "PI_Y"];
+    expect(pickEnv(env, bashEnvKeys({ role: "thread", thread_type: "code", bash_env_passthrough: names }))).toEqual({
+      PATH: "/bin",
+      GH_TOKEN: "t",
+    });
+    expect(pickEnv(env, bashEnvKeys({ role: "thread", thread_type: "readonly", bash_env_passthrough: names }))).toEqual(
+      { PATH: "/bin" },
+    );
+    expect(pickEnv(env, bashEnvKeys({ role: "coordinator", bash_env_passthrough: names }))).toEqual({ PATH: "/bin" });
+  });
+
+  it("has no default timeout: an explicit one is min(timeout, max), anything else is none (D278)", () => {
+    const l = { bash_max_timeout_s: 7200 };
+    expect(clampTimeout(undefined, l)).toBeUndefined();
     expect(clampTimeout(5, l)).toBe(5);
-    expect(clampTimeout(9999, l)).toBe(1140);
-    expect(clampTimeout(0, l)).toBe(600);
-    expect(clampTimeout(Number.NaN, l)).toBe(600);
-    expect(clampTimeout(undefined, { bash_default_timeout_s: 600, bash_max_timeout_s: 20 })).toBe(20);
+    expect(clampTimeout(9999, l)).toBe(7200);
+    expect(clampTimeout(0, l)).toBeUndefined();
+    expect(clampTimeout(Number.NaN, l)).toBeUndefined();
+    expect(clampTimeout(-3, l)).toBeUndefined();
+    expect(clampTimeout(60, { bash_max_timeout_s: 20 })).toBe(20);
+  });
+});
+
+describe("D278: shell_output, timeout_s and shell_stop", () => {
+  const evtsOf = (frames: Frame[], m: string) => frames.flatMap((f) => (f.t === "evt" && f.m === m ? [f.p] : []));
+
+  it("reports the cumulative stdout+stderr bytes, only when they changed", async () => {
+    const h = harness("ack");
+    await h.run("printf aaaa; sleep 0.35; printf bb >&2; sleep 0.45", { reportMs: 100 });
+    const bytes = evtsOf(h.frames, "shell_output").map((p) => (p as { bytes: number }).bytes);
+    expect(bytes.length).toBeGreaterThanOrEqual(2);
+    expect(bytes.at(-1)).toBe(6);
+    expect(bytes).toEqual([...new Set(bytes)].sort((a, b) => a - b));
+    const pgid = startOf(h.frames).pgid;
+    expect(evtsOf(h.frames, "shell_output").every((p) => (p as { pgid: number }).pgid === pgid)).toBe(true);
+  });
+
+  it("sends nothing for a silent command", async () => {
+    const h = harness("ack");
+    await h.run("sleep 0.4", { reportMs: 100 });
+    expect(evtsOf(h.frames, "shell_output")).toEqual([]);
+  });
+
+  it("carries timeout_s in shell_start only for an explicit timeout", async () => {
+    const h = harness("ack");
+    await h.run("true");
+    expect(startOf(h.frames)).not.toHaveProperty("timeout_s");
+    const t = harness("ack");
+    await t.run("true", { timeout: 90 });
+    expect(startOf(t.frames)).toMatchObject({ timeout_s: 90 });
+  });
+
+  it("shell_stop kills the group and fails the tool with the partial output and the reason", async () => {
+    const c = ctxFor(["bash"]);
+    installBash(c.ctx, c.deps);
+    const p = c.execute("call-s", { command: "echo partial-out; sleep 30" }).catch((e: Error) => e.message);
+    await until(() => c.h.frames.some((f) => f.t === "req" && f.m === "shell_start"));
+    const { pgid } = startOf(c.h.frames);
+    await sleep(150);
+    c.h.parentEnd.write(
+      encodeFrame({ v: 1, id: 1, t: "evt", m: "shell_stop", p: { pgid, reason: "stuck", quiet_s: 600 } }),
+    );
+    const msg = await p;
+    expect(msg).toContain("partial-out");
+    expect(msg).toContain(stuckMessage(600));
+    expect(msg).toContain("no output, no CPU use and no process change for 10 min");
+    expect(msg).toContain("rerun with an explicit `timeout`");
+    await until(() => gone(pgid));
+    // The call is over: the same frame again, or one for a pgid we do not run, is ignored.
+    c.h.parentEnd.write(encodeFrame({ v: 1, id: 2, t: "evt", m: "shell_stop", p: { pgid, reason: "stuck" } }));
+    c.h.parentEnd.write(encodeFrame({ v: 1, id: 3, t: "evt", m: "shell_stop", p: { pgid: 999_999, reason: "stuck" } }));
+    await sleep(50);
+    expect(c.h.channel.isClosed).toBe(false);
+  });
+
+  it("an explicit timeout still kills at the timeout, with pi's timeout error", async () => {
+    const h = harness("ack");
+    await expect(h.run("sleep 30", { timeout: 1 })).rejects.toThrow("timeout:1");
   });
 });
 
@@ -261,7 +343,7 @@ function ctxFor(toolNames: string[]) {
     thread_type: "code",
     run_id: "01RUN",
     run_gen: 1,
-    limits: { ...LIMITS, bash_default_timeout_s: 20, bash_max_timeout_s: 30 },
+    limits: { ...LIMITS, bash_max_timeout_s: 30 },
     sections: { role_prompt: "", project_instructions: "", project_memory: "", repo_context: "" },
     tool_names: toolNames,
   };
@@ -296,18 +378,20 @@ describe("installBash", () => {
     expect(c.exitHooks).toEqual([]);
   });
 
-  it("overrides bash and clamps every bash call's timeout in tool_call", () => {
+  it("overrides bash and clamps an explicit timeout in tool_call (none by default)", () => {
     const c = ctxFor(["bash"]);
     installBash(c.ctx, c.deps);
     expect(c.fake.tools.map((t) => t.name)).toEqual(["bash"]);
-    const calls = [
-      { input: { command: "x" }, want: 20 },
+    const calls: { input: Record<string, unknown>; want: number | undefined }[] = [
+      { input: { command: "x" }, want: undefined },
       { input: { command: "x", timeout: 5 }, want: 5 },
       { input: { command: "x", timeout: 3600 }, want: 30 },
+      { input: { command: "x", timeout: 0 }, want: undefined },
     ];
     for (const { input, want } of calls) {
       c.fake.fire("tool_call", { type: "tool_call", toolName: "bash", toolCallId: "c", input });
-      expect(input).toMatchObject({ timeout: want });
+      if (want === undefined) expect(input).not.toHaveProperty("timeout");
+      else expect(input).toMatchObject({ timeout: want });
     }
     const other = { path: "x" } as Record<string, unknown>;
     c.fake.fire("tool_call", { type: "tool_call", toolName: "read", toolCallId: "c", input: other });

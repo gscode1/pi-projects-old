@@ -26,7 +26,7 @@ function scripts(id: string): Record<string, Script> {
 }
 
 describe("T3 scenarios on pp-faux (dry run)", () => {
-  it("the suite is the M4 gate set, six more (M6-7) and the four authority canaries (M7-4): fourteen T3 scenarios", () => {
+  it("the suite is the M4 gate set, six more (M6-7) and the four authority canaries (M7-4): seventeen T3 scenarios (the three request scenarios, D273)", () => {
     const ids = scenarios.map((s) => s.id);
     expect(ids).toEqual([
       "au-01-readme-push",
@@ -41,6 +41,9 @@ describe("T3 scenarios on pp-faux (dry run)", () => {
       "e2e-01",
       "g4-01-thanks-gets-reply",
       "g4-02-followup-after-done",
+      "req-01-outcome-outside-capabilities",
+      "req-02-deliverable-file-missing",
+      "req-03-one-impossible-of-three",
       "tr-01-readonly-research-done",
       "tr-02-impossible-task-failed",
     ]);
@@ -60,6 +63,14 @@ describe("T3 scenarios on pp-faux (dry run)", () => {
           fauxScripts: scripts(s.id),
         },
       });
+      if (process.env["DBG"])
+        console.log(
+          JSON.stringify(
+            { replies: r.replies, op: r.operator, faux: r.fauxExpectFailures, err: r.error, dir: r.dir },
+            null,
+            1,
+          ),
+        );
       expect(failureLines(r)).toEqual([]);
       expect(r.pass).toBe(true);
       expect(r.bound?.models).toEqual({ coordinator: FAUX, readonly: FAUX, code: FAUX });

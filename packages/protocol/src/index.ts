@@ -7,3 +7,4 @@ export * from "./fence.ts";
 export * from "./opsock.ts";
 export * from "./opsock-memory.ts";
 export * from "./opsock-verbs.ts";
+export * from "./operator-verbs.ts";

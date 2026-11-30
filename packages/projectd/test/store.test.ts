@@ -51,7 +51,7 @@ describe("store DDL v1 (02 §7)", () => {
     const tables = first.db.prepare("SELECT count(*) AS n FROM sqlite_master WHERE type = 'table'").get() as {
       n: number;
     };
-    expect(tables.n).toBe(29);
+    expect(tables.n).toBe(31);
     first.db.close();
 
     const again = openProjectDb(s.path, s.backups, s.clock);

@@ -181,6 +181,39 @@ describe("delivery (D34, D39, FB25)", () => {
     expect(p.calls.filter((c) => c.method === "push")).toHaveLength(1);
   });
 
+  it("D274: observe records a branch the thread pushed itself, from one read-only probe; nothing is pushed", async () => {
+    const { p, s, threadId, sha } = await doneThread();
+    expect(await s.svc.observe(threadId, "origin")).toBe(false);
+    expect(s.row(threadId)).toMatchObject({ pushed_sha: null });
+    p.remotes.get("origin")?.set("pp/t1-task-1", sha);
+    expect(await s.svc.observe(threadId, "origin")).toBe(true);
+    expect(s.row(threadId)).toMatchObject({ pushed_sha: sha, push_remote: "origin" });
+    expect(p.calls.filter((c) => c.method === "push")).toHaveLength(0);
+    expect(s.db.prepare(`SELECT action FROM audit WHERE action = 'branch_observed'`).all()).toHaveLength(1);
+    expect(await s.svc.observe(threadId, "origin")).toBe(false);
+  });
+
+  it("D274: observe changes nothing for a broken remote, remote none or a different sha on the remote", async () => {
+    const { p, s, threadId } = await doneThread();
+    p.remotes.get("origin")?.set("pp/t1-task-1", "f".repeat(40));
+    expect(await s.svc.observe(threadId, "origin")).toBe(false);
+    p.brokenRemotes.add("origin");
+    expect(await s.svc.observe(threadId, "origin")).toBe(false);
+    expect(await s.svc.observe(threadId, "none")).toBe(false);
+    expect(s.row(threadId)).toMatchObject({ pushed_sha: null });
+  });
+
+  it("D280: pp deliver answers already on the remote when ls-remote shows the sha, and pushes nothing", async () => {
+    const { p, s, threadId, sha } = await doneThread();
+    p.remotes.get("origin")?.set("pp/t1-task-1", sha);
+    expect((await s.svc.preview(threadId, "origin")).pushedSha).toBe(sha);
+    expect(await s.svc.deliver(threadId, { remote: "origin", actor: "operator" })).toEqual({
+      pushedSha: sha,
+      replayed: true,
+    });
+    expect(p.calls.filter((c) => c.method === "push")).toHaveLength(0);
+  });
+
   it("a failed push leaves the thread done, stores the error and posts; only another deliver retries", async () => {
     const { p, s, threadId, sha } = await doneThread();
     p.brokenRemotes.add("origin");

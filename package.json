@@ -16,10 +16,14 @@
     "test:t1": "node scripts/run-t1.mjs",
     "test:t2": "node scripts/run-t2.mjs",
     "test:fs": "node scripts/run-fs-gate.mjs",
+    "test:pi-resume": "vitest run --project t2 pi-pin-resume",
     "eval:t3": "node scripts/run-t3.mjs",
     "eval:run": "node scripts/run-eval.mjs",
+    "eval:t4": "node scripts/run-eval.mjs --t4",
     "build:release": "node scripts/build.mjs --release",
-    "check:bundle": "node scripts/check-bundle.mjs"
+    "check:bundle": "node scripts/check-bundle.mjs",
+    "check:pack": "node scripts/check-pack.mjs",
+    "pack:local": "node scripts/pack.mjs"
   },
   "devDependencies": {
     "@eslint/js": "10.0.1",

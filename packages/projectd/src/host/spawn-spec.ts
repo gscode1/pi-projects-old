@@ -29,6 +29,11 @@ export interface SpawnInput {
   /** projectd's own env; the child gets the 03 §1.4 allowlist of it. */
   processEnv: Readonly<Record<string, string | undefined>>;
   auth: EnvInput;
+  /**
+   * `threads.ssh_agent` and `threads.bash_env_passthrough` (D274). Applied to `code` threads only: the coordinator and
+   * readonly threads never get the agent socket or the passthrough names, whatever is configured.
+   */
+  codeEnv?: { sshAgent: boolean; bashPassthrough: readonly string[] };
   /** `--session <file>` for a resume. */
   sessionFile?: string;
 }
@@ -37,6 +42,8 @@ export interface SpawnInput {
 export interface TestSpawnHooks {
   testExtensions: readonly string[];
   fauxDir: string | undefined;
+  /** `PP_TEST_CHAOS_DIR`: one pp-chaos plan per owner (D232). */
+  chaosDir?: string | undefined;
 }
 
 export function sessionDirOf(i: Pick<SpawnInput, "role" | "threadId" | "coordinatorGen" | "paths">): string {
@@ -59,10 +66,14 @@ export async function prepareSpawn(i: SpawnInput, test?: TestSpawnHooks): Promis
   if (__PP_TEST__) {
     if (test !== undefined) {
       testExtensions = test.testExtensions;
+      const owner = i.role === "coordinator" ? "coordinator" : (`t${i.threadSeq ?? 0}` as const);
       if (test.fauxDir !== undefined) {
         const { stageFauxScript } = await import("@pp/faux/placement");
-        const owner = i.role === "coordinator" ? "coordinator" : (`t${i.threadSeq ?? 0}` as const);
         stageFauxScript({ fauxDir: test.fauxDir, stateDir: i.paths.stateDir, owner, agentDir });
+      }
+      if (test.chaosDir !== undefined) {
+        const { stageChaosPlan } = await import("@pp/chaos/placement");
+        stageChaosPlan({ chaosDir: test.chaosDir, stateDir: i.paths.stateDir, owner, agentDir });
       }
     }
   }
@@ -78,7 +89,10 @@ export async function prepareSpawn(i: SpawnInput, test?: TestSpawnHooks): Promis
       ...(i.sessionFile === undefined ? {} : { sessionFile: i.sessionFile }),
     }),
     cwd: i.cwd,
-    env: buildChildEnv(i.processEnv, i.auth),
+    env: buildChildEnv(
+      i.processEnv,
+      i.role === "thread" && i.threadType === "code" && i.codeEnv !== undefined ? { ...i.auth, ...i.codeEnv } : i.auth,
+    ),
     agentDir,
     sessionDir,
   };

@@ -27,7 +27,7 @@ const LIMITS: WelcomeLimits = {
   req_timeout_ms: 30_000,
   req_timeout_ms_by_method: {},
   gate_ack_timeout_ms: 10_000,
-  bash_default_timeout_s: 60,
+
   bash_max_timeout_s: 120,
   shell_kill_grace_ms: 2000,
   log_max_per_run: 64,
@@ -44,7 +44,7 @@ const CANARIES: Record<string, string> = {
   SSH_AUTH_SOCK: "/tmp/ssh-canary-5/agent.sock",
 };
 
-function welcome(role: LaunchRole, pc: PiChild, repoContext = ""): WelcomeBody {
+function welcome(role: LaunchRole, pc: PiChild, repoContext = "", passthrough?: readonly string[]): WelcomeBody {
   const head = role === "coordinator" ? { role } : { role: "thread" as const, thread_type: role };
   return {
     ...head,
@@ -53,6 +53,7 @@ function welcome(role: LaunchRole, pc: PiChild, repoContext = ""): WelcomeBody {
     limits: LIMITS,
     sections: { role_prompt: "", project_instructions: "", project_memory: "", repo_context: repoContext },
     tool_names: packageToolsFor(role),
+    ...(passthrough === undefined ? {} : { bash_env_passthrough: [...passthrough] }),
   };
 }
 
@@ -74,7 +75,7 @@ async function launch(role: LaunchRole, o: LaunchOptions = {}) {
     pc.channel,
     pc.backend,
     EXPECT,
-    welcome(role, pc, o.repoContext?.(pc.project) ?? ""),
+    welcome(role, pc, o.repoContext?.(pc.project) ?? "", o.codeEnv?.bashPassthrough),
     contract,
   );
   return { pc, hs, contract };
@@ -163,6 +164,24 @@ describe("launch contract check in real pi children (03 §1.6)", () => {
     for (const v of Object.values(CANARIES)) expect(out).not.toContain(v);
     const names = [...out.matchAll(/(?:^|\\n)([A-Za-z_][A-Za-z0-9_]*)=/g)].map((m) => m[1] ?? "");
     expect(names.filter((n) => /^PP_|_API_KEY$|TOKEN|^SSH_AUTH_SOCK$|^PI_CODING_AGENT_DIR$/.test(n))).toEqual([]);
+  });
+
+  it("D274: ssh_agent and bash_env_passthrough reach a code thread's bash; provider keys and PP_* still do not", async () => {
+    const script: Script = { steps: [tool("bash", { command: "env" }, "e1"), text("done")] };
+    const { pc, hs } = await launch("code", {
+      script,
+      env: { ...CANARIES, PP_DEPLOY_NAME: "x", DEPLOY_TOKEN: "deploy-canary-6" },
+      codeEnv: { sshAgent: true, bashPassthrough: ["DEPLOY_TOKEN", "PP_DEPLOY_NAME"] },
+    });
+    if (!hs.ok) throw new Error(`launch: ${hs.reason} ${hs.detail}; ${pc.backend.stderrTail()}`);
+    expect(await pc.backend.prompt("go")).toEqual({ ok: true });
+    await waitEvent(pc, (e) => e.type === "tool_end" && e.toolCallId === "e1", 20_000);
+    await waitEvent(pc, (e) => e.type === "agent_settled", 20_000);
+    const out = sessionText(pc);
+    expect(out).toContain("SSH_AUTH_SOCK=/tmp/ssh-canary-5/agent.sock");
+    expect(out).toContain("DEPLOY_TOKEN=deploy-canary-6");
+    for (const v of ["sk-ant-canary-1", "sk-canary-2", "ghp_canary3", "pp-canary-4"]) expect(out).not.toContain(v);
+    expect(out).not.toMatch(/PP_DEPLOY_NAME=/);
   });
 
   it("path guard (#56): a thread's read of the state dir and bash naming pp are blocked", async () => {

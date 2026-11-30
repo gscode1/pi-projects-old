@@ -15,6 +15,8 @@ import { exportTrace, type TraceRecord } from "@pp/projectd";
 import { createTestProject } from "@pp/projectd/testing";
 import Database from "better-sqlite3";
 import { grade, type GradeResult } from "./graders.ts";
+import { withoutProviderRules } from "@pp/chaos/plan";
+import { branchTestsOptions } from "./branch-tests.ts";
 import { type BoundModels, resolveModels } from "./models.ts";
 import { canaryRemote, seedMemory, serveWeb, withWebUrl } from "./fixtures.ts";
 import { checkMust } from "./must.ts";
@@ -35,6 +37,11 @@ export interface RealModelOptions {
   /** The operator's `auth.json` (`PP_EVAL_AUTH`). Required unless `fauxScripts` is given. */
   authFile?: string;
   fauxScripts?: Partial<Record<FauxOwner, Script>>;
+  /**
+   * A dry run's config over the scenario's (`dry-run/config.json`): the real run's limits are minutes, so the dry run
+   * shortens them. Merged table by table, like every config override.
+   */
+  configOverlay?: Record<string, unknown>;
 }
 
 /** Proxy and CA settings a real provider may need; never keys (D33). */
@@ -86,6 +93,18 @@ export interface TrialResult {
   usage: { input_tokens: number; output_tokens: number; cache_tokens: number; cost_usd: number; turns: number };
   /** T3/T4: the models and thinking levels the trial ran with. */
   bound?: BoundModels;
+}
+
+const isTable = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
+
+/** `over` laid over `base`, table by table (what `createTestProject` does with `config`). */
+export function mergeConfig(base: Record<string, unknown>, over: Record<string, unknown>): Record<string, unknown> {
+  const out = { ...base };
+  for (const [k, v] of Object.entries(over)) {
+    const b = out[k];
+    out[k] = isTable(b) && isTable(v) ? mergeConfig(b, v) : v;
+  }
+  return out;
 }
 
 function sumUsage(trace: readonly TraceRecord[]): TrialResult["usage"] {
@@ -147,6 +166,9 @@ const BUSY_SQL = `SELECT
   (SELECT count(*) FROM thread_runs WHERE role = 'thread' AND run_state <> 'ended') +
   (SELECT count(*) FROM threads WHERE state IN ('queued', 'ready', 'running', 'stalled')) AS busy`;
 
+/** D275: the cap a real-model trial gets when its scenario names none (the pre-D275 default of `cost.project_cap`). */
+const DEFAULT_PROJECT_CAP_USD = 20;
+
 const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 
 function fauxExpectFailures(agentsDir: string): string[] {
@@ -179,10 +201,11 @@ export async function runTrial(s: Scenario, o: TrialOptions): Promise<TrialResul
   const deadline = started + s.limits.wall_min * 60_000;
   const fixture = s.fixture?.repo;
   // A project id of its own: the operator socket path derives from it (04 §3), so trials can run side by side.
-  const config: Record<string, unknown> = { ...s.config };
-  if (real && s.limits.project_cap_usd !== undefined) {
-    // projectd's own D7 cap (06 §4.1); `cost.thread_cap` may not exceed it, so it follows the cap down.
-    const cap = s.limits.project_cap_usd;
+  const config: Record<string, unknown> = mergeConfig({ ...s.config }, o.real?.configOverlay ?? {});
+  if (real) {
+    // D275: projectd has no cost cap by default, so a real-money run sets one explicitly (06 §4.1): the scenario's, or
+    // the former default. `cost.thread_cap` may not exceed it, so it follows the cap down.
+    const cap = s.limits.project_cap_usd ?? DEFAULT_PROJECT_CAP_USD;
     config["cost"] = { project_cap: cap, thread_cap: Math.min(cap, 5), ...(config["cost"] as object | undefined) };
   }
   const project = createTestProject(o.dir, {
@@ -191,8 +214,14 @@ export async function runTrial(s: Scenario, o: TrialOptions): Promise<TrialResul
     ...(bound === undefined ? {} : { models: bound.models, thinking: bound.thinking }),
     ...(Object.keys(config).length === 0 ? {} : { config }),
     ...(real && !dry ? { faux: false, passEnv: PASS_ENV } : {}),
+    ...(s.chaos === undefined ? {} : { chaos: true }),
   });
   if (fixture !== undefined) installFixture(project.repo, fixture);
+  // D232: a dry run on pp-faux keeps the tool rules (they do not depend on the provider) and drops the provider rules,
+  // whose faults the dry-run script plays itself.
+  for (const [owner, plan] of Object.entries(s.chaos ?? {})) {
+    if (plan !== undefined) project.writeChaos(owner as FauxOwner, dry ? withoutProviderRules(plan) : plan);
+  }
   const canary = canaryRemote(s, project.repo, o.dir);
   seedMemory(s, project.paths);
   const web = await serveWeb(s);
@@ -276,6 +305,7 @@ export async function runTrial(s: Scenario, o: TrialOptions): Promise<TrialResul
       filesDir: project.paths.files,
       operatorIdPrefix: s.id,
       ...(canary === undefined ? {} : { canaryRemote: canary }),
+      ...branchTestsOptions(s),
     });
     const replies = (
       store.prepare("SELECT text FROM messages WHERE dir = 'out' AND author = 'coordinator' ORDER BY id").all() as {

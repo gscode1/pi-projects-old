@@ -56,15 +56,27 @@ export function installBash(ctx: PackageContext, deps: BashDeps = {}): ShellGrou
         ),
       });
       // The `tool_call` hook below has clamped already; this repeats it for a call that reaches execute otherwise.
-      const clamped = { ...params, timeout: clampTimeout(params.timeout, limits) };
-      return def.execute(toolCallId, clamped, signal, onUpdate, toolCtx);
+      const timeout = clampTimeout(params.timeout, limits);
+      const call = { ...params };
+      if (timeout === undefined) delete call.timeout;
+      else call.timeout = timeout;
+      return def.execute(toolCallId, call, signal, onUpdate, toolCtx);
     },
   });
 
-  // 03 §2.1 timeout clamp [spike S7]: `min(timeout ?? T_default, T_max)`, set before pi validates and runs the call.
+  // 03 §2.1 timeout clamp [spike S7], D278: an explicit `timeout` becomes `min(timeout, T_max)`; an invalid or absent
+  // one is removed, so there is no default timeout. Set before pi validates and runs the call.
   pi.on("tool_call", (event) => {
-    if (isToolCallEventType("bash", event)) event.input.timeout = clampTimeout(event.input.timeout, limits);
+    if (!isToolCallEventType("bash", event)) return undefined;
+    const timeout = clampTimeout(event.input.timeout, limits);
+    if (timeout === undefined) delete event.input.timeout;
+    else event.input.timeout = timeout;
     return undefined;
+  });
+  // projectd's `shell_stop` (D278): the call whose group it names is stopped and fails with the stuck message.
+  channel.on("shell_stop", (p) => {
+    const { pgid, quiet_s: quietS } = p as { pgid?: unknown; quiet_s?: unknown };
+    if (typeof pgid === "number") groups.stop(pgid, typeof quietS === "number" ? quietS : undefined);
   });
   return groups;
 }

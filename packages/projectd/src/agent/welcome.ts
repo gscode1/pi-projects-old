@@ -13,9 +13,8 @@ export function welcomeLimits(config: EffectiveConfig): WelcomeLimits {
     req_timeout_ms: PACKAGE_REQ_TIMEOUT_MS,
     req_timeout_ms_by_method: { web_fetch: config.durationMs("web_fetch.timeout") + WEB_FETCH_MARGIN_MS },
     gate_ack_timeout_ms: config.durationMs("bash.gate_ack_timeout"),
-    bash_default_timeout_s: Math.floor(config.durationMs("bash.default_timeout") / 1000),
-    // 01 §3.2: the in-child clamp is the `code` per-tool limit minus one minute.
-    bash_max_timeout_s: Math.floor((config.durationMs("limits.code.per_tool") - 60_000) / 1000),
+    // D278: bash has no default timeout; an explicit `timeout` is clamped to this and disarms the stuck detector.
+    bash_max_timeout_s: Math.floor(config.durationMs("bash.max_timeout") / 1000),
     shell_kill_grace_ms: 2000,
     log_max_per_run: 64,
     log_max_bytes: 4096,
