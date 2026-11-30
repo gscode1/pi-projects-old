@@ -19,7 +19,9 @@
     "eval:t3": "node scripts/run-t3.mjs",
     "eval:run": "node scripts/run-eval.mjs",
     "build:release": "node scripts/build.mjs --release",
-    "check:bundle": "node scripts/check-bundle.mjs"
+    "check:bundle": "node scripts/check-bundle.mjs",
+    "check:pack": "node scripts/check-pack.mjs",
+    "pack:local": "node scripts/pack.mjs"
   },
   "devDependencies": {
     "@eslint/js": "10.0.1",

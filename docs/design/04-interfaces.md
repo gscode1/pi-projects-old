@@ -710,6 +710,14 @@ model needs (D7), and an `env` with `PP_TEST_FAUX_DIR`, `PP_TEST_EXTENSIONS=pp-f
   (present in every testing module); (3) a smoke test installs the tarball, sets each test env var and asserts exit
   78, and runs `pp eval` and asserts exit 2; (4) `projectd
   --build-info` prints `{"build":"release","test_hooks":false}`.
+- **Implementation (M9-4, D245-D248).** `pnpm check:pack` (`scripts/check-pack.mjs`; run by the CI `pack` job, not by `pnpm check`) does (1) and (2)
+  on `npm pack` of `packages/pi-projects`, then runs `scripts/smoke-install.mjs`, which installs the tarball with
+  `npm i -g --prefix <temp>` and does (3) and (4) on the installed `pp` and `projectd`, asserts the installed pi and
+  pi-ai are exactly the pin, and runs `pp init` and `pp status`. A faux loop cannot run on a release build (D53), so
+  the same script also installs a **test-build tarball** (same layout, `__PP_TEST__=true`, pp-faux at
+  `dist/testing/pp-faux.js`) and runs `pp init`, `pp send --wait` answered by a real pi coordinator over pp-faux, and
+  `pp daemon stop`. CI packs both once and runs the script alone on fresh `ubuntu-latest` and `macos-latest` runners
+  (no repo `node_modules`). No step publishes or tags.
 
 ## 9. Resolved issues
 
