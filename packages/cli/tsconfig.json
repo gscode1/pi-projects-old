@@ -3,5 +3,5 @@
   "compilerOptions": {
     "tsBuildInfoFile": "node_modules/.cache/tsbuildinfo"
   },
-  "include": ["src", "test", "../../types"]
+  "include": ["src", "test", "../../types", "../projectd/test/fs-trials.ts"]
 }
