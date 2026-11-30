@@ -67,7 +67,8 @@ function spans(recs: readonly TraceRecord[], name: string, state: string, endMs:
 function runningSettled(db: Database.Database, project: TestProject, tickMs: number): Violation[] {
   const recs = exportTrace(db, { logsDir: project.paths.logs });
   if (recs.length === 0) return [];
-  const endMs = Math.max(...recs.map(ms));
+  // A reduce, not a spread: a 30 min soak (S18b) exports far more records than an argument list can hold.
+  const endMs = recs.reduce((m, r) => Math.max(m, ms(r)), 0);
   const running = spans(recs, "state.thread", "running", endMs);
   const settled = spans(recs, "state.run", "settled", endMs);
   const threadOf = new Map(
