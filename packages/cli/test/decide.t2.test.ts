@@ -49,8 +49,7 @@ describe("pp decide", () => {
         join(s.fauxDir, "t1.json"),
         JSON.stringify({
           steps: [
-            tool("ask_coordinator", { question: "Which database?", options: ["sqlite", "postgres"] }, "a0"),
-            terminal("report", { kind: "waiting", summary: "asked which database" }, "w0"),
+            terminal("ask_coordinator", { question: "Which database?", options: ["sqlite", "postgres"] }, "a0"),
             terminal("report", { kind: "done", summary: "used the answer" }, "d0"),
           ],
         }),

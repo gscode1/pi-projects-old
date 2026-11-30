@@ -222,7 +222,7 @@
     },
     {
       "name": "thread_send",
-      "description": "Send a message to a thread; ticket_id answers that thread's open ticket.",
+      "description": "Send a message to a thread. It answers the thread's pending question, if any, and resumes a thread waiting for you.",
       "roles": ["coordinator"],
       "terminal": false,
       "parameters": {
@@ -237,11 +237,6 @@
             "type": "string",
             "minLength": 1,
             "maxLength": 8000
-          },
-          "ticket_id": {
-            "type": "string",
-            "minLength": 1,
-            "maxLength": 64
           }
         },
         "additionalProperties": false
@@ -1359,7 +1354,7 @@
     },
     {
       "name": "report",
-      "description": "Report to the coordinator and end the run: waiting (needs an open ticket or timer), done, failed or checkpoint. summary is at most 1024 bytes.",
+      "description": "Report to the coordinator and end the run: waiting (needs a timer from wake_me), done, failed or checkpoint. summary is at most 1024 bytes.",
       "roles": ["readonly", "code"],
       "terminal": true,
       "parameters": {
@@ -1443,9 +1438,9 @@
     },
     {
       "name": "ask_coordinator",
-      "description": "Ask the coordinator a question (opens a ticket); wait for the answer with report(waiting).",
+      "description": "Ask the coordinator a question and end the run: you wait for the coordinator, and its answer (or the operator's, if it takes too long) arrives as your next message.",
       "roles": ["readonly", "code"],
-      "terminal": false,
+      "terminal": true,
       "parameters": {
         "type": "object",
         "required": ["question"],
@@ -1475,12 +1470,15 @@
       },
       "result": {
         "type": "object",
-        "required": ["ticket_id", "replayed"],
+        "required": ["report_id", "accepted", "replayed"],
         "properties": {
-          "ticket_id": {
+          "report_id": {
             "type": "string",
-            "minLength": 1,
-            "maxLength": 64
+            "pattern": "^[0-9A-HJKMNP-TV-Z]{26}$"
+          },
+          "accepted": {
+            "type": "boolean",
+            "const": true
           },
           "replayed": {
             "type": "boolean"

@@ -56,7 +56,6 @@ export const ThreadStartResult = Result({
 export const ThreadSendArgs = Args({
   thread_id: Tid,
   text: Str(8000),
-  ticket_id: Type.Optional(Id),
 });
 export const ThreadSendResult = Result({ event_id: Ulid, thread_state: ThreadState });
 
@@ -178,7 +177,8 @@ export const AskCoordinatorArgs = Args({
   options: Type.Optional(Options),
   context: Type.Optional(Str(2000)),
 });
-export const AskCoordinatorResult = Result({ ticket_id: Id });
+/** Ends the run like `report(waiting)`; the question is the report's summary (D305). */
+export const AskCoordinatorResult = ReportResult;
 
 // ---- thread readonly (D58) ----
 
@@ -252,7 +252,9 @@ export const TOOLS = {
     result: ThreadSendResult,
     roles: C,
     terminal: false,
-    description: "Send a message to a thread; ticket_id answers that thread's open ticket.",
+    description:
+      "Send a message to a thread. It answers the thread's pending question, if any, and resumes a thread " +
+      "waiting for you.",
   },
   thread_read: {
     args: ThreadReadArgs,
@@ -342,15 +344,17 @@ export const TOOLS = {
     roles: RK,
     terminal: true,
     description:
-      "Report to the coordinator and end the run: waiting (needs an open ticket or timer), done, failed or " +
+      "Report to the coordinator and end the run: waiting (needs a timer from wake_me), done, failed or " +
       "checkpoint. summary is at most 1024 bytes.",
   },
   ask_coordinator: {
     args: AskCoordinatorArgs,
     result: AskCoordinatorResult,
     roles: RK,
-    terminal: false,
-    description: "Ask the coordinator a question (opens a ticket); wait for the answer with report(waiting).",
+    terminal: true,
+    description:
+      "Ask the coordinator a question and end the run: you wait for the coordinator, and its answer (or the " +
+      "operator's, if it takes too long) arrives as your next message.",
   },
   web_fetch: {
     args: WebFetchArgs,

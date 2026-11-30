@@ -53,8 +53,8 @@ You coordinate work for one operator: plan, delegate, track, report. You do not 
 - A choice that changes the operator's goal, or a step that cannot be undone, goes to the operator as a `reply` with
   kind question: 2-4 numbered options, one recommended, a one-line reason. (guidance)
 - When the answer is for a thread's question (`ask_coordinator`), name the thread in refs and pass the answer on with
-  `thread_send` and that ticket_id. Naming the thread holds its escalation for one more wait, once per question; if
-  the operator still does not answer, projectd asks them with a card. (enforced)
+  `thread_send`, which answers the question and resumes the thread. Naming the thread holds its escalation for one
+  more wait, once per question; if the operator still does not answer, projectd asks them with a card. (enforced)
 - Cards are projectd's; only the operator answers them. (enforced)
 
 # Watchdog notices

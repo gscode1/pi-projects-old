@@ -80,7 +80,7 @@ const EXAMPLES: Record<ToolName, { min: unknown; full: unknown; result: unknown 
   },
   thread_send: {
     min: { thread_id: "t1", text: "go on" },
-    full: { thread_id: "t1", text: "yes", ticket_id: "tk1" },
+    full: { thread_id: "t1", text: "yes" },
     result: { event_id: E1, thread_state: "ready", replayed: false },
   },
   thread_read: {
@@ -161,7 +161,7 @@ const EXAMPLES: Record<ToolName, { min: unknown; full: unknown; result: unknown 
   ask_coordinator: {
     min: { question: "Which branch?" },
     full: { question: "Which branch?", options: ["main", "dev"], context: "c" },
-    result: { ticket_id: "tk1", replayed: false },
+    result: { report_id: E1, accepted: true, replayed: false },
   },
 
   web_fetch: {
@@ -188,6 +188,7 @@ const INVALID: [ToolName, string, unknown][] = [
   ["reply", "unknown refs field", { text: "x", kind: "info", refs: { cards: [] } }],
   ["no_reply_needed", "a reason (D303)", { reason: "noise" }],
   ["thread_send", "event ids (D303)", { thread_id: "t1", text: "x", event_ids: [E1] }],
+  ["thread_send", "a ticket id (D305)", { thread_id: "t1", text: "x", ticket_id: "tk1" }],
   ["ask_coordinator", "five options", { question: "q", options: ["a", "b", "c", "d", "e"] }],
   ["ask_coordinator", "option over 120", { question: "q", options: ["a", "b".repeat(121)] }],
   ["thread_start", "title under 3", { title: "ab", type: "code", brief: "b" }],
@@ -286,8 +287,10 @@ describe("role tools (04 §1.2, 03 §2.3)", () => {
     expect(new Set([...ROLE_TOOLS.coordinator, ...ROLE_TOOLS.readonly, ...ROLE_TOOLS.code]).size).toBe(18);
   });
 
-  it("terminal tools are reply, no_reply_needed and report", () => {
-    expect(TOOL_NAMES.filter((n) => TOOLS[n].terminal).sort()).toEqual(["no_reply_needed", "reply", "report"].sort());
+  it("terminal tools are reply, no_reply_needed, report and ask_coordinator (D305)", () => {
+    expect(TOOL_NAMES.filter((n) => TOOLS[n].terminal).sort()).toEqual(
+      ["ask_coordinator", "no_reply_needed", "reply", "report"].sort(),
+    );
   });
 
   it("no tool takes event ids or returns unacked: a terminal tool acks the whole run (D303)", () => {

@@ -4,7 +4,8 @@
 //      a miss, never counted; the child stops and the thread is `ready` after the free-resume wait (D64).
 //   2. An accepted report acks every event its dispatch delivered (D61), resets the miss streak and the restart
 //      budget, and takes its outcome: O1 `done`, O2 `failed`, O3 (a blocking card, asked first), O4 (continue in the
-//      same child), O5 (an open ticket), O6 (only timers). Precedence: decision > ticket > timer.
+//      same child), O5 (a pending question, `ask_coordinator`, D305), O6 (only timers). Precedence: decision >
+//      question > timer.
 //   3. No accepted report is O7: miss 1 re-prompts in nudge mode with the run's events, miss 2 stops the child and
 //      waits for the coordinator. Each miss adds 1 to `attempts` of the events it delivered.
 
@@ -264,13 +265,28 @@ function waiting(i: RunEndInput, ctx: InboxContext, report: Report): RunEndDecis
   const pending = selectThreadEvents(i.db, i.threadId, i.clock.wallMs()).length > 0;
   // O4: an answer or a timer already landed (FS-5), or another event waits: re-prompt at once.
   if (c.satisfiedTickets + c.satisfiedTimers > 0 || pending) return { next: "dispatch", mode: "initial" };
-  if (c.openTickets > 0) {
-    // O5: the coordinator owes an answer. The entry's hint starts the wait expiry when it is delivered (D108).
-    hint(i, ctx, `${name(i)} waits for your answer (ask): ${report.summary}`, {
-      origin: "thread",
-      flush: "waiting_coordinator",
-      data: { report_id: report.id },
-    });
+  const asked = pendingQuestion(i.db, i.threadId);
+  if (asked !== undefined) {
+    // O5: the coordinator owes an answer (D305). The entry's hint carries the question and starts the wait expiry
+    // when it is delivered (D108).
+    const options =
+      asked.options === undefined ? "" : ` Options: ${asked.options.map((o) => JSON.stringify(o)).join(", ")}.`;
+    hint(
+      i,
+      ctx,
+      `${name(i)} asks: ${JSON.stringify(asked.question)}.${options} Answer with ` +
+        `thread_send(thread_id="${name(i)}", text=…); it resumes the thread.`,
+      {
+        origin: "thread",
+        flush: "waiting_coordinator",
+        data: {
+          report_id: report.id,
+          question: asked.question,
+          ...(asked.options === undefined ? {} : { options: asked.options }),
+          ...(asked.context === undefined ? {} : { context: asked.context }),
+        },
+      },
+    );
     return { next: "stop", row: "T9", to: "waiting_coordinator", cause: "ask" };
   }
   if (c.openTimers > 0) {
@@ -287,6 +303,31 @@ function waiting(i: RunEndInput, ctx: InboxContext, report: Report): RunEndDecis
   // The obligation the report named was resolved during the run (its answer is queued, or a card was cancelled):
   // continue, as O4 does.
   return { next: "dispatch", mode: "initial" };
+}
+
+/** The thread's open question (the newest open ticket), with the `context` its `ask_coordinator` call carried. */
+function pendingQuestion(
+  db: Db,
+  threadId: string,
+): { question: string; options?: string[]; context?: string } | undefined {
+  const t = db
+    .prepare(
+      `SELECT k.question, k.options, o.args FROM tickets k LEFT JOIN operations o ON o.id = k.op_id
+       WHERE k.thread_id = ? AND k.status = 'open' ORDER BY k.created_at DESC, k.id DESC LIMIT 1`,
+    )
+    .get(threadId) as { question: string; options: string | null; args: string | null } | undefined;
+  if (t === undefined) return undefined;
+  let context: unknown;
+  try {
+    context = t.args === null ? undefined : (JSON.parse(t.args) as Record<string, unknown>)["context"];
+  } catch {
+    context = undefined;
+  }
+  return {
+    question: t.question,
+    ...(t.options === null ? {} : { options: JSON.parse(t.options) as string[] }),
+    ...(typeof context === "string" ? { context } : {}),
+  };
 }
 
 // ---- O7 and the provider/transport error stop ----

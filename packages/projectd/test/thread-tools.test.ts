@@ -1,7 +1,7 @@
 // M4-3 (T1): the coordinator's thread tools over a real store, `CoordinatorTools` with the thread-tool handlers, a
 // `WorkspaceService` over `FakeWorkspaceProvider` with the state machine's hooks, and a `ThreadScheduler` over
 // FakeChildHost + FakeBackend. Covers T1 (`thread_start` returns before the worktree exists; T30/T31 after it), D11
-// follow-ups, the rolling start budget (D52, D118), `thread_send` (T17, T20, T21, T21b, T28, T29, E_NO_TICKET),
+// follow-ups, the rolling start budget (D52, D118), `thread_send` (T17, T20, T21, T21b, T28, T29; it answers the open question, D305),
 // `thread_read`/`thread_list`, `thread_restart` (T17; a failed thread is refused, D293), `thread_cancel` (T24 with a live child, D117) and
 // the operator's close body (T27, `pp thread close`; the coordinator's `thread_close` is gone, D291).
 
@@ -499,7 +499,7 @@ describe("thread_send", () => {
     expect(await code(r.call("thread_send", { thread_id: "t9", text: "x" }))).toBe("E_NOT_FOUND");
   });
 
-  it("a ticket answer satisfies the open ticket; a wrong one is E_NO_TICKET; a deadline wait is E_OVER_LIMIT", async () => {
+  it("any message answers the pending question (D305); ticket_id is gone; a deadline wait is E_OVER_LIMIT", async () => {
     const r = rig();
     r.s.thread(1, { state: "waiting_coordinator" });
     r.s.thread(2, { state: "waiting_operator" });
@@ -516,17 +516,17 @@ describe("thread_send", () => {
         "INSERT INTO tickets (id, thread_id, question, status, op_id, created_at) VALUES ('K1', 't1', 'which?', 'open', ?, 0)",
       )
       .run(opId);
-    expect(await code(r.call("thread_send", { thread_id: "t1", text: "a", ticket_id: "K9" }))).toBe("E_NO_TICKET");
-    const res = await ok(r.call("thread_send", { thread_id: "t1", text: "use A", ticket_id: "K1" }));
+    expect(await code(r.call("thread_send", { thread_id: "t1", text: "a", ticket_id: "K1" }))).toBe("E_SCHEMA");
+    const res = await ok(r.call("thread_send", { thread_id: "t1", text: "use A" }));
+    expect(res).toMatchObject({ thread_state: "ready" });
     expect(r.s.db.prepare("SELECT status, answer_event_id FROM tickets WHERE id = 'K1'").get()).toEqual({
       status: "satisfied",
       answer_event_id: res["event_id"],
     });
-    expect(await code(r.call("thread_send", { thread_id: "t1", text: "again", ticket_id: "K1" }))).toBe("E_NO_TICKET");
     expect(await code(r.call("thread_send", { thread_id: "t2", text: "x" }))).toBe("E_OVER_LIMIT");
   });
 
-  it("T20: a late answer to a ticket a projectd card escalated resolves the card and readies the thread", async () => {
+  it("T20: a late answer to a question a projectd card escalated resolves the card and readies the thread", async () => {
     const r = rig();
     r.s.thread(1, { state: "waiting_operator" });
     const opId = r.s.txns.tx("tool_call", (db) =>
@@ -547,7 +547,7 @@ describe("thread_send", () => {
         "INSERT INTO tickets (id, thread_id, question, status, op_id, decision_id, created_at) VALUES ('K1', 't1', 'which?', 'open', ?, 'D1', 0)",
       )
       .run(opId);
-    expect(await ok(r.call("thread_send", { thread_id: "t1", text: "A", ticket_id: "K1" }))).toMatchObject({
+    expect(await ok(r.call("thread_send", { thread_id: "t1", text: "A" }))).toMatchObject({
       thread_state: "ready",
     });
     expect(r.s.db.prepare("SELECT status, resolved_by FROM decisions WHERE id = 'D1'").get()).toEqual({

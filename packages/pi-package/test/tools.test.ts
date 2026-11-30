@@ -151,12 +151,13 @@ describe("forwarding (04 §1.1, §2)", () => {
 
   it("terminal tools return terminate: true; non-terminal ones do not", async () => {
     const s = await boot(welcomeFor("readonly"), (m) =>
-      m === "report"
+      m === "report" || m === "ask_coordinator"
         ? { r: { report_id: E1, accepted: true, replayed: false } }
-        : { r: { ticket_id: "tk1", replayed: false } },
+        : { r: { rows: [], replayed: false } },
     );
     expect((await s.call("report", { kind: "done", summary: "ok" })).terminate).toBe(true);
-    expect((await s.call("ask_coordinator", { question: "q?" })).terminate).toBeUndefined();
+    expect((await s.call("ask_coordinator", { question: "q?" })).terminate).toBe(true);
+    expect((await s.call("memory_get", {})).terminate).toBeUndefined();
   });
 
   it("a result that fails its schema becomes E_INTERNAL", async () => {

@@ -175,7 +175,7 @@ describe("one digest (02 §1.2, D106)", () => {
 
     const d = dispatch(s, [dg]);
     expect(d.delivered.map((x) => x.event_id)).toEqual([dg, a.hintId, b.hintId]);
-    const c = hint(s, "z", { flush: "ask_coordinator" });
+    const c = hint(s, "z", { flush: "waiting_coordinator" });
     expect(c.digestId).not.toBe(dg);
     expect(members(s, c.digestId as string)).toEqual([c.hintId]);
   });

@@ -52,7 +52,7 @@ One vocabulary for the whole doc set. The full tables are [01 §0](design/01-run
 | **hint** | A projectd note to the coordinator about a thread. Always a member of the digest, never its own event |
 | **digest** | The one coordinator event that batches hints. Not operator-facing |
 | **catch-up summary** | The operator-facing batch (open cards, waiting threads, extensions granted) |
-| **obligation** | A durable wait owned by a thread: `ticket` (`ask_coordinator`), `timer` (`wake_me`) or `decision` (a blocking card) |
+| **obligation** | A durable wait owned by a thread: `ticket` (the pending question of `ask_coordinator`), `timer` (`wake_me`) or `decision` (a blocking card) |
 | **card** | A decision shown to the operator. It blocks the thread it names; a card naming no thread blocks nothing. Created by the coordinator or by projectd |
 | **report** | A thread's run-end statement: `report(kind ∈ waiting, done, failed, checkpoint)` |
 | **checkpoint** | The last accepted report + HEAD sha + session entry id, stored by projectd |
@@ -161,11 +161,12 @@ process states are in [01 §1.2, §2.1](design/01-runtime.md).
 
 Rules (full transition table T1-T29 and outcomes O1-O7: [01 §1.3-§1.4](design/01-runtime.md)):
 
-- Every report kind maps to exactly one next state. `report(waiting)` is accepted only with an open or satisfied
-  obligation (`E_NO_OBLIGATION` otherwise). There is no `working` or `unknown` report.
+- Every report kind maps to exactly one next state. `report(waiting)` is accepted only with a timer or card to wait
+  for (`E_NO_OBLIGATION` otherwise); `ask_coordinator` ends the run waiting for the coordinator's answer, which any
+  `thread_send` gives (D305). There is no `working` or `unknown` report.
 - An answer or timer that lands while the thread is still running is not lost: the obligation is marked satisfied in
   the same transaction as its inbox event, and the thread is re-prompted at once.
-- Wait precedence at run end: blocking decision > ticket > timer.
+- Wait precedence at run end: blocking decision > question > timer.
 - A missing report gets one contract re-prompt; a second consecutive miss parks the thread in
   `waiting_coordinator(no_report)`. Three consecutive `report(checkpoint)` runs with no built-in tool call park it in
   `waiting_coordinator(no_progress)` (a count, not a heuristic, D1). Threads have no turn cap. Invariant: no thread is
@@ -243,7 +244,7 @@ Rules in [03 §6.2-§6.4](design/03-process-security.md):
 Rules in [03 §6.1](design/03-process-security.md) and [01 §1.5](design/01-runtime.md):
 
 - **The coordinator asks in chat (D287).** A choice for the operator is a `reply` with kind question: 2-4 numbered
-  options, one recommended (guidance). An answer for a thread's question goes back with `thread_send(ticket_id)`.
+  options, one recommended (guidance). An answer for a thread's question goes back with `thread_send` to that thread.
   Naming the thread in the question's refs holds that thread's escalation for one more wait window, once per
   question; if nobody answers, projectd asks with a card. The coordinator creates no cards and closes none.
 - **Cards are projectd's (D287).** Wait expiry, a stuck thread's cause, restart of a `failed` thread, deadline and

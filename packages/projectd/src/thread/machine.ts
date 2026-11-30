@@ -89,7 +89,7 @@ export const TRANSITIONS: Readonly<Record<TransitionId, TransitionRow>> = {
   T17: row("T17", ["waiting_coordinator"], "cmd.thread_send/cmd.thread_restart", ["ready"], ["co"]),
   T18: row("T18", ["waiting_coordinator"], "tm.wait_expiry", ["waiting_operator"], ["pd"]),
   T19: row("T19", ["waiting_operator"], "op.decision_answer", ["ready"], ["op"]),
-  T20: row("T20", ["waiting_operator"], "late cmd.thread_send(ticket_id)", ["ready"], ["co"]),
+  T20: row("T20", ["waiting_operator"], "late cmd.thread_send (answers the question)", ["ready"], ["co"]),
   T21: row("T21", ["waiting_timer", "waiting_coordinator"], "cmd.thread_send/op.attach_input", ["ready"], ["co", "op"]),
   T21b: row("T21b", ["queued", "ready", "running", "stalled"], "cmd.thread_send/op.attach_input", "unchanged", [
     "co",

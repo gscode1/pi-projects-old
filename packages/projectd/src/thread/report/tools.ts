@@ -1,7 +1,8 @@
 // A thread's report and wait tools (04 §1.2-§1.3, 01 §1.3 T8, §1.5): `report` (terminal; T-report: the operation,
-// the `reports` row and `dispatches.report_id`; the outcome follows at T-run-end), `ask_coordinator` (a ticket and a
-// flushing digest hint) and `wake_me` (a timer). Each is one transaction; the stream wrapper has already authorized
-// the call, checked its schema and fenced it to the run in progress (01 §3.4).
+// the `reports` row and `dispatches.report_id`; the outcome follows at T-run-end), `ask_coordinator` (terminal, D305:
+// a `waiting` report whose summary is the question, plus the pending question the T18 card needs) and `wake_me` (a
+// timer). Each is one transaction; the stream wrapper has already authorized the call, checked its schema and fenced
+// it to the run in progress (01 §3.4).
 
 import { PpError, type ToolArgs, type ToolName } from "@pp/protocol";
 import { writeAudit } from "../../audit/audit.ts";
@@ -9,8 +10,6 @@ import type { Clock } from "../../clock/index.ts";
 import type { EffectiveConfig } from "../../config/load.ts";
 import type { ToolRun } from "../../coord/tools.ts";
 import type { IdGen } from "../../ids.ts";
-import { addHint } from "../../inbox/digest.ts";
-import type { InboxContext } from "../../inbox/events.ts";
 import type { Operations } from "../../ops/operations.ts";
 import type { Db } from "../../store/db.ts";
 import type { Txns } from "../../store/txn.ts";
@@ -37,21 +36,52 @@ function runOf(call: ThreadToolCall): ToolRun {
   return call.run;
 }
 
-function ctxOf(d: ReportToolsDeps, db: Db): InboxContext {
-  return {
-    db,
-    clock: d.clock,
-    ids: d.ids,
-    push: d.config.boolean("channels.ntfy.enabled"),
-    ...(d.onOutbound === undefined ? {} : { onOutbound: d.onOutbound }),
-  };
-}
-
 function opCall(tool: ToolName, args: Readonly<Record<string, unknown>>, threadId: string, run: ToolRun) {
   return { scope: run.scope, tool, args, actor: threadId, dispatchId: run.dispatchId, runGen: run.runGen };
 }
 
-/** T8 / T-report. `report(waiting)` with no open or satisfied obligation is `E_NO_OBLIGATION`, in-run (01 §1.4). */
+/** T-report: the accepted `reports` row, linked as the dispatch's report (P18: the checkpoint is the last one). */
+function insertReport(
+  d: ReportToolsDeps,
+  db: Db,
+  call: ThreadToolCall,
+  run: ToolRun,
+  r: { kind: ToolArgs<"report">["kind"]; summary: string; next: string | null; opId: string; tool: ToolName },
+): string {
+  const id = d.ids();
+  db.prepare(
+    `INSERT INTO reports (id, dispatch_id, thread_id, kind, summary, next, accepted, op_id, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?)`,
+  ).run(id, run.dispatchId, call.threadId, r.kind, r.summary, r.next, r.opId, d.clock.wallMs());
+  db.prepare("UPDATE dispatches SET report_id = ? WHERE id = ? AND report_id IS NULL").run(id, run.dispatchId);
+  writeAudit(db, d.clock, {
+    actor: call.threadId,
+    action: "report_accepted",
+    subject: call.threadId,
+    runGen: run.runGen,
+    opId: r.opId,
+    detail: { report_id: id, kind: r.kind, dispatch_id: run.dispatchId, tool: r.tool },
+  });
+  return id;
+}
+
+/** One report per scope (02 §2): a redelivery in the same scope (resume, nudge) ends with the stored report. */
+function linkReplayed(db: Db, run: ToolRun, reportId: string): void {
+  db.prepare("UPDATE dispatches SET report_id = ? WHERE id = ? AND report_id IS NULL").run(reportId, run.dispatchId);
+}
+
+/** At most `max` UTF-8 bytes, cut on a character boundary. */
+function clipBytes(text: string, max: number): string {
+  if (Buffer.byteLength(text, "utf8") <= max) return text;
+  let out = "";
+  for (const ch of text) {
+    if (Buffer.byteLength(out + ch + "…", "utf8") > max) break;
+    out += ch;
+  }
+  return `${out}…`;
+}
+
+/** T8 / T-report. `report(waiting)` with no timer or card to wait for is `E_NO_OBLIGATION`, in-run (01 §1.4). */
 export function reportTool(d: ReportToolsDeps): Handler {
   return (raw, call) => {
     const args = raw as ToolArgs<"report">;
@@ -67,79 +97,49 @@ export function reportTool(d: ReportToolsDeps): Handler {
         if (args.kind === "waiting" && !hasLiveObligation(obligationCounts(db, call.threadId))) {
           throw new PpError(
             "E_NO_OBLIGATION",
-            "report(waiting) needs an open ticket (ask_coordinator) or timer (wake_me); report checkpoint to continue",
+            "report(waiting) needs a timer (wake_me); to wait for the coordinator, ask_coordinator; report " +
+              "checkpoint to continue",
           );
         }
-        const id = d.ids();
-        // The checkpoint is the last accepted row (P18). HEAD sha and the session entry id are recorded by the
-        // resume path (M5-3); the snapshot records the deliverable's HEAD at a terminal state (D67).
-        db.prepare(
-          `INSERT INTO reports (id, dispatch_id, thread_id, kind, summary, next, accepted, op_id, created_at)
-           VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?)`,
-        ).run(id, run.dispatchId, call.threadId, args.kind, args.summary, args.next ?? null, opId, d.clock.wallMs());
-        db.prepare("UPDATE dispatches SET report_id = ? WHERE id = ? AND report_id IS NULL").run(id, run.dispatchId);
-        writeAudit(db, d.clock, {
-          actor: call.threadId,
-          action: "report_accepted",
-          subject: call.threadId,
-          runGen: run.runGen,
+        // HEAD sha and the session entry id are recorded by the resume path (M5-3); the snapshot records the
+        // deliverable's HEAD at a terminal state (D67).
+        const id = insertReport(d, db, call, run, {
+          kind: args.kind,
+          summary: args.summary,
+          next: args.next ?? null,
           opId,
-          detail: { report_id: id, kind: args.kind, dispatch_id: run.dispatchId },
+          tool: "report",
         });
         return { report_id: id, accepted: true as const };
       });
-      if (out.replayed) {
-        // One report per scope (02 §2): a redelivery in the same scope (resume, nudge) gets the stored report, and
-        // the run in progress ends with it.
-        db.prepare("UPDATE dispatches SET report_id = ? WHERE id = ? AND report_id IS NULL").run(
-          out.result.report_id,
-          run.dispatchId,
-        );
-      }
+      if (out.replayed) linkReplayed(db, run, out.result.report_id);
       return { ...out.result, replayed: out.replayed };
     });
   };
 }
 
-/** `ask_coordinator`: an `open` ticket and a digest hint that flushes at once (01 §5.3). */
+/**
+ * `ask_coordinator` (D305): ends the run as a `waiting` report whose summary is the question, and records the pending
+ * question (an `open` ticket: the T18 card's question and options, D287's once-per-question hold). The run-end outcome
+ * (O5) sends the coordinator the question and puts the thread in `waiting_coordinator`; any `thread_send` answers it.
+ */
 export function askCoordinatorTool(d: ReportToolsDeps): Handler {
   return (raw, call) => {
     const args = raw as ToolArgs<"ask_coordinator">;
     const run = runOf(call);
-    return d.txns.tx("tool_call", (db) => {
+    return d.txns.tx("report", (db) => {
       const out = d.ops.runDb(db, opCall("ask_coordinator", raw, call.threadId, run), (opId) => {
-        const id = d.ids();
-        const now = d.clock.wallMs();
+        const ticket = d.ids();
         db.prepare(
           `INSERT INTO tickets (id, thread_id, question, options, status, op_id, created_at)
            VALUES (?, ?, ?, ?, 'open', ?, ?)`,
         ).run(
-          id,
+          ticket,
           call.threadId,
           args.question,
           args.options === undefined ? null : JSON.stringify(args.options),
           opId,
-          now,
-        );
-        const options =
-          args.options === undefined ? "" : ` Options: ${args.options.map((o) => JSON.stringify(o)).join(", ")}.`;
-        addHint(
-          ctxOf(d, db),
-          {
-            origin: "thread",
-            threadId: call.threadId,
-            text:
-              `${call.threadId} asks (ticket ${id}): ${JSON.stringify(args.question)}.${options} ` +
-              `Answer with thread_send(thread_id="${call.threadId}", ticket_id="${id}", text=…).`,
-            flush: "ask_coordinator",
-            data: {
-              ticket_id: id,
-              question: args.question,
-              ...(args.options === undefined ? {} : { options: args.options }),
-              ...(args.context === undefined ? {} : { context: args.context }),
-            },
-          },
-          { windowMs: d.config.durationMs("digest.window"), maxHints: d.config.number("digest.max_hints") },
+          d.clock.wallMs(),
         );
         writeAudit(db, d.clock, {
           actor: call.threadId,
@@ -147,10 +147,18 @@ export function askCoordinatorTool(d: ReportToolsDeps): Handler {
           subject: call.threadId,
           runGen: run.runGen,
           opId,
-          detail: { ticket_id: id },
+          detail: { ticket_id: ticket },
         });
-        return { ticket_id: id };
+        const id = insertReport(d, db, call, run, {
+          kind: "waiting",
+          summary: clipBytes(args.question, SUMMARY_MAX_BYTES),
+          next: null,
+          opId,
+          tool: "ask_coordinator",
+        });
+        return { report_id: id, accepted: true as const };
       });
+      if (out.replayed) linkReplayed(db, run, out.result.report_id);
       return { ...out.result, replayed: out.replayed };
     });
   };

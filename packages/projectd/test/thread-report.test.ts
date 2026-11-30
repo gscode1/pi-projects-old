@@ -48,8 +48,8 @@ interface Rig {
   /** Ends the run in progress (`agent_start` if not yet sent, then `agent_settled`). */
   end(tid: string, o?: { error?: boolean }): Promise<void>;
   brief(tid: string, text?: string): string;
-  /** The coordinator's `thread_send` (T17/T21/T21b, T-satisfy for a ticket). */
-  send(tid: string, text: string, ticketId?: string): Record<string, unknown>;
+  /** The coordinator's `thread_send` (T17/T21/T21b; T-satisfy of the pending question, D305). */
+  send(tid: string, text: string): Record<string, unknown>;
   prompts(tid: string): string[];
   states(tid: string): string[];
   trace(tid: string): { name: string; attributes: Record<string, unknown>; op_id?: string; event_id?: string }[];
@@ -226,11 +226,8 @@ function rig(o: { toml?: string; workspace?: OutcomeEnv["workspace"]; onCoordina
         ),
       );
     },
-    send(tid, text, ticketId) {
-      return send(
-        { thread_id: tid, text, ...(ticketId === undefined ? {} : { ticket_id: ticketId }) },
-        coord,
-      ) as Record<string, unknown>;
+    send(tid, text) {
+      return send({ thread_id: tid, text }, coord) as Record<string, unknown>;
     },
     prompts: (tid) =>
       [...backends.entries()]
@@ -279,6 +276,21 @@ async function admitted(o: Parameters<typeof rig>[0] = {}, text?: string): Promi
   return { r, brief };
 }
 
+/** A pending question recorded as `ask_coordinator` would (its operation and the open ticket). */
+function openTicket(r: Rig, tid: string, question: string): string {
+  const id = `k${r.s.ids()}`;
+  r.s.db
+    .prepare(
+      `INSERT INTO operations (id, scope, actor, tool, class, identity_digest, args_digest, args, status, created_at)
+       VALUES (?, ?, ?, 'ask_coordinator', 'db', ?, 'x', '{}', 'done', 0)`,
+    )
+    .run(`op-${id}`, `sys:test:${id}`, tid, id);
+  r.s.db
+    .prepare(`INSERT INTO tickets (id, thread_id, question, status, op_id, created_at) VALUES (?, ?, ?, 'open', ?, ?)`)
+    .run(id, tid, question, `op-${id}`, r.s.clock.wallMs());
+  return id;
+}
+
 function ok(res: Res): Record<string, unknown> {
   if (!res.ok) throw new Error(`expected ok, got ${res.e.code}: ${res.e.message}`);
   return res.r;
@@ -316,8 +328,10 @@ describe("O1 done (D61, D67, D71)", () => {
       },
     });
     const timer = ok(await r.call("t1", "wake_me", { in_minutes: 30, reason: "check CI" }));
-    const ticket = ok(await r.call("t1", "ask_coordinator", { question: "which branch?" }));
-    // Late events (D71): a coordinator message (T21b) and an operator attach arrive while the run is in progress.
+    // A question left open by an earlier run (the coordinator restarted the thread without an answer).
+    const ticket = { ticket_id: openTicket(r, "t1", "which branch?") };
+    // Late events (D71): a coordinator message (T21b; it answers the question) and an operator attach arrive while the
+    // run is in progress.
     const late = r.send("t1", "also do X")["event_id"] as string;
     const attached = r.s.txns.tx("dispatch", (db) =>
       enqueueEvent(
@@ -500,28 +514,35 @@ describe("O4 continue in the same child", () => {
 });
 
 describe("O5 / O6 waiting", () => {
-  it("O5: an open ticket → waiting_coordinator(ask); the answer (T17) wakes it and is delivered", async () => {
+  it("O5: ask_coordinator ends the run → waiting_coordinator(ask); any thread_send answers it (T17) (D305)", async () => {
     const { r } = await admitted();
     const t = ok(await r.call("t1", "ask_coordinator", { question: "which db?", options: ["sqlite", "pg"] }));
-    // The ask flushed the digest at once (01 §5.3).
-    expect(r.hints()[0]).toMatchObject({
-      flush: "ask_coordinator",
-      ticket_id: t["ticket_id"],
-      options: ["sqlite", "pg"],
+    expect(t).toMatchObject({ accepted: true, replayed: false });
+    // It is terminal: nothing after it.
+    expect(code(await r.call("t1", "report", { kind: "waiting", summary: "x" }))).toBe("E_STALE_RUN");
+    expect(r.s.db.prepare("SELECT kind, summary FROM reports WHERE id = ?").get(t["report_id"])).toEqual({
+      kind: "waiting",
+      summary: "which db?",
     });
-    ok(await r.call("t1", "report", { kind: "waiting", summary: "need the db choice" }));
     await r.end("t1");
     expect(r.s.state("t1")).toMatchObject({ state: "waiting_coordinator", state_cause: "ask" });
+    // The entry's hint carries the question and flushes the digest at once (01 §5.3).
+    expect(r.hints().at(-1)).toMatchObject({
+      flush: "waiting_coordinator",
+      question: "which db?",
+      options: ["sqlite", "pg"],
+    });
+    expect(String(r.hints().at(-1)?.["text"])).toContain('thread_send(thread_id="t1"');
     expect(r.s.db.prepare("SELECT run_state, end_cause FROM thread_runs WHERE thread_id = 't1'").get()).toEqual({
       run_state: "ended",
       end_cause: "run_end",
     });
-    const answer = r.send("t1", "sqlite", t["ticket_id"] as string);
+    const answer = r.send("t1", "sqlite");
     expect(answer["thread_state"]).toBe("ready");
     r.sched.kick();
     await r.settle();
     expect(r.s.state("t1").state).toBe("running");
-    expect(r.prompts("t1").at(-1)).toContain(`(answers ticket ${String(t["ticket_id"])})`);
+    expect(r.prompts("t1").at(-1)).toContain("sqlite");
     ok(await r.call("t1", "report", { kind: "done", summary: "used sqlite" }));
     await r.end("t1");
     expect(r.s.db.prepare("SELECT status FROM tickets").get()).toEqual({ status: "delivered" });
@@ -573,25 +594,25 @@ describe("O5 / O6 waiting", () => {
     ]);
   });
 
-  it("decision > ticket > timer: an open ticket beside a timer is O5", async () => {
+  it("decision > question > timer: a question beside a timer is O5", async () => {
     const { r } = await admitted();
     ok(await r.call("t1", "wake_me", { in_minutes: 10, reason: "later" }));
     ok(await r.call("t1", "ask_coordinator", { question: "go on?" }));
-    ok(await r.call("t1", "report", { kind: "waiting", summary: "both" }));
     await r.end("t1");
     expect(r.s.state("t1")).toMatchObject({ state: "waiting_coordinator", state_cause: "ask" });
   });
 });
 
-describe("FS-5: an ask_coordinator answer and a wake_me timer land before report(waiting) (01 §1.5)", () => {
+describe("FS-5: an ask_coordinator answer and a wake_me timer land before the run settles (01 §1.5)", () => {
   for (let i = 1; i <= 10; i++) {
     it(`O4 re-prompts at once with both in one run, ${i}/10`, async () => {
       const { r } = await admitted();
-      const ticket = ok(await r.call("t1", "ask_coordinator", { question: "a or b?" }))["ticket_id"] as string;
       const wake = ok(await r.call("t1", "wake_me", { in_minutes: 1, reason: "recheck" }));
       const timer = wake["timer_id"] as string;
+      ok(await r.call("t1", "ask_coordinator", { question: "a or b?" }));
+      const ticket = (r.s.db.prepare("SELECT id FROM tickets").get() as { id: string }).id;
       // The answer lands while the thread runs: T21b, the ticket `satisfied` in the same transaction (T-satisfy).
-      const answer = r.send("t1", "b", ticket);
+      const answer = r.send("t1", "b");
       expect(answer["thread_state"]).toBe("running");
       expect(r.s.db.prepare("SELECT status FROM tickets WHERE id = ?").get(ticket)).toEqual({ status: "satisfied" });
       r.s.clock.advance(5 * 60_000);
@@ -602,13 +623,12 @@ describe("FS-5: an ask_coordinator answer and a wake_me timer land before report
         },
       );
       expect(r.s.db.prepare("SELECT status FROM timers WHERE id = ?").get(timer)).toEqual({ status: "satisfied" });
-      ok(await r.call("t1", "report", { kind: "waiting", summary: "waiting for a/b and the recheck" }));
       await r.end("t1");
       expect(r.s.state("t1").state).toBe("running");
       const p = r.prompts("t1");
       expect(p).toHaveLength(2);
       expect(p[1]).toMatch(/^pp: run 2, 2 events delivered/);
-      expect(p[1]).toContain(`(answers ticket ${ticket})`);
+      expect(p[1]).toContain("\nb\n</event>");
       expect(p[1]).toContain('kind="timer"');
       ok(await r.call("t1", "report", { kind: "done", summary: "b, rechecked" }));
       await r.end("t1");
@@ -717,11 +737,29 @@ describe("report, ask_coordinator, wake_me handlers", () => {
     expect(code(await r.call("t1", "wake_me", { in_minutes: 61, reason: "late" }))).toBe("E_SCHEMA");
   });
 
-  it("report(waiting) with an open card or a satisfied ticket is accepted", async () => {
+  it("report(waiting) needs a timer: an open question is not one (D305)", async () => {
     const { r } = await admitted();
-    const t = ok(await r.call("t1", "ask_coordinator", { question: "q?" }))["ticket_id"] as string;
-    r.send("t1", "a", t);
+    openTicket(r, "t1", "q?");
+    const refused = await r.call("t1", "report", { kind: "waiting", summary: "w" });
+    expect(code(refused)).toBe("E_NO_OBLIGATION");
+    expect(refused.ok ? "" : refused.e.message).toContain("ask_coordinator");
+    ok(await r.call("t1", "wake_me", { in_minutes: 5, reason: "later" }));
     expect(ok(await r.call("t1", "report", { kind: "waiting", summary: "w" }))).toMatchObject({ accepted: true });
+  });
+
+  it("ask_coordinator replays in its scope; a long question is cut to the summary limit", async () => {
+    const { r } = await admitted();
+    const q = "é".repeat(1000);
+    const first = ok(await r.call("t1", "ask_coordinator", { question: q, context: "why it matters" }));
+    expect(
+      Buffer.byteLength(
+        (r.s.db.prepare("SELECT summary FROM reports WHERE id = ?").get(first["report_id"]) as { summary: string })
+          .summary,
+      ),
+    ).toBeLessThanOrEqual(1024);
+    expect(r.s.db.prepare("SELECT question FROM tickets").get()).toEqual({ question: q });
+    await r.end("t1");
+    expect(r.hints().at(-1)).toMatchObject({ context: "why it matters" });
   });
 });
 

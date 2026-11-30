@@ -28,7 +28,7 @@ const ROLES: readonly ToolRole[] = ["coordinator", "code", "readonly"];
 const T0 = Date.UTC(2026, 10, 29, 12, 3, 30);
 
 /** snake_case words in a prompt that are not tool names; anything else snake_case must be a real tool. */
-const NOT_TOOLS = new Set(["operator_attached", "base_dirty", "ticket_id"]);
+const NOT_TOOLS = new Set(["operator_attached", "base_dirty"]);
 /** Other roles' tools a prompt may name, and why. */
 const CROSS_ROLE: Partial<Record<ToolRole, readonly ToolName[]>> = {
   // The coordinator is told what threads ask with.

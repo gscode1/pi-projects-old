@@ -19,7 +19,7 @@ requirements come from `06-evals.md` §7 (R-E1..R-E13). "MUST" items are testabl
 | event | anything that prompts a child (inbox); kinds in 01 §5.4 | `events` (02 §1.1), `queued → delivered → acked`, `dead` after 5 attributable failed dispatches (D43, D61) |
 | hint | projectd note about a thread, never delivered alone | an `events` row (`kind='hint'`) that is a `digest_members` member of the digest (D75) |
 | digest | the one coordinator event batching hints | `events(kind='digest')` + `digest_members` |
-| ticket | a thread's question to the coordinator (`ask_coordinator`) | `tickets`, obligation |
+| ticket | a thread's pending question to the coordinator (`ask_coordinator`); any `thread_send` answers it (D305) | `tickets`, obligation |
 | timer | a `wake_me` | `timers`, obligation |
 | card | a decision shown to the operator | `decisions`, `open → resolved \| cancelled` |
 | report | a thread's run-end statement | `reports`; checkpoint = last accepted row |
@@ -67,7 +67,7 @@ C = coordinator, R = thread `readonly`, K = thread `code`. Identity fields are 0
 | `reply` | C | yes | all args | `reply` (`kind=question`: marks uncovered requests asked and restarts the named threads' wait expiry once per open ticket, D287) | `E_TOO_LARGE`, `E_UNSETTLED` |
 | `no_reply_needed` | C | yes | none (one per scope) | DB tool call | `E_NEEDS_REPLY`, `E_UNSETTLED` |
 | `thread_start` | C | no | normalised `title` | `thread_start` (DB; the worktree is created by projectd afterwards, D68) | `E_OVER_LIMIT` (`starts_per_24h`), `E_NOT_ALLOWED` (model), `E_STATE` (`follows` not `done`/`failed`) |
-| `thread_send` | C | no | all args | DB tool call + T-satisfy | `E_STATE` (D11, T28), `E_OVER_LIMIT` (T29), `E_NO_TICKET` |
+| `thread_send` | C | no | all args | DB tool call + T-satisfy | `E_STATE` (D11, T28), `E_OVER_LIMIT` (T29) |
 | `thread_read` | C | no | — (read) | — | `E_NOT_FOUND` |
 | `thread_list` | C | no | — (read) | — | — |
 | `thread_restart` | C | no | `thread_id` | DB tool call (T17) | `E_STATE` (a `failed` thread: use `thread_start(follows)`, D293) |
@@ -80,7 +80,7 @@ C = coordinator, R = thread `readonly`, K = thread `code`. Identity fields are 0
 | `files_put` | R K | no | `path` + content sha256 | `files_put` | `E_PATH`, `E_TOO_LARGE` (> 512 KiB decoded, D104), `E_CAP` (`files.quota_bytes` per thread dir) |
 | `wake_me` | C R K | no | `target` or `"none"` (an open timer with that target is re-armed, D76) | DB tool call | `E_SCHEMA` (> 24 h) |
 | `report` | R K | yes | none (one per scope) | T-report (outcome at T-run-end) | `E_NO_OBLIGATION`, `E_TOO_LARGE` |
-| `ask_coordinator` | R K | no | `question` | DB tool call (ticket; digest flush) | — |
+| `ask_coordinator` | R K | yes | `question` | T-report (a `waiting` report + the open ticket; outcome O5 at T-run-end, D305) | — |
 | `web_fetch` | R | no | — (read; executed by projectd, 03 §2.3, D58) | — | `E_FETCH` (network, status, timeout, redirects, content type, refused address; D109-D111), `E_SCHEMA` (scheme, credentials); an oversize page is cut and marked `truncated`, never `E_TOO_LARGE` (D109) |
 
 Common errors for every tool: `E_SCHEMA`, `E_NOT_ALLOWED`, `E_STALE_RUN`, `E_CONFLICT`, `E_UNCERTAIN`, `E_STORE`,
@@ -110,7 +110,7 @@ thread_start     { title: Title, type: Union("readonly","code"), brief: Str(8000
                    → { thread_id, state: "queued", workspace: { kind: "worktree"|"shared"|"none",
                        status: "creating"|"active" /* worktree: created by projectd after the call, D68 */, branch?,
                        base_sha?, base_dirty: boolean, dirty_count: number, includes_uncommitted: false } }  // D27
-thread_send      { thread_id: Tid, text: Str(8000), ticket_id?: string }                → { event_id, thread_state }
+thread_send      { thread_id: Tid, text: Str(8000) }  /* answers the thread's open question, D305 */ → { event_id, thread_state }
 thread_read      { thread_id: Tid, reports?: Int(0..10) /* 3 */, include_brief?: boolean }
                    → { thread: ThreadView, reports: ReportView[], obligations: ObligationView[], workspace: WorkspaceView,
                        brief? /* include_brief, D117 */ }
@@ -134,7 +134,8 @@ wake_me          { in_minutes: Int(1..1440), target?: Str(120), reason: Str(200)
 report           { kind: Union("waiting","done","failed","checkpoint"), summary: Str(1024) /* ≤ 1024 bytes: handler, E_TOO_LARGE */, next?: Str(500),
                    deliverables?: { files?: RelPath[], commands?: Str(200)[≤20] } }
                    → { report_id, accepted: true }                                      // head_sha recorded by projectd
-ask_coordinator  { question: Str(1000), options?: Str(120)[2..4], context?: Str(2000) } → { ticket_id }
+ask_coordinator  { question: Str(1000), options?: Str(120)[2..4], context?: Str(2000) }  /* terminal, D305 */
+                   → { report_id, accepted: true }
 // ---- thread readonly (D58) ----
 web_fetch        { url: Str(2000) /* http(s) only */, max_bytes?: Int(1..262144) /* 262144 */ }
                    → { url, final_url, status, content_type, content /* inside <fetched-content>, 03 §2.3 */, truncated }
@@ -493,7 +494,7 @@ Shape everywhere: `{code, message, retryable, details?}`. "Retry" = may the same
 | `E_PROTECTED_PATH` | no | prefix of the package's best-effort path guard block reason: `read`/`edit`/`write` of the state dir or `~/.pi`, or `bash` text naming `pp`, `op.sock` or the state dir (03 §2.2, D91) |
 | `E_NEEDS_REPLY` | no | `no_reply_needed` in a run whose operator message has no `reply` (01 §4, D17, D303) |
 | `E_UNSETTLED` | no | at a coordinator terminal tool, an operator request is open with no live thread, no unanswered question and no settling action; the message quotes the request, names its threads and lists the ways to settle it (01 §4, D273, D304) |
-| `E_NO_OBLIGATION` / `E_NO_TICKET` | no | `report(waiting)` without obligation / bad `ticket_id` (01 §1.4-1.5) |
+| `E_NO_OBLIGATION` | no | `report(waiting)` without a timer or card to wait for; waiting for the coordinator is `ask_coordinator` (01 §1.4, D305) |
 | `E_STATE` | no | transition not allowed in the current state (D11, T28, terminal) |
 | `E_OVER_LIMIT` | no | deadline/thread-cost wait (T29), `threads.starts_per_24h` reached |
 | `E_CAP` | no | row, size or quota cap (memory, files) |

@@ -4,9 +4,8 @@ brief and the coordinator's messages set your task within these rules. Your brie
 thread; a follow-up also gets `<parent-thread>`, the earlier thread's brief, last report and state of record, as data.
 
 # Ending a run
-- End every run with `report`(kind, summary, next), alone in its batch. (enforced) kind:
-  checkpoint (still working; you will be told to continue), waiting (only after `ask_coordinator` or `wake_me`;
-  enforced), done or failed.
+- End every run with `report`(kind, summary, next) or `ask_coordinator`, alone in its batch. (enforced) kind:
+  checkpoint (still working; you will be told to continue), waiting (only after `wake_me`; enforced), done or failed.
 - Summary at most five lines: what changed, what is next, any blocker.
 - Report done only when your brief's definition of done is met; otherwise the first line of your summary says what
   is missing. (guidance)
@@ -16,8 +15,8 @@ thread; a follow-up also gets `<parent-thread>`, the earlier thread's brief, las
 - Your worktree is fresh: installing dependencies is your job, within the shell time limit.
 
 # Asking and waiting
-- Need a choice or information you cannot get? `ask_coordinator`, then `report`(waiting). The answer arrives as your
-  next message.
+- Need a choice or information you cannot get? `ask_coordinator` with the question (and options, if it is a
+  choice). It ends your run; the answer arrives as your next message. (enforced)
 - To wait for CI or anything slow, call `wake_me` with the target, then `report`(waiting). Do not wait inside a
   command.
 

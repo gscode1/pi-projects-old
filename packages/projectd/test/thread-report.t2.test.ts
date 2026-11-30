@@ -143,14 +143,13 @@ describe("report outcomes in a real pi thread", () => {
   );
 
   it(
-    "O5: ask_coordinator and wake_me, then report(waiting) → waiting_coordinator(ask)",
+    "O5: wake_me, then ask_coordinator ends the run → waiting_coordinator(ask) (D305)",
     { timeout: 90_000 },
     async () => {
       const r = await runThread(
         [
-          tool("ask_coordinator", { question: "which module?", options: ["a", "b"] }, "a1"),
           tool("wake_me", { in_minutes: 15, target: "recheck", reason: "look again" }, "w1"),
-          terminal("report", { kind: "waiting", summary: "asked which module" }, "r1"),
+          terminal("ask_coordinator", { question: "which module?", options: ["a", "b"] }, "a1"),
         ],
         (s) => s === "waiting_coordinator",
       );

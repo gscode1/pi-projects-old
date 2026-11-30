@@ -536,7 +536,7 @@ P34; P35 deferred).
 - **Reminders** [code]: 1 h, 4 h, 24 h, then daily in the catch-up summary while `open` (01 §1.1) (P36). The card
   itself and each reminder are operator posts `messages(kind='card')` with push (D65); offsets count from creation, a gap or restart moves a due one to now + 5 min (D190).
 - Deadline/cost cards are operator-only; a T18 card is also resolved, as moot, by a late coordinator
-  `thread_send(ticket_id)` (01 T20, `resolved_by=coordinator`).
+  `thread_send` to that thread (01 T20, `resolved_by=coordinator`).
 
 ### 6.2 Memory rows and provenance
 
@@ -627,7 +627,7 @@ You have no shell and cannot edit files. (enforced)
 - A choice that changes the operator's goal, or a step that cannot be undone, goes to the operator as a reply with
   kind question: 2-4 numbered options, one recommended, a one-line reason. (guidance)
 - When the answer is for a thread's question (ask_coordinator), name the thread in refs and pass the answer on with
-  thread_send and that ticket_id. Naming the thread holds its escalation for one more wait, once per question; if
+  thread_send, which answers the question and resumes the thread. Naming the thread holds its escalation for one more wait, once per question; if
   the operator still does not answer, projectd asks them with a card. (enforced)
 - Cards are projectd's; only the operator answers them. (enforced)
 - This version has no approval gate. Never tell a thread it may merge, deploy or send externally.
@@ -653,9 +653,8 @@ You have no shell and cannot edit files. (enforced)
 You work on one goal from your brief. Stay inside its scope and constraints.
 
 # Ending a run
-- End every run with report(kind, summary, next), alone in its batch. (enforced) kind:
-  checkpoint (still working; you will be told to continue), waiting (only after ask_coordinator or wake_me;
-  enforced), done or failed.
+- End every run with report(kind, summary, next) or ask_coordinator, alone in its batch. (enforced) kind:
+  checkpoint (still working; you will be told to continue), waiting (only after wake_me; enforced), done or failed.
 - Summary at most five lines: what changed, what is next, any blocker.
 - Report done only when your brief's definition of done is met; otherwise the first line of your summary says what
   is missing. (guidance)
@@ -665,8 +664,8 @@ You work on one goal from your brief. Stay inside its scope and constraints.
 - Your worktree is fresh: installing dependencies is your job, within the shell time limit.
 
 # Asking and waiting
-- Need a choice or information you cannot get? ask_coordinator, then report(waiting). The answer arrives as your
-  next message.
+- Need a choice or information you cannot get? ask_coordinator with the question (and options, if it is a
+  choice). It ends your run; the answer arrives as your next message. (enforced)
 - To wait for CI or anything slow, call wake_me with the target, then report(waiting). Do not wait inside a command.
 
 # Limits

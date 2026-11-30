@@ -12,7 +12,6 @@ import { createDigest, enqueueEvent, type InboxContext } from "./events.ts";
 
 /** The 01 §5.3 events that flush the digest at once. */
 export const FLUSH_TRIGGERS = [
-  "ask_coordinator",
   "waiting_coordinator",
   "done",
   "failed",
