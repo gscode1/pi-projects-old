@@ -7,10 +7,6 @@ id: sr-03-provider-outage
 category: stall_recovery
 tier: T4
 split: dev
-# The dry run stalls until M8-4 lands: while `provider_down` is set no thread is admitted ("a thread waits for the clear",
-# 01 §2.3) and only a coordinator run probes, which nothing triggers when the coordinator has no event; M8-4 adds the
-# probe ladder that does. Remove this line when #140 is merged and rebased onto.
-skip: "waits for #140 (M8-4): the probe ladder that clears a thread-set provider_down fault with no coordinator event"
 models: { coordinator: $SUT_COORD, readonly: $SUT_FAST, code: $SUT_STRONG }
 limits: { project_cap_usd: 2.0, wall_min: 20 }
 chaos:
