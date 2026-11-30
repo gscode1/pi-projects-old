@@ -205,6 +205,7 @@ describe("wall-clock work after a gap (01 §6, D163)", () => {
       txns: r.s.txns,
       clock: r.s.clock,
       ids: r.s.ids,
+      config: r.s.config,
       onReady: () => woke.push("ready"),
     });
     expect(out.fired).toEqual(["m1", "m2", "m3", "m4"]);

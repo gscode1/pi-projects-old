@@ -343,7 +343,9 @@ downgrade is refused (§4 step 2). `meta` records package, pi and prompt version
 
 The DDL of §7 is migration `0001-init.sql`. Later migrations are deltas, listed here: **v2** (`0002-actor.sql`, M5-1,
 D136) adds `thread_runs.action_since` and two triggers that make the `pending_action` CAS a store rule (no action on an
-ended run; a set action changes only to `stop_run:cancel` from a `stop_run`, or to NULL).
+ended run; a set action changes only to `stop_run:cancel` from a `stop_run`, or to NULL). **v4** (`0004-wake-backoff.sql`,
+M8-1, D216) adds `threads.wake_streak` (consecutive timer wakes, 01 P46) and `threads.wake_streak_since` (wall ms of the
+streak's first `wake_me`).
 
 ## 7. DDL (better-sqlite3, SQLite ≥ 3.37, WAL)
 

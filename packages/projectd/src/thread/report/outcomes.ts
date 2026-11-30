@@ -74,6 +74,10 @@ export function reportRunEnd(env: OutcomeEnv): RunEndPolicy {
     i.db
       .prepare("UPDATE threads SET report_miss_streak = 0, restarts_used = 0, free_resumes = 0 WHERE id = ?")
       .run(i.threadId);
+    // The wake backoff counts wakes "with no other report in between": any non-waiting report ends the streak (D216).
+    if (report.kind !== "waiting") {
+      i.db.prepare("UPDATE threads SET wake_streak = 0, wake_streak_since = NULL WHERE id = ?").run(i.threadId);
+    }
     switch (report.kind) {
       case "done":
       case "failed":

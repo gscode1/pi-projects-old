@@ -529,7 +529,9 @@ describe("O5 / O6 waiting", () => {
     await r.end("t1");
     expect(r.s.state("t1")).toMatchObject({ state: "waiting_timer", state_cause: null });
     // Not due yet: nothing fires.
-    expect(fireDueTimers({ db: r.s.db, txns: r.s.txns, clock: r.s.clock, ids: r.s.ids }).fired).toEqual([]);
+    expect(
+      fireDueTimers({ db: r.s.db, txns: r.s.txns, clock: r.s.clock, ids: r.s.ids, config: r.s.config }).fired,
+    ).toEqual([]);
     r.s.clock.advance(10 * 60_000);
     let ready = 0;
     const fired = fireDueTimers({
@@ -537,6 +539,7 @@ describe("O5 / O6 waiting", () => {
       txns: r.s.txns,
       clock: r.s.clock,
       ids: r.s.ids,
+      config: r.s.config,
       onReady: () => (ready++, r.sched.kick()),
     });
     expect(fired).toEqual({ fired: [w["timer_id"]], woke: ["t1"] });
@@ -572,16 +575,20 @@ describe("FS-5: an ask_coordinator answer and a wake_me timer land before report
     it(`O4 re-prompts at once with both in one run, ${i}/10`, async () => {
       const { r } = await admitted();
       const ticket = ok(await r.call("t1", "ask_coordinator", { question: "a or b?" }))["ticket_id"] as string;
-      const timer = ok(await r.call("t1", "wake_me", { in_minutes: 1, reason: "recheck" }))["timer_id"] as string;
+      const wake = ok(await r.call("t1", "wake_me", { in_minutes: 1, reason: "recheck" }));
+      expect(wake["floored"]).toBe(true); // the first wake's floor is 5 min (P46)
+      const timer = wake["timer_id"] as string;
       // The answer lands while the thread runs: T21b, the ticket `satisfied` in the same transaction (T-satisfy).
       const answer = r.send("t1", "b", ticket);
       expect(answer["thread_state"]).toBe("running");
       expect(r.s.db.prepare("SELECT status FROM tickets WHERE id = ?").get(ticket)).toEqual({ status: "satisfied" });
-      r.s.clock.advance(60_000);
-      expect(fireDueTimers({ db: r.s.db, txns: r.s.txns, clock: r.s.clock, ids: r.s.ids })).toEqual({
-        fired: [timer],
-        woke: [],
-      });
+      r.s.clock.advance(5 * 60_000);
+      expect(fireDueTimers({ db: r.s.db, txns: r.s.txns, clock: r.s.clock, ids: r.s.ids, config: r.s.config })).toEqual(
+        {
+          fired: [timer],
+          woke: [],
+        },
+      );
       expect(r.s.db.prepare("SELECT status FROM timers WHERE id = ?").get(timer)).toEqual({ status: "satisfied" });
       ok(await r.call("t1", "report", { kind: "waiting", summary: "waiting for a/b and the recheck" }));
       await r.end("t1");
@@ -725,7 +732,7 @@ describe("coordinator wake_me (P45)", () => {
     );
     r.s.clock.advance(2 * 60_000);
     let kicked = 0;
-    fireDueTimers({ ...ctx, txns: r.s.txns, onCoordinatorEvent: () => kicked++ });
+    fireDueTimers({ ...ctx, config: r.s.config, txns: r.s.txns, onCoordinatorEvent: () => kicked++ });
     expect(kicked).toBe(1);
     expect(r.s.db.prepare("SELECT status FROM timers WHERE id = ?").get(w.timer_id)).toEqual({ status: "delivered" });
     expect(
@@ -733,5 +740,116 @@ describe("coordinator wake_me (P45)", () => {
         .prepare("SELECT origin, trust, priority FROM events WHERE kind = 'timer' AND target = 'coordinator'")
         .get(),
     ).toEqual({ origin: "timer", trust: "data", priority: 2 });
+  });
+});
+
+describe("wake_me backoff and T16 (01 P46, D216, D217)", () => {
+  const MIN = 60_000;
+  const fire = (r: Rig) =>
+    fireDueTimers({
+      db: r.s.db,
+      txns: r.s.txns,
+      clock: r.s.clock,
+      ids: r.s.ids,
+      config: r.s.config,
+      onReady: () => r.sched.kick(),
+    });
+
+  /** One wake cycle: `wake_me(in)`, `report(waiting)`, time passes by `after`, the timer fires. */
+  async function cycle(r: Rig, inMinutes: number, after: number): Promise<{ floored: boolean; fireAt: number }> {
+    const w = ok(await r.call("t1", "wake_me", { in_minutes: inMinutes, reason: "poll CI" }));
+    ok(await r.call("t1", "report", { kind: "waiting", summary: "waiting for CI" }));
+    await r.end("t1");
+    expect(r.s.state("t1").state).toBe("waiting_timer");
+    r.s.clock.advance(after - 1);
+    expect(fire(r).fired).toEqual([]);
+    r.s.clock.advance(1);
+    fire(r);
+    await r.settle();
+    return { floored: w["floored"] as boolean, fireAt: w["fire_at"] as number };
+  }
+
+  it("floors `in` at 5, 10, 20, 40 min per wake; the 4th wake is T16 with a flushed hint", async () => {
+    const { r } = await admitted();
+    const t0 = r.s.clock.wallMs();
+    const a = await cycle(r, 1, 5 * MIN);
+    expect(a).toEqual({ floored: true, fireAt: t0 + 5 * MIN });
+    expect(r.s.state("t1").state).toBe("running");
+    const b = await cycle(r, 7, 10 * MIN);
+    expect(b.floored).toBe(true);
+    const c = await cycle(r, 30, 30 * MIN); // above the 20 min floor: kept as asked
+    expect(c.floored).toBe(false);
+    expect(r.s.state("t1").state).toBe("running");
+    // The 4th wake: the floor is 40 min; T16 instead of T15.
+    const d = await cycle(r, 15, 40 * MIN);
+    expect(d.floored).toBe(true);
+    expect(r.s.state("t1")).toMatchObject({ state: "waiting_coordinator", state_cause: "wait_escalation" });
+    expect(r.s.db.prepare("SELECT wake_streak, wake_streak_since FROM threads WHERE id = 't1'").get()).toEqual({
+      wake_streak: 0,
+      wake_streak_since: null,
+    });
+    const hint = r
+      .hints()
+      .find((h) => h["flush"] === "waiting_coordinator" && String(h["text"]).includes("wait_escalation"));
+    expect(hint).toMatchObject({ thread_id: "t1", wakes: 4 });
+    expect(String(hint?.["text"])).toContain(`waited ${5 + 10 + 30 + 40} min`);
+    expect(transitions(r.trace("t1")).filter((x) => x.startsWith("waiting_timer>"))).toEqual([
+      "waiting_timer>ready:T15",
+      "waiting_timer>ready:T15",
+      "waiting_timer>ready:T15",
+      "waiting_timer>waiting_coordinator:T16:wait_escalation",
+    ]);
+  });
+
+  it("a non-waiting report between wakes restarts the floors", async () => {
+    const { r } = await admitted();
+    await cycle(r, 5, 5 * MIN);
+    await cycle(r, 10, 10 * MIN);
+    ok(await r.call("t1", "report", { kind: "checkpoint", summary: "progress" }));
+    await r.end("t1");
+    expect(r.s.db.prepare("SELECT wake_streak FROM threads WHERE id = 't1'").get()).toEqual({ wake_streak: 0 });
+    const w = ok(await r.call("t1", "wake_me", { in_minutes: 1, reason: "again" }));
+    expect(w["fire_at"]).toBe(r.s.clock.wallMs() + 5 * MIN);
+  });
+
+  it("the floor also binds a re-armed timer; the coordinator has none", async () => {
+    const { r } = await admitted();
+    ok(await r.call("t1", "wake_me", { in_minutes: 30, target: "ci", reason: "poll" }));
+    ok(await r.call("t1", "report", { kind: "checkpoint", summary: "next run" })); // a new scope; the streak is 0 again
+    await r.end("t1");
+    r.s.clock.advance(MIN);
+    const b = ok(await r.call("t1", "wake_me", { in_minutes: 2, target: "ci", reason: "sooner" }));
+    expect(b).toMatchObject({ replaced: true, floored: true, fire_at: r.s.clock.wallMs() + 5 * MIN });
+    const c = wakeMe(
+      {
+        txns: r.s.txns,
+        clock: r.s.clock,
+        ids: r.s.ids,
+        ops: new Operations({ txns: r.s.txns, clock: r.s.clock, ids: r.s.ids }),
+        config: r.s.config,
+      },
+      "coordinator",
+      { scope: "coord:1", dispatchId: null, runGen: 1 } as unknown as ToolRun,
+      { in_minutes: 1, reason: "soon" },
+    );
+    expect(c).toMatchObject({ floored: false, fire_at: r.s.clock.wallMs() + MIN });
+  });
+
+  it("timers due during a gap fire once per thread: one wake, one T15, one dispatch with every event", async () => {
+    const { r } = await admitted();
+    for (const target of ["a", "b", "c"])
+      ok(await r.call("t1", "wake_me", { in_minutes: 10, target, reason: `poll ${target}` }));
+    ok(await r.call("t1", "report", { kind: "waiting", summary: "waiting" }));
+    await r.end("t1");
+    r.s.clock.advance(6 * 60 * MIN); // a suspend: everything came due long ago
+    const out = fire(r);
+    expect(out.fired).toHaveLength(3);
+    expect(out.woke).toEqual(["t1"]);
+    await r.settle();
+    expect(r.s.db.prepare("SELECT wake_streak FROM threads WHERE id = 't1'").get()).toEqual({ wake_streak: 1 });
+    expect(transitions(r.trace("t1")).filter((x) => x.includes("T15"))).toHaveLength(1);
+    const last = r.prompts("t1").at(-1) ?? "";
+    for (const target of ["a", "b", "c"]) expect(last).toContain(`poll ${target}`);
+    expect(r.prompts("t1")).toHaveLength(2); // the brief, then one coalesced dispatch
   });
 });
