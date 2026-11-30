@@ -523,7 +523,7 @@ flag, nonce or gate row (D3; P34; P35 deferred).
   non-terminal and does not ack the operator event.
 - Cards never expire and are never auto-answered in v1: no `time_sensitive` (D10, Fable FB7).
 - **Reminders** [code]: 1 h, 4 h, 24 h, then daily in the catch-up summary while `open` (01 §1.1) (P36). The card
-  itself and each reminder are operator posts `messages(kind='card')` with push (D65).
+  itself and each reminder are operator posts `messages(kind='card')` with push (D65); offsets count from creation, a gap or restart moves a due one to now + 5 min (D190).
 - projectd's own cards (`origin=projectd`: T18, T25, deadline/cost) cannot be resolved by `decision_close`
   (`E_NOT_ALLOWED`, 01 §1.5). T25 and deadline/cost cards are operator-only; a T18 card is also resolved, as moot, by a
   late coordinator `thread_send(ticket_id)` (01 T20, `resolved_by=coordinator`).
