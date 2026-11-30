@@ -6,6 +6,7 @@
 
 import { unconfirmedInstructions } from "../instructions/pin.ts";
 import type { Db } from "../store/db.ts";
+import { openRequests, requestLines } from "../requests/store.ts";
 import { RUNG_PREFIX } from "../trace/schema.ts";
 import { promptTime } from "../prompts/render.ts";
 import { type PostContext, postOperator } from "./posts.ts";
@@ -55,6 +56,12 @@ export function catchUpSummary(db: Db, nowMs: number): string | null {
         `- ${c.id} (${who}, ${ago(nowMs - c.created_at)}): ${oneLine(c.question)}  [pp decide ${c.id} <option>]`,
       );
     }
+  }
+
+  const requests = openRequests(db);
+  if (requests.length > 0) {
+    out.push("Open requests:");
+    for (const r of requests) out.push(requestLines(db, r, nowMs));
   }
 
   const waiting = db

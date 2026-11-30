@@ -55,6 +55,8 @@ export const WelcomePayload = Type.Object({
     project_instructions: Type.String(),
     project_memory: Type.String(),
     repo_context: Type.String(),
+    /** projectd's generated `<capabilities>` text (D273); absent from an older projectd. */
+    capabilities: Type.Optional(Type.String()),
   }),
   tool_names: Type.Array(Str(64)),
 });

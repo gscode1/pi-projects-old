@@ -4,7 +4,7 @@
   "tools": [
     {
       "name": "reply",
-      "description": "Post a message to the operator and acknowledge the listed delivered events. Ends the run. Operator events can only be acknowledged by reply or decision_request.",
+      "description": "Post a message to the operator and acknowledge the listed delivered events. Ends the run. Operator events can only be acknowledged by reply or decision_request. An open operator request is settled only by kind=outcome with refs.thread_ids and outcomes marking each of its items (E_UNSETTLED otherwise).",
       "roles": ["coordinator"],
       "terminal": true,
       "acks": true,
@@ -65,6 +65,48 @@
               }
             },
             "additionalProperties": false
+          },
+          "outcomes": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": ["item", "state"],
+              "properties": {
+                "item": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 10
+                },
+                "state": {
+                  "anyOf": [
+                    {
+                      "type": "string",
+                      "const": "done"
+                    },
+                    {
+                      "type": "string",
+                      "const": "not_done"
+                    },
+                    {
+                      "type": "string",
+                      "const": "dropped"
+                    },
+                    {
+                      "type": "string",
+                      "const": "open"
+                    }
+                  ]
+                },
+                "note": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 300
+                }
+              },
+              "additionalProperties": false
+            },
+            "minItems": 1,
+            "maxItems": 10
           }
         },
         "additionalProperties": false
@@ -268,7 +310,7 @@
     },
     {
       "name": "thread_start",
-      "description": "Start a thread (a separate agent session) on a goal described by brief. type readonly cannot change files; code works in its own workspace. Operator events cannot be acknowledged here (E_NEEDS_REPLY).",
+      "description": "Start a thread (a separate agent session) on a goal described by brief. type readonly cannot change files; code works in its own workspace. Operator events cannot be acknowledged here (E_NEEDS_REPLY). In a run that delivered an operator message the thread serves that request; outcomes lists what the operator asked for, in their words.",
       "roles": ["coordinator"],
       "terminal": false,
       "acks": true,
@@ -320,6 +362,16 @@
             "type": "string",
             "minLength": 1,
             "maxLength": 200
+          },
+          "outcomes": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 300
+            },
+            "minItems": 1,
+            "maxItems": 10
           }
         },
         "additionalProperties": false

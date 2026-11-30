@@ -23,6 +23,8 @@ import type { IdGen } from "../ids.ts";
 import { ackEvents, unackedIds, validateAcks } from "../inbox/acks.ts";
 import type { AckTool } from "../inbox/kinds.ts";
 import { postOperator } from "../inbox/posts.ts";
+import { recordFooter } from "../requests/record.ts";
+import { applyReply, assertSettled } from "../requests/store.ts";
 import type { Operations } from "../ops/operations.ts";
 import type { Db } from "../store/db.ts";
 import { StoreWriteError, type Txns } from "../store/txn.ts";
@@ -150,11 +152,19 @@ export class CoordinatorTools {
         const messageId = postOperator(ctx, {
           author: "coordinator",
           kind: args.kind,
-          text: args.text,
+          text: args.kind === "outcome" ? args.text + recordFooter(db, args.refs?.thread_ids ?? []) : args.text,
           opId,
           ...(args.event_ids[0] === undefined ? {} : { eventId: args.event_ids[0] }),
         });
         const acks = ackEvents(ctx, { dispatchId: run.dispatchId, tool: "reply", eventIds: args.event_ids, opId });
+        // D273: marks the request's items and settles it, or refuses (E_UNSETTLED) so nothing above commits.
+        applyReply(db, clock, {
+          kind: args.kind,
+          messageId,
+          dispatchId: run.dispatchId,
+          threadIds: args.refs?.thread_ids ?? [],
+          marks: args.outcomes ?? [],
+        });
         return { message_id: messageId, unacked: acks.unacked };
       });
       if (!out.replayed) return { ...out.result, replayed: false };
@@ -175,6 +185,7 @@ export class CoordinatorTools {
           eventIds: args.event_ids,
           opId,
         });
+        assertSettled(db);
         return { acked: acks.acked, unacked: acks.unacked };
       });
       if (!out.replayed) return { ...out.result, replayed: false };

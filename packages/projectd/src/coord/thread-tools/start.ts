@@ -9,6 +9,7 @@ import { PpError, type ToolArgs } from "@pp/protocol";
 import { writeAudit } from "../../audit/audit.ts";
 import { postOperator } from "../../inbox/posts.ts";
 import { enqueueEvent } from "../../inbox/events.ts";
+import { linkRequest } from "../../requests/store.ts";
 import { digestOf } from "../../ops/canonical.ts";
 import { identityOf } from "../../ops/identity.ts";
 import type { Db } from "../../store/db.ts";
@@ -185,6 +186,13 @@ export function threadStartHandler(env: ThreadToolsEnv) {
               detail: { model: args.model, default: env.config.string(`models.default.${args.type}`) },
             });
           }
+          // D273: the operator's request this thread serves, with the outcomes they asked for.
+          linkRequest(db, env.clock, {
+            threadId,
+            follows: parent?.id,
+            dispatchId: run.dispatchId,
+            outcomes: args.outcomes,
+          });
           enqueueEvent(ctx, { kind: "brief", target: `t${seq}`, payload: { text: args.brief } });
           env.workspace.register(db, threadId, plan);
           // D11: the parent's branch holds everything; its worktree is superseded and removed.

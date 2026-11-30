@@ -6,6 +6,7 @@ import projectV1 from "../../migrations/0001-init.sql?raw";
 import projectV2 from "../../migrations/0002-actor.sql?raw";
 import projectV3 from "../../migrations/0003-instructions.sql?raw";
 import projectV4 from "../../migrations/0004-wake-backoff.sql?raw";
+import projectV5 from "../../migrations/0005-requests.sql?raw";
 import indexV1 from "../../migrations/index/0001-init.sql?raw";
 
 export interface Migration {
@@ -21,6 +22,7 @@ export const PROJECT_MIGRATIONS: readonly Migration[] = [
   { version: 2, name: "actor", sql: projectV2 },
   { version: 3, name: "instructions", sql: projectV3 },
   { version: 4, name: "wake-backoff", sql: projectV4 },
+  { version: 5, name: "requests", sql: projectV5 },
 ];
 
 /** index.db (02 §6.1 registry), versioned the same way. */

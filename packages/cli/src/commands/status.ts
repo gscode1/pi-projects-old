@@ -35,6 +35,11 @@ export function formatStatus(s: StatusView, running: boolean): string[] {
       `instructions unconfirmed change ${s.instructions_unconfirmed.slice(0, 12)}; run pp instructions show, then confirm`,
     );
   }
+  for (const r of s.open_requests ?? []) {
+    lines.push(`request      "${r.said}"${r.blocked_card === undefined ? "" : ` (blocked on card ${r.blocked_card})`}`);
+    for (const i of r.items)
+      lines.push(`  ${i.n}. [${i.state}] ${i.text}${i.note === undefined ? "" : ` (${i.note})`}`);
+  }
   if (s.unkillable_runs > 0) lines.push(`unkillable   ${s.unkillable_runs} run(s)`);
   return lines;
 }
