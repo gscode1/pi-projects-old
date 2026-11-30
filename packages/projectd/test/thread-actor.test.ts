@@ -3,7 +3,11 @@
 // → T9 through the run-end policy, T4 (spawn or launch failure: config fault, `ready`, no budget), T5 (auth), T6 and
 // the R0/R1 paths (counted resume through `stalled`, T12 when the budget is spent), and the reap that frees the slot.
 
+import { writeFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
+import { sha256Hex } from "../src/canonical.ts";
+import { promptStamp } from "../src/prompts/index.ts";
+import { readRunStamp } from "../src/trace/stamp.ts";
 import { ShellRegistry } from "../src/agent/shells.ts";
 import { FakeChildHost } from "../src/testing/fake-child-host.ts";
 import type { ToolName } from "@pp/protocol";
@@ -17,6 +21,30 @@ const states = (r: Rig, tid: string) =>
     .audit("state.thread")
     .filter((a) => a.subject === tid)
     .map((a) => `${String(a.detail["from"])}>${String(a.detail["to"])}:${String(a.detail["cause"])}`);
+
+describe("thread actor: run stamp (04 §7.3, D213)", () => {
+  it("T3 records run_stamp with the pinned instructions hash, prompt hashes and the limits snapshot", async () => {
+    const r = rig();
+    const text = "Answer in English.\n";
+    writeFileSync(r.s.project.paths.instructions, text);
+    r.s.thread(1, { workspace: { kind: "none", status: "active" } });
+    r.brief("t1");
+    r.sched.kick();
+    await r.settle();
+    const runId = (r.s.db.prepare("SELECT id FROM thread_runs WHERE thread_id = 't1'").get() as { id: string }).id;
+    const type = (r.s.db.prepare("SELECT type FROM threads WHERE id = 't1'").get() as { type: "code" | "readonly" })
+      .type;
+    const stamp = readRunStamp(r.s.db, runId);
+    expect(stamp).toMatchObject({
+      instructions_hash: sha256Hex(text),
+      role_prompt_hash: promptStamp(type).rolePromptHash,
+      prompt_hashes: promptStamp(type).promptHashes,
+    });
+    expect(stamp?.model).not.toBe("");
+    expect(stamp?.limits_snapshot_hash).toMatch(/^[0-9a-f]{64}$/);
+    expect(r.s.audit("run_stamp")).toHaveLength(1);
+  });
+});
 
 describe("thread actor: the happy path", () => {
   it("T2 → spawn → T3 dispatches the brief → T7 → T9 → policy stop → reap frees the slot", async () => {

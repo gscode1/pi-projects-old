@@ -445,7 +445,7 @@ Documented gaps (P43): total channel failure, and projectd itself down (dead-man
 | Coordinator failure with unacked operator event (K6; not K4b) | "Your message (T) did not get an answer; retrying" | at once |
 | Degraded entry/exit (§2.2); capped entry, 80 % warning, exit (§7); unclean projectd restart, `safe` mode after 3 crash starts in 30 min (02 §4) | post (+ push on entry) | at once |
 | `WorkspaceProvider.collect` push failed; push interrupted by a projectd restart (D69); run `unkillable` (§3.5) | post | at once |
-| `queued`/`ready` > 1 h for a slot; open cards | catch-up summary (daily, and on the first message after ≥ 1 h of silence) | summary |
+| `queued`/`ready` > 1 h for a slot; open cards; waiting threads; unconfirmed `instructions.md` | catch-up summary (daily, and on the first message after ≥ `catch_up.silence` of silence; built by `inbox/catchup.ts`, D214, D215) | summary |
 | Stale pgid skipped, uncertain effect at startup | `pp doctor` / store doc reconciliation post | per 02-store |
 | Suspend/clock gap (`int.gap`) | none (internal, audited) | — |
 
