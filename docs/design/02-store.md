@@ -762,6 +762,7 @@ the same PR. † = no writer yet: the `detail` shown is the target shape, and th
 | `workspace_ready` | thread id | — (`op_id` = `worktree_create`) | worktree create Txn 2 (§5, D68) |
 | `snapshot` | thread id | `{headSha, snapshotSha?, skipped?: {files, bytes}}` (`op_id` = `worktree_snapshot`) | snapshot Txn 2 (§5, D67) |
 | `branch_pushed` | thread id | `{remote, branch, sha}` (`op_id` = `branch_push`) | branch push Txn 2, or the reconciler proving it done (§4 step 6, D69) |
+| `branch_observed` | thread id | `{remote, branch, sha}` (no op) | the read-only `git ls-remote` at `done` (or `pp deliver`) saw the branch at the snapshot sha (D274, D280) |
 | `workspace_removed` | thread id | — (`op_id` = `worktree_remove`) | remove Txn 2 (§5, T27) |
 | `retention_close` | thread id | — | `tm.retention` closing a thread on the tick (01 T27, D102, D125) |
 | `model_override` | thread id | `{model, default}` (`op_id` = `thread_start`) | `thread_start` with a `model` other than the type default (04 §1.3, P66) |
