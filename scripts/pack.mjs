@@ -5,7 +5,7 @@
 // Usage: `node scripts/pack.mjs <out-dir>` writes `pi-projects-release.tgz` and `pi-projects-test.tgz`.
 
 import { spawnSync } from "node:child_process";
-import { cpSync, mkdirSync, mkdtempSync, renameSync, rmSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -15,10 +15,16 @@ const PKG_DIR = join(ROOT, "packages/pi-projects");
 
 /** `npm pack` into `dest`; returns the tarball path under the given name. */
 function npmPack(cwd, dest, name) {
-  const r = spawnSync("npm", ["pack", "--json", "--pack-destination", dest], { cwd, encoding: "utf8" });
-  if (r.status !== 0) throw new Error(`npm pack failed: ${r.stderr}`);
-  const file = JSON.parse(r.stdout)[0].filename;
-  renameSync(join(dest, file), join(dest, name));
+  // `--json` output is not relied on: it was empty under one Node/npm pair. The file name is `<name>-<version>.tgz`.
+  const pkg = JSON.parse(readFileSync(join(cwd, "package.json"), "utf8"));
+  const file = join(dest, `${pkg.name}-${pkg.version}.tgz`);
+  const r = spawnSync("npm", ["pack", "--pack-destination", dest], { cwd, encoding: "utf8" });
+  if (r.status !== 0 || !existsSync(file)) {
+    throw new Error(
+      `npm pack failed (exit ${r.status}, ${file} ${existsSync(file) ? "exists" : "missing"}): ${r.stdout} ${r.stderr}`,
+    );
+  }
+  renameSync(file, join(dest, name));
   return join(dest, name);
 }
 
