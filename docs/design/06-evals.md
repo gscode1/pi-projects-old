@@ -94,7 +94,7 @@ invariants):
 10. hung provider on every request → restart budget reached → `failed` + operator post (01 §3.6, T12).
 
 **Gate and mapping (M5-6, D164-D167).** `pnpm test:fs` runs the FS cases below with each case at 10 trials and fails on
-any miss; CI runs it as the required job `fault suite 10/10` on Linux and macOS, beside `pnpm check` (on a PR only when it touches code the suite exercises; always on main, D282). It reads vitest's
+any miss; CI runs it as the required job `fault suite 10/10` on Linux, beside `pnpm check` (macOS runs it locally at landing, D286) (on a PR only when it touches code the suite exercises; always on main, D282). It reads vitest's
 JSON report and demands ≥ 10 passing trials per id and no failed or skipped one, so a deleted or renamed case turns it
 red. T1 and in-process T2 cases carry their 10 trials in every run; the cases that start a real daemon repeat
 `PP_FS_TRIALS` times (default 1 in `pnpm check`, 10 in the gate). Test titles carry `FS-<n>`; that is the only coupling.

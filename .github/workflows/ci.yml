@@ -26,13 +26,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest]
+        # macOS is checked locally at landing, not here: GitHub macOS runners queue for far too long (D286).
+        os: [ubuntu-latest]
         node: ["22", "current"]
-        # macOS runners are the scarce slot on the free plan: a PR runs macOS on Node 22 only; Linux covers the
-        # current Node, and a push to main still runs all four (D282).
-        exclude:
-          - os: ${{ github.event_name == 'pull_request' && 'macos-latest' || 'none' }}
-            node: current
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
@@ -94,7 +90,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest]
+        # macOS is checked locally at landing, not here: GitHub macOS runners queue for far too long (D286).
+        os: [ubuntu-latest]
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v4.4.0
@@ -136,7 +133,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest]
+        # macOS is checked locally at landing, not here: GitHub macOS runners queue for far too long (D286).
+        os: [ubuntu-latest]
     steps:
       # Only the smoke script is taken from the repo; it uses Node built-ins, so no `pnpm install` runs here.
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
