@@ -2,10 +2,13 @@
 //   release: `packages/pi-projects` after `pnpm build:release` (what a release would ship);
 //   test:    the same package layout built with `__PP_TEST__=true` plus pp-faux at `dist/testing/pp-faux.js`, so one
 //            faux loop can run on an installed copy. It is a CI artefact and is never uploaded anywhere.
-// Usage: `node scripts/pack.mjs <out-dir>` writes `pi-projects-release.tgz` and `pi-projects-test.tgz`.
+//   next:    the test tarball again with the next patch version (`pi-projects-test-next.tgz`), for the upgrade proof
+//            (M9-5, D259): `npm i -g` of it over the older one.
+// Usage: `node scripts/pack.mjs <out-dir>` writes `pi-projects-release.tgz`, `pi-projects-test.tgz` and
+// `pi-projects-test-next.tgz`.
 
 import { spawnSync } from "node:child_process";
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -33,9 +36,18 @@ export function packRelease(dest) {
   return npmPack(PKG_DIR, dest, "pi-projects-release.tgz");
 }
 
-export async function packTest(dest) {
+/** The version after `v`: patch + 1, prerelease dropped. */
+export function nextVersion(v) {
+  const [major, minor, patch] = v.split("-")[0].split(".").map(Number);
+  return `${major}.${minor}.${patch + 1}`;
+}
+
+/** `version` (default the package's own) is baked into every bundle and the manifest, so a handshake still matches. */
+export async function packTest(dest, { version, name = "pi-projects-test.tgz" } = {}) {
   mkdirSync(dest, { recursive: true });
   const stage = mkdtempSync(join(tmpdir(), "pp-test-stage-"));
+  const saved = process.env.PP_PACK_VERSION;
+  if (version !== undefined) process.env.PP_PACK_VERSION = version;
   try {
     const dist = join(stage, "dist");
     await bundleProjectd({ outfile: join(dist, "projectd.js"), test: true });
@@ -43,9 +55,13 @@ export async function packTest(dest) {
     await bundleOperator({ outfile: join(dist, "pi-operator.js"), test: true });
     await bundlePiPackage({ outdir: join(dist, "package"), test: true });
     await bundleFaux({ outfile: join(dist, "testing/pp-faux.js") });
-    cpSync(join(PKG_DIR, "package.json"), join(stage, "package.json"));
-    return npmPack(stage, dest, "pi-projects-test.tgz");
+    const manifest = JSON.parse(readFileSync(join(PKG_DIR, "package.json"), "utf8"));
+    if (version !== undefined) manifest.version = version;
+    writeFileSync(join(stage, "package.json"), `${JSON.stringify(manifest, null, 2)}\n`);
+    return npmPack(stage, dest, name);
   } finally {
+    if (saved === undefined) delete process.env.PP_PACK_VERSION;
+    else process.env.PP_PACK_VERSION = saved;
     rmSync(stage, { recursive: true, force: true });
   }
 }
@@ -59,4 +75,6 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const dest = resolve(out);
   console.log(packRelease(dest));
   console.log(await packTest(dest));
+  const current = JSON.parse(readFileSync(join(PKG_DIR, "package.json"), "utf8")).version;
+  console.log(await packTest(dest, { version: nextVersion(current), name: "pi-projects-test-next.tgz" }));
 }

@@ -25,7 +25,9 @@ const rawPlugin = {
   },
 };
 
+/** The package version; `PP_PACK_VERSION` overrides it so `scripts/pack.mjs` can build a "newer" tarball for the upgrade proof. */
 export async function pkgVersion() {
+  if (process.env.PP_PACK_VERSION !== undefined) return process.env.PP_PACK_VERSION;
   const pkg = JSON.parse(await readFile(join(ROOT, "packages/pi-projects/package.json"), "utf8"));
   return pkg.version;
 }

@@ -7,9 +7,22 @@
 //     `pp eval` exit 2, `pp init` and `pp status`.
 //   Test tarball (same layout, `__PP_TEST__=true`, pp-faux inside): `npm i -g`, `pp init`, one faux loop (`pp send`
 //     answered by a real pi coordinator over pp-faux), clean `pp daemon stop`. A release build cannot run pp-faux (D53).
+//   Upgrade (with `--next <test-next.tgz>`, the same build one patch version up, M9-5, D259): `npm i -g` of the newer
+//     tarball over the older one in the same prefix while projectd runs, then `pp daemon restart`: the new code runs,
+//     the store and its history survive, `meta.pkg_version` moves with a `version_change` audit row, and a second faux
+//     loop is answered. 04 §7.5 says the same in prose.
 
 import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import {
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
@@ -30,8 +43,9 @@ const arg = (name) => {
 };
 const releaseTgz = arg("--release");
 const testTgz = arg("--test");
+const nextTgz = arg("--next");
 if (releaseTgz === undefined || testTgz === undefined) {
-  console.error("usage: smoke-install.mjs --release <release.tgz> --test <test.tgz>");
+  console.error("usage: smoke-install.mjs --release <release.tgz> --test <test.tgz> [--next <test-next.tgz>]");
   process.exit(2);
 }
 
@@ -192,9 +206,120 @@ async function fauxLoop() {
   }
 }
 
+/** A read-only look into the project store with `node:sqlite` (Node >= 22.5); undefined where it is missing. */
+async function readStore(sql) {
+  let sqlite;
+  try {
+    sqlite = await import("node:sqlite");
+  } catch {
+    return undefined;
+  }
+  const found = [];
+  const walk = (dir) => {
+    for (const e of readdirSync(dir, { withFileTypes: true })) {
+      if (e.isDirectory()) walk(join(dir, e.name));
+      else if (e.name === "project.db") found.push(join(dir, e.name));
+    }
+  };
+  walk(join(sandbox, "data"));
+  // The earlier steps of this run left their own projects in the sandbox; the one in use is the newest.
+  found.sort((a, b) => statSync(b).mtimeMs - statSync(a).mtimeMs);
+  if (found.length === 0) throw new Error("no project.db in the sandbox");
+  const db = new sqlite.DatabaseSync(found[0], { readOnly: true });
+  try {
+    return db.prepare(sql).all();
+  } finally {
+    db.close();
+  }
+}
+
+async function upgradeSmoke() {
+  const fauxDir = join(sandbox, "faux-up");
+  mkdirSync(fauxDir);
+  const prefix = join(sandbox, "upgrade-prefix");
+  const bin = join(prefix, "bin");
+  const pkg = join(prefix, "lib", "node_modules", "pi-projects");
+  const npmInstall = (tgz) => {
+    const r = exec("npm", ["i", "-g", "--prefix", prefix, tgz], baseEnv);
+    if (r.status !== 0) throw new Error(`npm i -g ${tgz} failed: ${r.stderr}`);
+  };
+  const env = {
+    ...baseEnv,
+    PP_TEST_FAUX_DIR: fauxDir,
+    PP_TEST_EXTENSIONS: join(pkg, "dist", "testing", "pp-faux.js"),
+  };
+  const repo = join(sandbox, "repo-up");
+  mkdirSync(repo);
+  const pp = (args) => exec(join(bin, "pp"), args, env, repo);
+  const version = () => {
+    try {
+      return JSON.parse(exec(join(bin, "projectd"), ["--build-info"], env).stdout).pkg_version;
+    } catch {
+      return undefined;
+    }
+  };
+  const reply = (id, text) => ({
+    kind: "tools",
+    calls: [{ name: "reply", args: { event_ids: "$delivered", text, kind: "info" }, id }],
+  });
+  expectThat(exec("git", ["init", "-q"], env, repo).status === 0, "upgrade: git init");
+  writeFileSync(
+    join(fauxDir, "coordinator.json"),
+    JSON.stringify({ steps: [reply("r0", "hello before the upgrade"), reply("r1", "hello after the upgrade")] }),
+  );
+  npmInstall(testTgz);
+  const before = version();
+  try {
+    let r = pp([
+      "--json",
+      "init",
+      "--model-map",
+      "pp-faux/faux-1",
+      "--token-cap",
+      "project=10000000,thread=2000000",
+      "--no-watchdog",
+    ]);
+    expectThat(r.status === 0, "upgrade: pp init on the old version", r);
+    r = pp(["send", "first message", "--wait", "60s"]);
+    expectThat(r.status === 0 && r.stdout.includes("hello before the upgrade"), "upgrade: loop on the old version", r);
+
+    // The newer tarball goes over the old one while projectd still runs: the running process keeps its code (04 §7.5).
+    npmInstall(nextTgz);
+    const after = version();
+    expectThat(
+      before !== undefined && after !== undefined && before !== after,
+      `upgrade: installed version changed (${before} -> ${after})`,
+    );
+    expectThat(/projectd +running/.test(pp(["status"]).stdout), "upgrade: old projectd still serves after the install");
+
+    r = pp(["daemon", "restart"]);
+    expectThat(r.status === 0, "upgrade: pp daemon restart", r);
+    r = pp(["send", "second message", "--wait", "60s"]);
+    expectThat(r.status === 0 && r.stdout.includes("hello after the upgrade"), "upgrade: loop on the new version", r);
+    r = pp(["inbox", "--all", "--no-mark"]);
+    expectThat(r.stdout.includes("hello before the upgrade"), "upgrade: history from the old version survives", r);
+
+    const meta = await readStore("SELECT v FROM meta WHERE k = 'pkg_version'");
+    const audit = await readStore("SELECT detail FROM audit WHERE action = 'version_change'");
+    if (meta === undefined) console.log("smoke-install: node:sqlite missing, store checks of the upgrade skipped");
+    else {
+      expectThat(meta[0]?.v === after, `upgrade: meta.pkg_version is ${meta[0]?.v}, expected ${after}`);
+      const moved = audit?.some((a) => {
+        const d = JSON.parse(String(a.detail));
+        return d.key === "pkg_version" && d.from === before && d.to === after;
+      });
+      expectThat(moved === true, "upgrade: a version_change audit row records the move");
+    }
+  } finally {
+    const r = pp(["daemon", "stop"]);
+    expectThat(r.status === 0, "upgrade: pp daemon stop", r);
+  }
+}
+
 try {
   releaseSmoke();
   await fauxLoop();
+  if (nextTgz !== undefined) await upgradeSmoke();
 } catch (e) {
   problems.push(e instanceof Error ? e.message : String(e));
 } finally {
@@ -206,5 +331,5 @@ if (problems.length > 0) {
   process.exit(1);
 }
 console.log(
-  `smoke-install ok (${process.platform}, node ${process.version}): release refusals, pi ${PI_PIN}, init, one faux loop`,
+  `smoke-install ok (${process.platform}, node ${process.version}): release refusals, pi ${PI_PIN}, init, one faux loop${nextTgz === undefined ? "" : ", upgrade over a running install"}`,
 );
