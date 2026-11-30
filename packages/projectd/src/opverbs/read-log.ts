@@ -2,6 +2,7 @@
 // no-daemon fallback use it, so they print the same thing.
 
 import { existsSync, openSync, readFileSync, readSync, closeSync, statSync } from "node:fs";
+import { sanitize } from "../attach/sanitize.ts";
 import { LEVELS, type Level, type LogRecord } from "../log/logger.ts";
 
 export interface LogQuery {
@@ -55,26 +56,11 @@ export function readLogRecords(path: string, q: LogQuery): LogRecord[] {
   return q.since === undefined ? out.slice(-q.limit) : out.slice(0, q.limit);
 }
 
-/** Control and bidi-override characters become `?`: a child's stderr is untrusted text bound for a terminal. */
-export function plainLine(line: string): string {
-  let out = "";
-  for (const ch of line) {
-    const c = ch.codePointAt(0) ?? 0;
-    const bad =
-      (c < 0x20 && c !== 0x09) ||
-      (c >= 0x7f && c <= 0x9f) ||
-      (c >= 0x202a && c <= 0x202e) ||
-      (c >= 0x2066 && c <= 0x2069);
-    out += bad ? "?" : ch;
-  }
-  return out;
-}
-
 export function readChildLines(path: string, limit: number): string[] {
   if (!existsSync(path)) return [];
   const lines = readFileSync(path, "utf8").split("\n");
   if (lines.at(-1) === "") lines.pop();
-  return lines.slice(-limit).map(plainLine);
+  return lines.slice(-limit).map(sanitize);
 }
 
 /**

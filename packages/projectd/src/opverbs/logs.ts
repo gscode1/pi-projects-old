@@ -3,19 +3,12 @@
 
 import { type LogsTailParams, type LogsTailResult } from "@pp/protocol";
 import { join } from "node:path";
+import { sanitize } from "../attach/sanitize.ts";
 import type { Level } from "../log/logger.ts";
 import { defineMethod, type MethodContext, type MethodTable } from "../opsock/methods.ts";
 import { LogsTailParams as LogsTailSchema } from "@pp/protocol";
 import { type EnvSource, envOf } from "./env.ts";
-import {
-  type LogQuery,
-  plainLine,
-  readAppended,
-  readChildLines,
-  readLogRecords,
-  recordsOf,
-  sizeOf,
-} from "./read-log.ts";
+import { type LogQuery, readAppended, readChildLines, readLogRecords, recordsOf, sizeOf } from "./read-log.ts";
 
 const DEFAULT_LIMIT = 100;
 const POLL_MS = 200;
@@ -58,7 +51,7 @@ export async function streamLogs(
         const r = readAppended(file, offset, carry);
         offset = r.offset;
         carry = r.rest;
-        for (const line of r.lines) send({ line: plainLine(line) });
+        for (const line of r.lines) send({ line: sanitize(line) });
       }
     }
     return { records };

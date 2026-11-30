@@ -540,7 +540,7 @@ describe("pp logs", () => {
       "hello\n\u001b[31mred\u001b]0;title\u0007\nbidi ‮evil\n",
     );
     const r = await pp(["logs", "--child", "r7"]);
-    expect(r.out).toEqual(["hello", "?[31mred?]0;title?", "bidi ?evil"]);
+    expect(r.out).toEqual(["hello", "red", "bidi evil"]);
     expect((await pp(["logs", "--child", "../x"])).code).toBe(2);
   });
 
