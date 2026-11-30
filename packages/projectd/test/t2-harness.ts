@@ -40,6 +40,7 @@ export async function startChild(
   opts: {
     project?: TestProject;
     /** `<provider>/<id>`; default pp-faux's (a test that brings its own `models.json`). */ model?: string;
+    sessionFile?: string;
   } = {},
 ): Promise<T2Child> {
   const project = opts.project ?? createTestProject(tempDir("pp-t2-"));
@@ -61,6 +62,7 @@ export async function startChild(
       model: opts.model ?? FAUX_MODEL,
       processEnv: project.env,
       auth: { authSource: "auth.json" },
+      ...(opts.sessionFile === undefined ? {} : { sessionFile: opts.sessionFile }),
     },
     readTestHooks(project.env),
   );
