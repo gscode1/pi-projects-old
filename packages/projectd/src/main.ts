@@ -566,6 +566,8 @@ export async function main(argv: readonly string[], env: Env): Promise<number> {
       log: logger.child("threads"),
     });
     threads.kick();
+    // D210: a thread that becomes admissible (start, wake, answer, successor) is admitted after the commit, not at the tick.
+    txns.onAdmissible(() => threads?.kick());
     retention = () => workspace.sweepRetention(config.number("workspace.retention_days"));
   } else {
     logger.info("coordinator.disabled", { registered, safe: boot.enterSafe });

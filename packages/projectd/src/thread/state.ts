@@ -6,6 +6,7 @@
 import { CONFIG_KEYS, parseDuration, PpError } from "@pp/protocol";
 import type { Clock } from "../clock/index.ts";
 import type { Db } from "../store/db.ts";
+import { markAdmissible } from "../store/txn.ts";
 import { auditStateChange } from "../trace/schema.ts";
 import {
   isThreadState,
@@ -122,6 +123,7 @@ export function transitionThread(db: Db, clock: Clock, t: Transition): ThreadSta
     ).changes;
   // The read and the write share the transaction, so only a caller outside one can lose this race.
   if (changed !== 1) throw new PpError("E_STATE", `thread ${t.threadId} left ${from} concurrently`);
+  if (t.to === "ready" || t.to === "queued") markAdmissible(db);
   auditStateChange(db, clock, {
     machine: "thread",
     subject: t.threadId,

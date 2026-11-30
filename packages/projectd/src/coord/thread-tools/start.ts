@@ -12,6 +12,7 @@ import { enqueueEvent } from "../../inbox/events.ts";
 import { digestOf } from "../../ops/canonical.ts";
 import { identityOf } from "../../ops/identity.ts";
 import type { Db } from "../../store/db.ts";
+import { markAdmissible } from "../../store/txn.ts";
 import { getThread } from "../../thread/state.ts";
 import { auditStateChange } from "../../trace/schema.ts";
 import { workspaceRow } from "../../workspace/rows.ts";
@@ -166,6 +167,7 @@ export function threadStartHandler(env: ThreadToolsEnv) {
             opId,
             now,
           );
+          markAdmissible(db);
           auditStateChange(db, env.clock, {
             machine: "thread",
             subject: threadId,

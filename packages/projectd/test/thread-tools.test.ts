@@ -27,6 +27,7 @@ import { FakeWorkspaceProvider } from "../src/testing/fake-workspace-provider.ts
 import { reportRunEnd } from "../src/thread/report/outcomes.ts";
 import { restartCard } from "../src/cards/thread-tools.ts";
 import { ThreadScheduler } from "../src/thread/scheduler.ts";
+import { transitionThread } from "../src/thread/state.ts";
 import { ThreadTools } from "../src/thread/tools.ts";
 import { threadWorkspaceHooks } from "../src/thread/workspace-hooks.ts";
 import { BUILD, PI_PIN, PKG_VERSION } from "../src/version.ts";
@@ -655,5 +656,39 @@ describe("thread_cancel and thread_close", () => {
       state: "closed",
       replayed: false,
     });
+  });
+});
+
+describe("admission kick after commit (D210, #127)", () => {
+  it("thread_send waking a waiting thread admits it with no tick, once the commit lands", async () => {
+    const r = rig();
+    r.s.txns.onAdmissible(() => r.sched.kick());
+    r.s.thread(1, { state: "waiting_coordinator" });
+    await ok(r.call("thread_send", { thread_id: "t1", text: "go on" }));
+    await r.settle();
+    expect(r.s.state("t1").state).toBe("running");
+  });
+
+  it("a thread that enters ready in any transaction is admitted; a rolled-back one is not", async () => {
+    const r = rig();
+    let kicks = 0;
+    r.s.txns.onAdmissible(() => {
+      kicks++;
+      r.sched.kick();
+    });
+    r.s.thread(1, { state: "waiting_timer" });
+    expect(() =>
+      r.s.txns.tx("tool_call", (db) => {
+        transitionThread(db, r.s.clock, { threadId: "t1", row: "T15", to: "ready", cause: null });
+        throw new Error("rollback");
+      }),
+    ).toThrow("rollback");
+    expect(kicks).toBe(0);
+    r.s.txns.tx("tool_call", (db) => {
+      transitionThread(db, r.s.clock, { threadId: "t1", row: "T15", to: "ready", cause: null });
+    });
+    expect(kicks).toBe(1);
+    await r.settle();
+    expect(r.s.state("t1").state).toBe("running");
   });
 });
