@@ -73,6 +73,12 @@ describe("PP_FAULT parser (04 §8.2)", () => {
     expect(readTestHooks({}).faultRules).toEqual([]);
   });
 
+  it("PP_TEST_FETCH_LOOPBACK is 1 or unset (D207)", () => {
+    expect(readTestHooks({}).fetchLoopback).toBe(false);
+    expect(readTestHooks({ PP_TEST_FETCH_LOOPBACK: "1" }).fetchLoopback).toBe(true);
+    expect(() => readTestHooks({ PP_TEST_FETCH_LOOPBACK: "yes" })).toThrow(/PP_TEST_FETCH_LOOPBACK/);
+  });
+
   it("every 02 §7.1 op has a documented site", () => {
     expect(Object.keys(FAULT_SITES).sort()).toEqual([...TXN_OPS].sort());
     for (const [op, s] of Object.entries(FAULT_SITES))

@@ -25,7 +25,14 @@ import { join, relative } from "node:path";
 import { RELEASE_DIR, ROOT } from "./bundle.mjs";
 
 const SENTINEL = "__pp_test_sentinel__";
-const TEST_HOOK_ENV = ["PP_CLOCK", "PP_FAULT", "PP_TEST_EXTENSIONS", "PP_TEST_FAUX_DIR", "PP_BOOT_ID"];
+const TEST_HOOK_ENV = [
+  "PP_CLOCK",
+  "PP_FAULT",
+  "PP_TEST_EXTENSIONS",
+  "PP_TEST_FAUX_DIR",
+  "PP_BOOT_ID",
+  "PP_TEST_FETCH_LOOPBACK",
+];
 const problems = [];
 
 const files = (dir) =>
