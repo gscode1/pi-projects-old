@@ -57,9 +57,12 @@ export interface HarnessStore {
 export async function startCoordinator(
   script: Script,
   toml = "",
-  o: { threadTools?: (s: HarnessStore) => ThreadToolsWiring } = {},
+  o: { threadTools?: (s: HarnessStore) => ThreadToolsWiring; config?: Record<string, unknown> } = {},
 ): Promise<CoordHarness> {
-  const project = createTestProject(tempDir("pp-coord-"), { toml });
+  const project = createTestProject(tempDir("pp-coord-"), {
+    toml,
+    ...(o.config === undefined ? {} : { config: o.config }),
+  });
   project.writeScript("coordinator", script);
   const clock = new FakeClock({ wallMs: Date.UTC(2026, 10, 29, 12) });
   const { db } = openProjectDb(project.paths.projectDb, project.paths.backups, clock);

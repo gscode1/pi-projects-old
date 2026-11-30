@@ -38,15 +38,20 @@ export function digestsHeld(db: Db): boolean {
   return p !== undefined && (p.capped === 1 || p.fault_class !== null);
 }
 
+/** `capped` (01 §7, D72): the coordinator is dispatched only for `origin=operator` events, from the reserve. */
+export function coordinatorCapped(db: Db): boolean {
+  return (db.prepare(`SELECT capped FROM project WHERE id = 1`).get() as { capped: number } | undefined)?.capped === 1;
+}
+
 /** K1/K3 have something to deliver: a queued coordinator event that is not a hint, held back or a held digest. */
 export function coordinatorDeliverable(db: Db, now: number): boolean {
   return (
     db
       .prepare(
         `SELECT 1 FROM events WHERE target = 'coordinator' AND status = 'queued' AND kind <> 'hint'
-           AND NOT (kind = 'digest' AND ?) AND available_at <= ? LIMIT 1`,
+           AND NOT (kind = 'digest' AND ?) AND (? = 0 OR origin = 'operator') AND available_at <= ? LIMIT 1`,
       )
-      .get(digestsHeld(db) ? 1 : 0, now) !== undefined
+      .get(digestsHeld(db) ? 1 : 0, coordinatorCapped(db) ? 1 : 0, now) !== undefined
   );
 }
 
@@ -73,9 +78,10 @@ export function selectCoordinatorEvents(ctx: InboxContext, opts: { single?: bool
   const one = db
     .prepare(
       `SELECT id, kind FROM events WHERE target = 'coordinator' AND status = 'queued' AND kind <> 'hint'
-         AND NOT (kind = 'digest' AND ?) AND available_at <= ? ORDER BY priority, created_at, id LIMIT 1`,
+         AND NOT (kind = 'digest' AND ?) AND (? = 0 OR origin = 'operator') AND available_at <= ?
+       ORDER BY priority, created_at, id LIMIT 1`,
     )
-    .get(digestsHeld(db) ? 1 : 0, now) as { id: string; kind: string } | undefined;
+    .get(digestsHeld(db) ? 1 : 0, coordinatorCapped(db) ? 1 : 0, now) as { id: string; kind: string } | undefined;
   if (one === undefined) return [];
   if (!single || one.kind !== "digest") return [one.id];
   const members = (

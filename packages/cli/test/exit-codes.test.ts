@@ -153,6 +153,7 @@ describe("--no-start and the read-only fallback", () => {
       "status",
       "threads",
       "logs",
+      "doctor",
       "trace",
     ]);
   });

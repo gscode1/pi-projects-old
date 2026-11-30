@@ -32,6 +32,7 @@ import { auditOrphanWorktrees, deferDueExpiries, reconcileOutbox, sweepAgentDirs
 import { restartCard } from "./cards/thread-tools.ts";
 import { reportRunEnd } from "./thread/report/outcomes.ts";
 import { fireDueTimers } from "./timers/fire.ts";
+import { costTick } from "./cost/index.ts";
 import { ThreadScheduler } from "./thread/scheduler.ts";
 import { threadWorkspaceHooks } from "./thread/workspace-hooks.ts";
 import { type AddressPolicy, publicAddressesOnly } from "./webfetch/address.ts";
@@ -627,6 +628,13 @@ export async function main(argv: readonly string[], env: Env): Promise<number> {
         });
       } catch (e) {
         logger.error("timers.fire_failed", {}, e);
+      }
+    }
+    if (threads !== undefined) {
+      try {
+        costTick({ db, txns, clock, ids, config, onOutbound: () => opsock.notifyOutbound() });
+      } catch (e) {
+        logger.error("cost.tick_failed", {}, e);
       }
     }
     coordinator?.tick();
