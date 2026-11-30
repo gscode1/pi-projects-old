@@ -6,9 +6,11 @@
 // M3 scope (plan §4 M3-7): K1 (spawn with a minimal handoff), K2, K3 (operator events coalesced, D62; one-event mode
 // after a failure, D61/D87), K4, K4b, K6 (kill + rotate + redeliver only the unacked ids), K8 (provider/transport
 // error stop, D64), the run-end contract (01 §4), K5 on an overflow, and project-fault probes (01 §2.3) for launch
-// and auth failures. Degraded mode and its backoff, K5 at 80 % context, K7, K9 and the full handoff are M8.
+// and auth failures. M8-3 adds K5 at 80 % context (D224), K7 and the resume of its session (D226). Degraded mode and
+// its backoff and K9 are M8-4.
 
 import { type InstructionsEnv, pinnedInstructions } from "../instructions/pin.ts";
+import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { parseDuration, type Payload, ROLE_TOOLS, type ToolName } from "@pp/protocol";
 import { fault } from "../fault/index.ts";
@@ -154,6 +156,8 @@ export class CoordinatorActor {
   private child: Child | undefined;
   private run: Run | undefined;
   private stopped = false;
+  /** Monotonic ms the coordinator last became idle (K7's clock); undefined while it is not idle. */
+  private idleSince: number | undefined;
   /** Project-fault probes (01 §2.3): the next probe time and the backoff step. In memory: a restart probes at once. */
   private nextProbeAt = 0;
   private probeStep = 0;
@@ -294,13 +298,21 @@ export class CoordinatorActor {
     const model = config.string("models.default.coordinator");
     const runId = this.d.ids();
     const agentDir = join(paths.agents, runId);
+    // K7 left the session file of an idle stop: K1 then resumes that session (same generation, no handoff, no
+    // rotation). A file that is gone falls back to a normal K1 with the handoff.
+    const idleFile = (
+      db.prepare("SELECT coord_idle_session_file AS f FROM project WHERE id = 1").get() as { f: string | null }
+    ).f;
+    const resume = idleFile !== null && existsSync(idleFile) ? idleFile : undefined;
     const gen = txns.tx("admit", (db) => {
+      db.prepare("UPDATE project SET coord_idle_session_file = NULL WHERE id = 1").run();
       const g = (
         db
           .prepare(
-            "UPDATE project SET coord_session_gen = coord_session_gen + 1 WHERE id = 1 RETURNING coord_session_gen AS g",
+            `UPDATE project SET coord_session_gen = coord_session_gen + ? WHERE id = 1
+             RETURNING coord_session_gen AS g`,
           )
-          .get() as {
+          .get(resume === undefined ? 1 : 0) as {
           g: number;
         }
       ).g;
@@ -328,6 +340,7 @@ export class CoordinatorActor {
           model,
           processEnv: this.d.spawn.processEnv,
           auth: this.d.spawn.auth,
+          ...(resume === undefined ? {} : { sessionFile: resume }),
         },
         this.d.spawn.test,
       );
@@ -397,7 +410,8 @@ export class CoordinatorActor {
       handshake: new AbortController(),
       owned: false,
     };
-    if (gen > 1) child.handoff = renderHandoff(loadHandoff(db, config.number("coordinator.handoff_messages")));
+    if (gen > 1 && resume === undefined)
+      child.handoff = renderHandoff(loadHandoff(db, config.number("coordinator.handoff_messages")));
     this.child = child;
     backend.onEvent((e) => void this.enqueue(`rpc.${e.type}`, () => this.onBackendEvent(child, e)));
     child.channel.onEvent((m, p) => void this.enqueue(`agent.${m}`, () => this.onAgentEvent(child, m, p)));
@@ -651,6 +665,26 @@ export class CoordinatorActor {
     });
     this.run = undefined;
     if (run.rotate === "at_settle") return this.k5(child, "compaction");
+    return this.rotateAtContextLimit(child);
+  }
+
+  /** K5 at `coordinator.rotate_context_pct` (D224): pi's own context estimate is read once per settled run. */
+  private async rotateAtContextLimit(child: Child): Promise<void> {
+    const limit = this.d.config.number("coordinator.rotate_context_pct");
+    const usage = await child.backend.getContextUsage().catch(() => null);
+    // The mailbox is serial but this await is not: a child replaced or owned meanwhile is not ours to rotate.
+    if (child !== this.child || child.owned || this.run !== undefined) return this.step();
+    if (usage?.percent != null && usage.percent >= limit) {
+      this.d.txns.tx("run_end", (db) =>
+        writeAudit(db, this.d.clock, {
+          actor: "projectd",
+          action: "coordinator_rotate",
+          subject: child.runId,
+          detail: { why: "context", percent: Math.round(usage.percent ?? 0), limit },
+        }),
+      );
+      return this.k5(child, "context");
+    }
     return this.step();
   }
 
@@ -880,6 +914,42 @@ export class CoordinatorActor {
       if (rung === "R0" && s === "launching") child.handshake.abort();
       else if (rung !== null) return this.k6(`wd.${rung}`, { rung });
     }
+    if (this.idleDue(now)) return this.k7();
+    return this.step();
+  }
+
+  /** `tm.coord_idle` (01 K7): idle for `coordinator.idle_stop` with nothing deliverable. */
+  private idleDue(now: number): boolean {
+    const child = this.child;
+    if (child === undefined || child.owned || this.state() !== "idle" || this.idleSince === undefined) return false;
+    if (now - this.idleSince < this.d.config.durationMs("coordinator.idle_stop")) return false;
+    return !this.deliverable();
+  }
+
+  /**
+   * K7 (01 §2.1, D8): a clean stop of an idle coordinator, which is not a failure. The session file is kept so that
+   * the next deliverable event resumes the same session (K1 with `--session`). Without a session file there is
+   * nothing to resume, and the stop is an ordinary rotation.
+   */
+  private async k7(): Promise<void> {
+    const child = this.child;
+    if (child === undefined) return;
+    const file = await child.backend.getState().then(
+      (st) => st.sessionFile,
+      () => null,
+    );
+    if (child !== this.child || child.owned || this.state() !== "idle" || this.deliverable()) return;
+    this.d.txns.tx("run_end", (db) => {
+      this.markOwned(db, child, "stop_run", "k7");
+      db.prepare("UPDATE project SET coord_idle_session_file = ? WHERE id = 1").run(file);
+      writeAudit(db, this.d.clock, {
+        actor: "projectd",
+        action: "coordinator_idle_stop",
+        subject: child.runId,
+        detail: { resumable: file !== null },
+      });
+    });
+    await this.endChild(child, "k7_idle", { clean: true });
     return this.step();
   }
 
@@ -1034,6 +1104,7 @@ export class CoordinatorActor {
       .coord_state;
     if (from === to) return;
     db.prepare("UPDATE project SET coord_state = ? WHERE id = 1").run(to);
+    this.idleSince = to === "idle" ? this.d.clock.monotonicMs() : undefined;
     const runGen = (db.prepare("SELECT coord_run_gen AS g FROM project WHERE id = 1").get() as { g: number }).g;
     auditStateChange(db, this.d.clock, { machine: "coordinator", subject: "coordinator", from, to, cause, runGen });
   }

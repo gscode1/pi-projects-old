@@ -14,6 +14,7 @@ import type {
   BackendState,
   ChildBackend,
   CommandResult,
+  ContextUsage,
   SessionStats,
   StreamingBehavior,
 } from "../backend/types.ts";
@@ -194,6 +195,16 @@ export class RpcBackend implements ChildBackend {
     const t = isObj(d["tokens"]) ? d["tokens"] : {};
     // Same shape as one turn's usage: `tokens` holds the counts, `cost` the session total in dollars.
     return parseUsage({ ...t, cost: { total: num(d["cost"]) } });
+  }
+
+  async getContextUsage(): Promise<ContextUsage | null> {
+    const r = await this.send({ type: "get_session_stats" });
+    if (!r.success) throw new Error(`get_session_stats failed: ${r.error ?? "unknown"}`);
+    const d = isObj(r.data) ? r.data : {};
+    const c = isObj(d["contextUsage"]) ? d["contextUsage"] : undefined;
+    if (c === undefined) return null;
+    const n = (v: unknown): number | null => (typeof v === "number" && Number.isFinite(v) ? v : null);
+    return { tokens: n(c["tokens"]), window: n(c["contextWindow"]) ?? 0, percent: n(c["percent"]) };
   }
 
   async getCommands(): Promise<BackendCommand[]> {

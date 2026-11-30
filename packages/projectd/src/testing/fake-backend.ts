@@ -6,6 +6,7 @@ import type {
   BackendState,
   ChildBackend,
   CommandResult,
+  ContextUsage,
   SessionStats,
   StreamingBehavior,
 } from "../backend/types.ts";
@@ -28,6 +29,8 @@ export class FakeBackend implements ChildBackend {
   readonly trace: FakeTraceEntry[] = [];
   state: BackendState = { model: "faux/model", isStreaming: false, sessionFile: null };
   commands: BackendCommand[] = [];
+  /** What `getContextUsage` answers (K5 at 80 %). */
+  context: ContextUsage | null = null;
   stats: SessionStats = { input_tokens: 0, output_tokens: 0, cache_tokens: 0, cost_micros: 0 };
   onCommand: ((method: FakeMethod, text?: string) => void) | undefined;
 
@@ -86,6 +89,9 @@ export class FakeBackend implements ChildBackend {
   }
   getSessionStats(): Promise<SessionStats> {
     return Promise.resolve({ ...this.stats });
+  }
+  getContextUsage(): Promise<ContextUsage | null> {
+    return Promise.resolve(this.context === null ? null : { ...this.context });
   }
   getCommands(): Promise<BackendCommand[]> {
     return Promise.resolve(this.commands.map((c) => ({ ...c })));
