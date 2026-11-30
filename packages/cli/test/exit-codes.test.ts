@@ -148,7 +148,12 @@ describe("--no-start and the read-only fallback", () => {
   });
 
   it("every command marked readOnly in the table is one 04 §5 marks (ro)", () => {
-    expect(COMMANDS.filter((c) => c.readOnly === true).map((c) => c.name)).toEqual(["status"]);
+    expect(COMMANDS.filter((c) => c.readOnly === true).map((c) => c.name)).toEqual([
+      "status",
+      "threads",
+      "logs",
+      "trace",
+    ]);
   });
 });
 

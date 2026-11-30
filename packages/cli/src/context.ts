@@ -20,6 +20,11 @@ export interface Ctx {
   err(text: string): void;
   /** A `pp: warning:` line on stderr unless `--quiet`. */
   warn(text: string): void;
+  /**
+   * Asks a yes/no question on stderr and reads one line from stdin; no TTY is required (D32 reversed, so `ssh host pp
+   * deliver` works). false on "no", on end of input, and when the host gave no way to ask.
+   */
+  confirm(question: string): Promise<boolean>;
 }
 
 /** A command's result: human lines (printed unless `--json`) and the `data` of the `--json` object. */
@@ -27,4 +32,6 @@ export interface Result {
   data: unknown;
   lines: string[];
   exit?: number;
+  /** The verb wrote its output itself through `ctx.out` (a stream, 04 §5 "Output"): the dispatcher prints nothing. */
+  streamed?: boolean;
 }

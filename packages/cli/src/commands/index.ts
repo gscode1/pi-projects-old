@@ -3,13 +3,21 @@
 import { attachCmd } from "./attach.ts";
 import { chat } from "./chat.ts";
 import type { Command } from "./command.ts";
+import { config } from "./config.ts";
 import { daemon } from "./daemon.ts";
+import { deliver } from "./deliver.ts";
 import { evalVerb } from "./eval.ts";
 import { decide } from "./decide.ts";
 import { inbox } from "./inbox.ts";
 import { init } from "./init.ts";
+import { logs } from "./logs.ts";
+import { op } from "./op.ts";
+import { runCmd } from "./run.ts";
 import { send } from "./send.ts";
 import { status } from "./status.ts";
+import { thread } from "./thread.ts";
+import { threads } from "./threads.ts";
+import { trace } from "./trace.ts";
 
 export const COMMANDS: readonly Command[] = [
   init,
@@ -17,8 +25,16 @@ export const COMMANDS: readonly Command[] = [
   send,
   inbox,
   status,
+  threads,
+  thread,
+  deliver,
+  runCmd,
+  op,
+  logs,
+  config,
   daemon,
   decide,
   attachCmd,
+  trace,
   ...(__PP_TEST__ ? [evalVerb] : []),
 ];
