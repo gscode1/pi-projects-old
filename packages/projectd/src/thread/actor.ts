@@ -492,7 +492,7 @@ export class ThreadActor {
     child: Child,
     mode: DispatchMode,
     opts: { eventIds?: readonly string[]; continues?: string; db?: Db; completesAction?: boolean } = {},
-  ): void {
+  ): () => void {
     let text = "";
     // A resume tells the model what already ran (01 §3.5); read from the RPC logs before the transaction.
     const resume = mode === "resume" ? this.resumeLines() : undefined;
@@ -532,30 +532,34 @@ export class ThreadActor {
       return c;
     };
     const c = opts.db !== undefined ? commit(opts.db) : this.d.txns.tx("dispatch", commit);
-    const run: Run = {
-      dispatchId: c.dispatchId,
-      runGen: c.runGen,
-      scope: c.scopeEventId,
-      terminalAccepted: false,
-      dispatchedMono: this.d.clock.monotonicMs(),
-      started: false,
-      toolEnds: 0,
-      toolNames: new Map(),
-      builtinToolEnds: 0,
-      assistantMessages: 0,
-      lastStop: null,
-      signals: new ChildSignals(this.d.clock, ROLE_TOOL_NAMES),
-      progress: false,
-      cap: null,
+    const send = () => {
+      const run: Run = {
+        dispatchId: c.dispatchId,
+        runGen: c.runGen,
+        scope: c.scopeEventId,
+        terminalAccepted: false,
+        dispatchedMono: this.d.clock.monotonicMs(),
+        started: false,
+        toolEnds: 0,
+        toolNames: new Map(),
+        builtinToolEnds: 0,
+        assistantMessages: 0,
+        lastStop: null,
+        signals: new ChildSignals(this.d.clock, ROLE_TOOL_NAMES),
+        progress: false,
+        cap: null,
+      };
+      this.run = run;
+      // The prompt result is an input like any other: the mailbox never waits on the child.
+      child.backend.prompt(text).then(
+        (res) => void this.enqueue("rpc.prompt", () => this.onPromptResult(child, run, res)),
+        () => undefined,
+      );
+      // The stdin write is issued: the 02 §7.1 "Dispatch" effect boundary (04 §8.2).
+      if (__PP_TEST__) fault.at("dispatch:after_effect");
     };
-    this.run = run;
-    // The prompt result is an input like any other: the mailbox never waits on the child.
-    child.backend.prompt(text).then(
-      (res) => void this.enqueue("rpc.prompt", () => this.onPromptResult(child, run, res)),
-      () => undefined,
-    );
-    // The stdin write is issued: the 02 §7.1 "Dispatch" effect boundary (04 §8.2).
-    if (__PP_TEST__) fault.at("dispatch:after_effect");
+    if (opts.db === undefined) send();
+    return send;
   }
 
   /** The lines a resume prompt adds: the interrupted run and the calls completed since the last checkpoint. */
@@ -688,14 +692,13 @@ export class ThreadActor {
       if (fenced(db, clock, this.threadId, run.runGen, "agent_settled")) return "fenced" as const;
       setRunState(db, clock, this.runId, ["dispatching", "streaming"], "settled", "T9");
       const decision = this.decide(db, run);
-      this.run = undefined;
       if (decision.next === "dispatch") {
-        this.dispatch(child, decision.mode, {
+        const send = this.dispatch(child, decision.mode, {
           db,
           ...(decision.eventIds === undefined ? {} : { eventIds: decision.eventIds }),
           ...(decision.continues === undefined ? {} : { continues: decision.continues }),
         });
-        return "dispatched" as const;
+        return { send } as const;
       }
       if (decision.to === "running") throw new RangeError("a stop decision cannot keep the thread running");
       transitionThread(db, clock, {
@@ -710,8 +713,13 @@ export class ThreadActor {
       this.markOwned(db, child, "reap", `T9:${decision.to}`);
       return decision.afterReap === undefined ? ({} as const) : { afterReap: decision.afterReap };
     });
+    if (next !== "fenced") this.run = undefined;
+    if (next !== "fenced" && "send" in next) {
+      next.send();
+      return;
+    }
     // O1-O3, O5, O6 and O7 miss 2 are clean ends (03 §4.2): stdin closed first.
-    if (next !== "dispatched" && next !== "fenced") {
+    if (next !== "fenced") {
       return this.endChild(child, "run_end", { clean: true }, { kind: "none", ...next });
     }
   }
@@ -1162,7 +1170,7 @@ export class ThreadActor {
   /** T11: the resume prompt goes to the same child; the dispatch clears the claim (`int.action_done`). */
   private resumeInPlace(child: Child, action: StopAction, s: { rung: string; counted: boolean }): void {
     const { clock } = this.d;
-    this.d.txns.tx("dispatch", (db) => {
+    const send = this.d.txns.tx("dispatch", (db) => {
       setRunState(db, clock, this.runId, ["dispatching", "streaming"], "settled", "int.abort_settled");
       if (s.counted) db.prepare("UPDATE threads SET restarts_used = restarts_used + 1 WHERE id = ?").run(this.threadId);
       transitionThread(db, clock, { threadId: this.threadId, row: "T11", to: "running", cause: `resume:${s.rung}` });
@@ -1172,13 +1180,14 @@ export class ThreadActor {
         subject: this.threadId,
         detail: { kind: "stop_run", successor: encodeSuccessor({ kind: "resume", ...s }), in_place: true },
       });
-      this.dispatch(child, "resume", {
+      return this.dispatch(child, "resume", {
         db,
         completesAction: true,
         ...(action.run === undefined ? {} : { continues: action.run.dispatchId }),
       });
     });
     this.action = undefined;
+    send();
   }
 
   /**
@@ -1190,7 +1199,6 @@ export class ThreadActor {
     const { clock } = this.d;
     const run = action.run;
     if (run === undefined) return this.escalate("settled");
-    this.run = undefined;
     const result = this.d.txns.tx("run_end", (db) => {
       setRunState(db, clock, this.runId, ["dispatching", "streaming"], "settled", "int.abort_settled");
       const decision = this.decide(db, run);
@@ -1202,21 +1210,25 @@ export class ThreadActor {
       });
       if (decision.next === "dispatch") {
         transitionThread(db, clock, { threadId: this.threadId, row: "T14", to: "running", cause: "finalize" });
-        this.dispatch(child, decision.mode, {
+        const send = this.dispatch(child, decision.mode, {
           db,
           completesAction: true,
           ...(decision.eventIds === undefined ? {} : { eventIds: decision.eventIds }),
           ...(decision.continues === undefined ? {} : { continues: decision.continues }),
         });
-        return "dispatched" as const;
+        return { send } as const;
       }
       this.applyStop(db, "T14", decision);
       clearAction(db, this.runId);
       this.markOwned(db, child, "reap", `T14:${decision.to}`);
       return decision.afterReap === undefined ? ({} as const) : { afterReap: decision.afterReap };
     });
+    this.run = undefined;
     this.action = undefined;
-    if (result === "dispatched") return;
+    if ("send" in result) {
+      result.send();
+      return;
+    }
     return this.endChild(child, "run_end", { clean: true }, { kind: "none", ...result });
   }
 
