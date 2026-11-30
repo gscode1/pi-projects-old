@@ -117,7 +117,7 @@ Identity fields (provisional; `04-interfaces.md` owns the final schemas):
 
 | Tool | Identity fields | Effect if args differ |
 |---|---|---|
-| `thread_start` (normalised title: NFC, trimmed, inner whitespace collapsed, lower-cased); `decision_request`, `ask_coordinator` (question); `memory_set`/`_delete` (key, expected_revision); `decision_close` (decision_id); `thread_restart`/`_cancel`/`_close` (thread_id); `wake_me` (target or `"none"`; in another scope, an open timer with that target is re-armed, D76) | as listed | conflict (no second thread, card or write) |
+| `thread_start` (normalised title: NFC, trimmed, inner whitespace collapsed, lower-cased); `ask_coordinator` (question); `memory_set`/`_delete` (key, expected_revision); `thread_restart`/`_cancel`/`_close` (thread_id); `wake_me` (target or `"none"`; in another scope, an open timer with that target is re-armed, D76) | as listed | conflict (no second thread, card or write) |
 | `report`, `no_reply_needed` | none (one per scope) | conflict |
 | `reply`, `thread_send`, `files_put`, `propose_fact`, `checklist_set` | all args (`files_put`: path + content sha256) | never (different args are a new operation) |
 
@@ -347,7 +347,7 @@ The DDL of §7 is migration `0001-init.sql`. Later migrations are deltas, listed
 D136) adds `thread_runs.action_since` and two triggers that make the `pending_action` CAS a store rule (no action on an
 ended run; a set action changes only to `stop_run:cancel` from a `stop_run`, or to NULL). **v4** (`0004-wake-backoff.sql`,
 M8-1, D216) adds `threads.wake_streak` (consecutive timer wakes, 01 P46) and `threads.wake_streak_since` (wall ms of the
-streak's first `wake_me`). **v5** (`0005-requests.sql`, D273) adds `requests` (`event_id` PK → the operator `events` row, `status open|done`, `card_id`, `settled_msg_id`, `created_at`, `settled_at`), `request_items` (`request_event_id`, `n`, `text`, `state open|done|not_done|dropped`, `note`, `updated_at`) and `threads.request_event_id`.
+streak's first `wake_me`). **v5** (`0005-requests.sql`, D273) adds `requests` (`event_id` PK → the operator `events` row, `status open|done`, `card_id`, `settled_msg_id`, `created_at`, `settled_at`), `request_items` (`request_event_id`, `n`, `text`, `state open|done|not_done|dropped`, `note`, `updated_at`) and `threads.request_event_id`. **v6** (`0006-asked.sql`, D287) adds `requests.asked_msg_id` (the `reply(kind=question)` that covers an open request until the operator's next message; `card_id` stays so rows from before D287 read) and `tickets.asked_msg_id` (the question that restarted the thread's wait expiry for that ticket, once per ticket).
 
 ## 7. DDL (better-sqlite3, SQLite ≥ 3.37, WAL)
 
@@ -593,7 +593,7 @@ AND run_state = ?`). A 0-row update is a fenced no-op and writes an audit row `f
 | Push send | `outbox.status='sending'`, attempts + 1 | HTTP POST | `sent`, or `pending` + backoff |
 | Snapshot (after `int.reaped`, D67) / remove worktree | op `pending` (snapshot: inserted by T-run-end or T24) | git | op `done` + `workspaces` |
 | Branch push (`collect`, `done` only) | op `branch_push` `pending`, intent `{remote, branch, sha}` | `git push` | op `done` + `workspaces.pushed_sha`; failure: op `failed` + operator notice |
-| Card created (`decision_request`, projectd card, reminder) | op + `decisions` + linked `tickets.decision_id` (D65) + obligation + `messages(kind='card', decision_id)` + push `outbox` | — | — |
+| Card created (projectd card, reminder; D287) | op + `decisions` + linked `tickets.decision_id` (D65) + obligation + `messages(kind='card', decision_id)` + push `outbox` | — | — |
 | T-decision (answer / late coordinator answer) | `UPDATE decisions … WHERE id=? AND status='open'`; `changes()=1` wins + linked tickets `satisfied` + answer event + digest hint (D65) + the projectd card option's action (01 §1.6) + thread transition + operator ack (`messages` + `outbox`); the loser gets "already answered" | — | — |
 | `turn_end` | `usage` row + `dispatches.turns` + guard read (R7 if it fails) | — | — |
 | Tick | `threads.active_ms` for running/stalled threads | — | — |
@@ -744,7 +744,7 @@ the same PR. † = no writer yet: the `detail` shown is the target shape, and th
 | `provider_repeat_armed`, `provider_repeat_used` | thread id | `{cleared_by}` / — | the repeat rule of D64: a probe on another child cleared the `provider_down` this thread alone set (`armed`); its next no-progress stop went to `waiting_operator(provider_error)` instead of setting the fault (`used`) |
 | `reap_start` | run id | `{cause, pgid?, shells?}` | T-reap Txn 1, before `killTree` + `reap` (§7.1, D151) |
 | `project_row` | — | `{project_id, root}` | first start of a registered project: the `project` row from the `index.db` registry (D93) |
-| `card_created` | thread id, or the card id for a non-blocking card | `{decision_id, blocking, tickets}` (`op_id` = `decision_request` or `projectd_card`; actor `coordinator` or `projectd`) | card created (§7.1, D65, D119) |
+| `card_created` | thread id, or the card id for a non-blocking card | `{decision_id, blocking, tickets}` (`op_id` = `projectd_card`, actor `projectd`; `decision_request`/`coordinator` on rows from before D287) | card created (§7.1, D65, D119) |
 | `card_answered` | thread id, or the card id | `{decision_id, option, action, message_id}`; a T20 resolution has `option: null`, `action: ticket_answer` (actor `coordinator`, D125) | T-decision winner (§7.1, 01 T19, T20, D66) |
 | `instructions_pinned` | the hash | `{hash, basis: first_seen}` (actor `projectd`) | the first `instructions.md` projectd sees is pinned without a confirm (D202) |
 | `instructions_changed` | the new hash | `{hash, pinned_hash}` (actor `projectd`) | a hash that is not the pinned one is seen for the first time; the operator gets a notice (D204) |

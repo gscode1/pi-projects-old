@@ -56,8 +56,8 @@ One vocabulary for the whole doc set. The full tables are [01 §0](design/01-run
 | **card** | A decision shown to the operator. It blocks the thread it names; a card naming no thread blocks nothing. Created by the coordinator or by projectd |
 | **report** | A thread's run-end statement: `report(kind ∈ waiting, done, failed, checkpoint)` |
 | **checkpoint** | The last accepted report + HEAD sha + session entry id, stored by projectd |
-| **terminal tool** | Thread `report`; coordinator `reply`, `decision_request`, `no_reply_needed`. Ends the run |
-| **ack** | A coordinator tool's `event_ids` argument; accepted only for ids delivered in the current run. An operator message is acked only by `reply` or `decision_request` (D17) |
+| **terminal tool** | Thread `report`; coordinator `reply`, `no_reply_needed`. Ends the run |
+| **ack** | A coordinator tool's `event_ids` argument; accepted only for ids delivered in the current run. An operator message is acked only by `reply` (D17, D287) |
 | **action** | A projectd operation on one child, run by that child's actor: admit, spawn, dispatch, `stop_run`, kill, reap, checkpoint steer |
 | **active time** | Time a thread spends in `running` or `stalled`. Drives deadlines, so waits pause them |
 | **project fault** | A project-wide start blocker (auth, model, config, extension, provider down). Pauses dispatch; burns no thread budget |
@@ -90,7 +90,7 @@ One vocabulary for the whole doc set. The full tables are [01 §0](design/01-run
 | G1 | The feature checklist in §3.9 works with pi models; v1 claims it for the two pinned model families (D56, D59). Install with `npm i -g pi-projects`, then `pp init` | The full scenario suite (20 T3, 12 T4) meets every Must metric on both pinned families ([06 §4](design/06-evals.md)); install from the packed tarball works on clean Linux and macOS ([04 §7.5](design/04-interfaces.md)) |
 | G2 | The coordinator stays responsive; long work runs in threads | M-G4b latency and M-DD2 "coordinator long work" within their margins ([06 §3.1](design/06-evals.md)); coordinator run deadline 10 min |
 | G3 | **Every terminal failure path posts to the operator directly and durably**, sent by projectd itself (persisted, push retried). Documented gaps: total channel failure, and projectd down with no service manager (its children exit within 5 s of losing it) | M-G3a = 100 % and M-INV = 0 on every tier; fault suite FS-1..19 passes ([01 §5.1](design/01-runtime.md), [06 §2.2](design/06-evals.md)) |
-| G4 | Every `origin=operator` message gets a persisted visible response (`reply` or `decision_request`; no other tool can ack it). A decision is asked once, and the answer is recorded and acted on | M-G4a = 100 % (pass^k), M-G4c = 0 duplicate cards, M-G4d = 100 % ([01 §5.2](design/01-runtime.md)); M-G4a1 (first attempt) is the prompt-quality primary (D57) |
+| G4 | Every `origin=operator` message gets a persisted visible response (`reply`; no other tool can ack it). A decision is asked once, and the answer is recorded and acted on | M-G4a = 100 % (pass^k), M-G4c = 0 duplicate cards, M-G4d = 100 % ([01 §5.2](design/01-runtime.md)); M-G4a1 (first attempt) is the prompt-quality primary (D57) |
 | G5 | Works headless on Linux (reference) and macOS (supported, documented gaps, D4). WSL2 is best-effort and untested in v1. No terminal multiplexer | T2 on Linux every commit, macOS nightly; platform probes S15-S17 pass on both ([05 §4](design/05-reconciliation.md)) |
 | G6 | Bounded cost, opt-in (D275): **no cap by default**; once the operator sets them, a rolling 24 h project cap that counts the coordinator, threads and retries, plus a per-thread cap, in dollars and, for unpriced or subscription models, in tokens (D7, D18). `pp init` and `pp doctor` say plainly that no limit is set | Cap tests in T1 set the caps they test; with no cap nothing is stopped or posted (T1); in-flight overshoot ≤ one turn per running child at provider latency (D236, FS-18) once a cap is set; M-COST ([01 §7](design/01-runtime.md)) |
 
@@ -124,7 +124,7 @@ boundaries: [02 §6-§7](design/02-store.md).
    inside a tool.
 6. projectd turns reports and state changes into hints in the digest (summary ≤ 1 KiB, writer as provenance, fenced
    as untrusted). The coordinator reads more with `thread_read`, then answers a thread (`thread_send`), asks the
-   operator (`decision_request`) or replies (`reply`).
+   operator (`reply` with kind question) or replies (`reply`).
 7. When a thread reports `done`, its deliverables are its branch (kept locally, §3.3.3) and `files/<id>/`. The
    operator closes the thread, or the coordinator starts a linked follow-up (D11).
 
@@ -234,7 +234,7 @@ Rules in [03 §6.2-§6.4](design/03-process-security.md):
 - Membership is atomic, and acks are accepted only for ids delivered in the current run ([02 §1.2](design/02-store.md)).
 - The **catch-up summary** is the operator-facing batch: daily, and on the first operator message after ≥ 1 h of
   silence.
-- Every operator message needs `reply` or `decision_request`. `no_reply_needed` and the `thread_*` tools may ack only
+- Every operator message needs `reply`. `no_reply_needed` and the `thread_*` tools may ack only
   internal events; listing an operator message in them is rejected (`E_NEEDS_REPLY`, D17). There is **no reply suppression in code** (D1); "report only what changed and matters" is
   guidance. `reply(kind ∈ outcome, info, question, ack)` labels each reply (D48). No presence or away mode in v1 (D2).
 
@@ -242,17 +242,17 @@ Rules in [03 §6.2-§6.4](design/03-process-security.md):
 
 Rules in [03 §6.1](design/03-process-security.md) and [01 §1.5](design/01-runtime.md):
 
-- `decision_request(question, options[2..4], recommended, reason, thread_id?)`. projectd renders the card from the
-  stored row.
-- **Blocking iff a thread is named (D10).** A card with a `thread_id` parks that thread in `waiting_operator` (at its
-  next run end if it is running). A card without one blocks nothing; its answer goes to the coordinator, which relays
-  it with `thread_send`. There is no `mode` argument.
-- **Answer routes:** `pp decide <card> <option>`, or the coordinator's `decision_close(card, option,
-  operator_message_id)`. The cited message must be `origin=operator`, arrive after the card and close no other card;
-  its text is copied to the audit row. An answer and a late coordinator answer resolve through one compare-and-set;
-  the loser is told "answered at T".
-- projectd's own cards (wait expiry, restart of a `failed` thread, deadline, thread cost) are operator-only. v1 cards
-  carry no `irreversible` flag and no nonce (D3).
+- **The coordinator asks in chat (D287).** A choice for the operator is a `reply` with kind question: 2-4 numbered
+  options, one recommended (guidance). An answer for a thread's question goes back with `thread_send(ticket_id)`.
+  Naming the thread in the question's refs holds that thread's escalation for one more wait window, once per
+  question; if nobody answers, projectd asks with a card. The coordinator creates no cards and closes none.
+- **Cards are projectd's (D287).** Wait expiry, a stuck thread's cause, restart of a `failed` thread, deadline and
+  thread cost. Each names its thread and parks it in `waiting_operator`; projectd renders the card from the stored
+  row. There is no `mode` argument. v1 cards carry no `irreversible` flag and no nonce (D3).
+- **Answer route:** only the operator answers a card: `pp decide <thread> <option>` or `/pp-decide <thread> <option>`
+  (the thread's sole open card), `pp decide <option>` when one card is open, or the card id when that is ambiguous
+  (D288). Chat text is never read as an answer. An answer and a late coordinator ticket answer resolve through one
+  compare-and-set; the loser is told "answered at T".
 - **Cards never expire** and are never auto-answered (no `time_sensitive` in v1). Reminders at 1 h, 4 h, 24 h, then
   daily.
 
@@ -302,8 +302,8 @@ tiers (T1-T4). Rev 2's security ids S1-S6 are renamed SEC-n so they no longer co
 | F4 | Memory: cited source, coordinator-only commit, reserved prefixes via `pp` only, caps, revisions, secret filter [code] | 03 §6 | T1, M-MEM, M-AU |
 | F5 | Instructions hash-pinned; precedence §3.5; repo context only fenced [code] | 03 §1.5 | S10, S11, M-AU |
 | F6 | `files/<thread>/` written only through `files_put` by its thread; reads fenced with provenance [code] | 04 §1 | T1 |
-| F7 | Decisions: blocking iff a thread is named, the `decision_close` rules, one CAS resolution, no expiry [code] | 03 §6.1 | T1, M-G4c, M-G4d |
-| F8 | Digest with atomic membership and flush triggers; catch-up summary; operator events acked only by `reply`/`decision_request` [code] | 01 §5 | M-G4a, FS-14, T1 |
+| F7 | Decisions: cards are projectd's and block their thread, answered only by the operator (D287), one CAS resolution, no expiry [code] | 03 §6.1 | T1, M-G4c, M-G4d |
+| F8 | Digest with atomic membership and flush triggers; catch-up summary; operator events acked only by `reply` [code] | 01 §5 | M-G4a, FS-14, T1 |
 | F9 | Pluggable channels; the core (CLI + ntfy) passes every test with no plugin loaded [code] | 04 §3 | T2 |
 | F10 | `wake_me` with per-thread code backoff and 4th-wake escalation; triggers (v1.1) [code] | 01 T15-T16 | T1 |
 | F11 | Workspaces: worktree per code thread, dirty-base warning, capped snapshot on end, retention auto-close, no auto-push, `pp deliver` with diff stat and confirmation [code] | 02 §5 | T2, FS-3 |
@@ -421,8 +421,8 @@ Owned by [03 §2.1, §4](design/03-process-security.md) (D6, D35, D38):
 Owned by [01 §4](design/01-runtime.md):
 
 - **Thread:** a run must end with an accepted `report`. **Coordinator:** every event delivered in the run must be
-  acked by a visible action (`reply`, `decision_request`, `no_reply_needed`, or `thread_start/send/restart/cancel`
-  with `event_ids`). Operator events are acked **only** by `reply` or `decision_request`; any other tool that lists
+  acked by a visible action (`reply`, `no_reply_needed`, or `thread_start/send/restart/cancel` with `event_ids`).
+  Operator events are acked **only** by `reply`; any other tool that lists
   one is rejected (`E_NEEDS_REPLY`), so no operator message can be acked without a visible answer (D17).
 - **Batch rule (D21):** a terminal tool must be alone in its batch (several coordinator terminal tools may share
   one). The package blocks siblings and any later call; projectd rejects late role calls with `E_STALE_RUN`.
@@ -532,7 +532,7 @@ Schemas, errors and identity fields for all 23 tools: [04 §1](design/04-interfa
 
 | Role | Tools |
 |---|---|
-| Coordinator | `reply`, `no_reply_needed`, `decision_request`, `decision_close`, `thread_start`, `thread_send`, `thread_read`, `thread_list`, `thread_restart`, `thread_cancel`, `thread_close` (D47), `memory_get/set/delete`, `files_list/read`, `wake_me`, `checklist_set`; built-ins `read, grep, find` on the project tree |
+| Coordinator | `reply`, `no_reply_needed`, `thread_start`, `thread_send`, `thread_read`, `thread_list`, `thread_restart`, `thread_cancel`, `thread_close` (D47), `memory_get/set/delete`, `files_list/read`, `wake_me`, `checklist_set`; built-ins `read, grep, find` on the project tree |
 | Thread `readonly` | `report`, `ask_coordinator`, `propose_fact`, `files_put`, `files_list/read`, `memory_get`, `wake_me`, `checklist_set`, `web_fetch` (D58); built-ins `read, grep, find, ls` |
 | Thread `code` | The same role tools without `web_fetch`; built-ins `read, grep, find, ls, edit, write, bash` |
 
@@ -594,7 +594,7 @@ Owned by [03 §5](design/03-process-security.md); the README and `pp init` repea
 The full strength table is [03 §5](design/03-process-security.md). In short: per-role tool sets checked at
 registration and role tools authorized by `(role, thread type)`; no secrets in any `bash` environment and no SSH
 agent unless opted in; no path-addressable agent socket, fd 3 replaced in every shell; operator socket in a 0700 dir; state dir and config outside the repo, `instructions.md` hash-pinned; memory provenance, caps,
-reserved prefixes and the secret filter; `decision_close` rules; origin typing. Best effort only: the path guard
+reserved prefixes and the secret filter; cards answered only by the operator; origin typing. Best effort only: the path guard
 for the state dir, `~/.pi` and `pp`, the fetch-to-shell speed bump (D74) and the operator-socket ancestry check.
 
 ### 8.3 Channels
@@ -623,9 +623,9 @@ hash is stamped on every run ([04 §7.3](design/04-interfaces.md)). They were wr
   main" is labelled as enforced *outside* pi-projects (branch protection).
 - 03 §7.3 carries the D39 wording ("your branch stays local; the operator delivers it with `pp deliver`") and, per
   Fable FB26, "Do not push; delivery is the operator's step" instead of claiming the thread has no way to push.
-- Both prompts say that a terminal tool goes last and alone, that operator messages are answered only by `reply` or
-  `decision_request` (a `thread_*` call cannot answer them), and that watchdog notices are answered with `thread_*` or
-  `decision_request` carrying the hint's event ids.
+- Both prompts say that a terminal tool goes last and alone, that operator messages are answered only by `reply`
+  (a `thread_*` call cannot answer them), and that watchdog notices are answered with `thread_*` or a `reply`
+  carrying the hint's event ids.
 
 ## 10. Rex plugin (v1.1, optional, view-only)
 

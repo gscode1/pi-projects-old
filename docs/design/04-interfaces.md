@@ -49,10 +49,10 @@ reminder, with `decision_id`, D65). `author` tells the coordinator's `ack` from 
   reaches the model as `E_INTERNAL` and does not touch the unacked set.
 - Calls are accepted only while the child's `run_state = streaming` for the current `run_gen`, and not after an
   accepted terminal tool (`E_STALE_RUN`, 01 §3.4). Read tools write no `operations` row and are not identity-bound.
-- `event_ids` (acks) are accepted on `reply decision_request no_reply_needed thread_start thread_send
-  thread_restart thread_cancel` only, for ids delivered in this dispatch (`E_NOT_DELIVERED`, 01 §4). An
-  `origin=operator` id is acked **only** by `reply` or `decision_request`; any other tool whose `event_ids` lists one
-  is rejected whole with `E_NEEDS_REPLY` and acks nothing (D17, Fable FB1).
+- `event_ids` (acks) are accepted on `reply no_reply_needed thread_start thread_send thread_restart thread_cancel`
+  only, for ids delivered in this dispatch (`E_NOT_DELIVERED`, 01 §4). An `origin=operator` id is acked **only** by
+  `reply`; any other tool whose `event_ids` lists one is rejected whole with `E_NEEDS_REPLY` and acks nothing (D17,
+  Fable FB1, D287).
 - Every ack-taking tool's result carries `unacked: string[]`, the ids delivered in this run and still unacked; with
   the `run_start{delivered}` frame (§2) this drives the package nudge (03 §2.2).
 - Terminal tools return `terminate: true`, must be alone in their batch (coordinator terminals may share one; D21).
@@ -60,16 +60,14 @@ reminder, with `decision_id`, D65). `author` tells the coordinator's `ack` from 
 - Limits a schema cannot express (byte lengths: `report.summary` ≤ 1024 bytes) are checked by the handler before the
   transaction (`E_TOO_LARGE`); a store constraint error is `E_INTERNAL` (02 §1.4, D81).
 
-### 1.2 Tool table (23 tools)
+### 1.2 Tool table (21 tools)
 
 C = coordinator, R = thread `readonly`, K = thread `code`. Identity fields are 02 §2's; "txn" names a row of 02 §7.1.
 
 | Tool | Roles | Term. | Identity fields | Txn (02 §7.1) | Tool-specific errors |
 |---|---|---|---|---|---|
-| `reply` | C | yes | all args | `reply` | `E_NOT_DELIVERED`, `E_TOO_LARGE`, `E_UNSETTLED`, `E_SCHEMA` (a bad `outcomes` mark) |
+| `reply` | C | yes | all args | `reply` (`kind=question`: marks uncovered requests asked and restarts the named threads' wait expiry once per open ticket, D287) | `E_NOT_DELIVERED`, `E_TOO_LARGE`, `E_UNSETTLED`, `E_SCHEMA` (a bad `outcomes` mark) |
 | `no_reply_needed` | C | yes | none (one per scope) | DB tool call | `E_NEEDS_REPLY`, `E_NOT_DELIVERED`, `E_UNSETTLED` |
-| `decision_request` | C | yes | `question` | Card created (+ T22/T23 obligation when `thread_id` is set; ticket link, D65) | `E_NOT_FOUND` (thread), `E_STATE` (terminal thread), `E_SCHEMA` (option bounds), `E_NO_TICKET` (`ticket_id` not an open ticket of that thread), `E_NOT_DELIVERED` |
-| `decision_close` | C | no | `decision_id` | T-decision | `E_NOT_ALLOWED` (projectd card), `E_INVALID_SOURCE`, `E_STATE` (not open) |
 | `thread_start` | C | no | normalised `title` | `thread_start` (DB; the worktree is created by projectd afterwards, D68) | `E_NEEDS_REPLY`, `E_OVER_LIMIT` (`starts_per_24h`), `E_NOT_ALLOWED` (model), `E_STATE` (`follows` not `done`/`failed`) |
 | `thread_send` | C | no | all args | DB tool call + T-satisfy | `E_NEEDS_REPLY`, `E_STATE` (D11, T28), `E_OVER_LIMIT` (T29), `E_NO_TICKET` |
 | `thread_read` | C | no | — (read) | — | `E_NOT_FOUND` |
@@ -92,7 +90,9 @@ C = coordinator, R = thread `readonly`, K = thread `code`. Identity fields are 0
 
 Common errors for every tool: `E_SCHEMA`, `E_NOT_ALLOWED`, `E_STALE_RUN`, `E_CONFLICT`, `E_UNCERTAIN`, `E_STORE`,
 `E_UNAVAILABLE` (package side). `thread_close` (01 T27, D47) is in 03 §2.3's coordinator row. `react` and
-`thread_retitle` are cut (D47, Fable FB21); `web_fetch` is added for `readonly` threads (D58).
+`thread_retitle` are cut (D47, Fable FB21); `web_fetch` is added for `readonly` threads (D58). `decision_request` and
+`decision_close` are removed (D287): the coordinator asks the operator with `reply(kind=question)` and every card is
+projectd's.
 
 ### 1.3 Schemas (TypeBox; `T` = `Type` from `typebox` 1.3.27, pi's exact version, D79; `Str(n)` = `T.String({minLength:1, maxLength:n})`)
 
@@ -107,12 +107,7 @@ reply            { event_ids: Ids, text: Str(4000), kind: Union("outcome","info"
                    outcomes?: { item: Int(1..10), state: "done"|"not_done"|"dropped"|"open", note?: Str(300) }[1..10]  /* D273 */ }
                                                                                        → { message_id, unacked }
 no_reply_needed  { event_ids: Ids, reason: Str(200) }  /* no origin=operator ids */    → { acked: string[], unacked }
-decision_request { event_ids: Ids, question: Str(500), options: Str(120)[2..4], recommended: Int(0..3),
-                   reason: Str(200), thread_id?: Tid /* set: blocks that thread; absent: blocks nothing (D10) */,
-                   ticket_id?: string /* links that ticket; with thread_id alone, every open ticket (D65) */ }
-                                                                                       → { decision_id, unacked }
 // ---- coordinator, non-terminal ----
-decision_close   { decision_id, option: Int(0..3), operator_message_id }               → { decision_id, status: "resolved" }
 // thread_* event_ids: thread/projectd/timer ids only; an origin=operator id → E_NEEDS_REPLY (§1.1)
 thread_start     { event_ids?: Ids, title: Title, type: Union("readonly","code"), brief: Str(8000),
                    model?: string, follows?: Tid, base?: Str(200),
@@ -357,7 +352,7 @@ Grammar: `pp [global flags] <command> [args]`. Global flags: `--project <id|path
 | `pp status` | `[--unseen]` (ro) | `--unseen` prints only the count (shell-prompt hook) |
 | `pp threads` | `[--state <s>…] [--all]` (ro) | default: non-closed, newest first; a table (id, state(cause), type, cost, since, title) |
 | `pp thread` | `show <t> \| cancel <t> \| close <t> [--delete-branch] \| restart <t>` | `<t>` is `t3` or `3`; `restart` per T26, `failed` threads only (D195) |
-| `pp decide` | `[<card> <option>] [--text <t>]` | no args: list open cards; option = index, label or unique label prefix, card = id or unique prefix (D191); `--text` carries the re-brief text of a projectd card (01 §1.6, D66); never prompts (headless over `ssh` without `-t`); a call that loses the race prints the note and exits 5 (D192) |
+| `pp decide` | `[[<card>] <option>] [--text <t>]` | no args: list open cards; option = index, label or unique label prefix; card = thread (`t3`: its sole open card), id or unique id prefix (D191, D288); no card: the sole open card, refused with the list when none or several are open; a lone all-digit word is an option; `--text` carries the re-brief text of a projectd card (01 §1.6, D66); never prompts (headless over `ssh` without `-t`); a call that loses the race prints the note and exits 5 (D192) |
 | `pp memory` | `get [<key>…] \| list \| set <key> <value> [--expires <dur>] \| delete <key>` | `expected_revision` fetched and sent by `pp`; never prompts, so `ssh host pp memory set …` works headless; the only path to reserved prefixes (D198-D200) |
 | `pp instructions` | `show \| edit \| confirm [<hash>]` | `edit` opens `$EDITOR` on a temp copy, then writes and confirms; `confirm` needs no TTY and pins the pending hash (D205) |
 | `pp deliver` | `<thread> [--remote <r>] [--yes]` | D39, D194: prints the diff stat of `pp/<id>-<slug>` against its base, warns "snapshot skipped: N uncommitted files not included" when the cap skipped it, and asks before a plain push of a `done` code thread, or a `closed` one whose branch exists (the question is asked without a TTY too; `--yes` skips it; declined or no answer → exit 1 `E_DECLINED`); scope `sys:deliver:<tid>:<sha>`; already pushed at this sha → says so and asks nothing; the only retry path for a failed push (Fable FB25) |
@@ -375,13 +370,13 @@ Grammar: `pp [global flags] <command> [args]`. Global flags: `--project <id|path
 **Operator pi extension (D129).** The operator chats from the pi they already have open, or starts one with `pp chat`. The
 `pi-projects` package ships `dist/pi-operator.js` (the only `pi.extensions` manifest entry; `pi install`), which
 registers two slash commands, one flag and one `input` handler, and nothing else: `/pp [@<project>] <text>` sends one `message.send` (bare `/pp` pulls
-unseen posts once) and `/pp-decide <card> <option> [text]` sends `decision.answer`. It registers no tool and never
+unseen posts once) and `/pp-decide [<card>] <option> [text]` sends `decision.answer`. It registers no tool and never
 calls `sendMessage` or `sendUserMessage`, so the model cannot message the coordinator. Posts (replies, notices, cards)
 arrive by a `replies.pull` long-poll that starts on the session's first `/pp` and ends on `session_shutdown`; each is
 written with `pi.appendEntry` and drawn by `registerEntryRenderer`, so it stays out of the model context. The drawing is native-looking (D270): no timestamp, no speaker label, no arrow; the operator's line is styled as a pi user message, a coordinator reply as an assistant message, a projectd notice dim, a card as a distinct notice block; the footer status is the only chat-mode marker. The footer status also counts active threads and open cards (D271), `/pp threads` picks a live thread to watch read-only in a widget on a second connection (D271), and under `pp chat` pi's footer is replaced by `<project> · coordinator <model> · N active · M needs you` (D272). The project
 is resolved from pi's cwd by the D115 rule; `/pp @<project>` rebinds the session. It shares `pp`'s cursor file and
 on-demand start (`pp/client`), says `pp-pi/<ver>` and pi's pid in `hello`, and is never loaded into children (03 §3.3).
-`pp send --wait` and `pp inbox` are the headless path. `/pp-decide` takes a card by id or unique prefix and an option by number or label; the session keeps one connection and one poller, and the cursor is `pp inbox`'s (D183).
+`pp send --wait` and `pp inbox` are the headless path. `/pp-decide` takes a card by thread, id or unique prefix (or none: the sole open card, D288) and an option by number or label; chat text is never read as an answer; the session keeps one connection and one poller, and the cursor is `pp inbox`'s (D183).
 
 **Chat mode.** `/pp on` and `/pp off` toggle a per-session, in-memory chat mode (off at start, never persisted); the footer shows `pp chat: <project>` through `ctx.ui.setStatus`, and `/pp on` starts the `replies.pull` long-poll like a first `/pp`. The extension registers one `pi.on("input")` handler. While the mode is on, every line with `source: "interactive"` (idle, steer or follow-up) is sent with `message.send`, echoed with `appendEntry` (pi does not echo handled lines), and answered `{action:"handled"}`, so no model call is made. The handler fails closed: if the send fails (no project, `E_ANCESTRY`, daemon down), it shows an error entry and still returns `handled`; it never returns `continue` while the mode is on. Slash-prefixed text that reaches `input` (`/skill:x`, templates) is refused with a notice and not sent. `rpc` and `extension` sources pass through. Three things pi handles before `input` are left as pi does them, and are stated in the `/pp on` notice: built-in slash commands (`/model`, `/compact`, `/quit`), `!cmd`/`!!cmd` local bash, and lines typed during compaction, which are queued and sent to the coordinator when pi flushes the queue. `/pp <text>`, bare `/pp`, `/pp @<project>` and `/pp-decide` stay and work in both modes; `on` and `off` as the sole argument are reserved words. **`pp chat`** returns as a launcher only, with no UI of its own: it makes a fresh empty temp agent dir (no `auth.json`, no models), runs `pi --agent-dir <tmp> -ne -e <this package's dist/pi-operator.js> --pp-chat --no-tools --no-session --offline` in the caller's cwd (D115) with inherited stdio, removes the dir on exit and returns pi's exit code; a missing `pi` on PATH is a one-line error from the M6-1 exit-code table. `--pp-chat` (`pi.registerFlag`) starts the mode on and makes `/pp off` refuse, so a line can never reach a model. `!cmd` is not blocked there: it is the operator's own shell in the operator's own terminal, there is no model context to leak into, and blocking would need a custom editor. **Gate.** The extension still sends pi's own pid in `hello`; D90 applies unchanged with no new method or gate, and a `pp chat` or `/pp on` under a thread's bash gets `E_ANCESTRY` on every send and pull. **Registration invariant** becomes: two commands, one flag, one `input` handler, zero tools, zero `sendMessage`/`sendUserMessage`, no context handler. This supersedes "`pp chat` is cut from v1" and "no input handlers"; one pty test returns.
 
@@ -499,12 +494,12 @@ Shape everywhere: `{code, message, retryable, details?}`. "Retry" = may the same
 | Code | Retry | Meaning |
 |---|---|---|
 | `E_SCHEMA` | no | args fail the schema or raw-args check (03 §2.4) |
-| `E_NOT_ALLOWED` | no | role/type matrix, disallowed model, projectd card for `decision_close` |
+| `E_NOT_ALLOWED` | no | role/type matrix, disallowed model |
 | `E_STALE_RUN` | no | wrong `run_gen` or after an accepted terminal tool (01 §3.4) |
 | `E_TERMINAL_BATCH` | no | prefix of the package's hook block reason for a sibling of a terminal tool, or for any call after an accepted terminal tool; projectd sees it only as `run_label{terminal_reject}` (D21, D81) |
 | `E_FETCH_TO_SHELL` | no | prefix of the package's hook block reason for a `bash` command that pipes fetched text into a shell; projectd sees it only as `run_label{fetch_to_shell}` (03 §2.2, D74) |
 | `E_PROTECTED_PATH` | no | prefix of the package's best-effort path guard block reason: `read`/`edit`/`write` of the state dir or `~/.pi`, or `bash` text naming `pp`, `op.sock` or the state dir (03 §2.2, D91) |
-| `E_NOT_DELIVERED` / `E_NEEDS_REPLY` | no | ack outside this dispatch / an `origin=operator` id listed by a tool other than `reply` or `decision_request` (01 §4, D17) |
+| `E_NOT_DELIVERED` / `E_NEEDS_REPLY` | no | ack outside this dispatch / an `origin=operator` id listed by a tool other than `reply` (01 §4, D17, D287) |
 | `E_UNSETTLED` | no | an operator request is open with no live thread and no open card, or a `reply(kind=outcome)` left an item unmarked or a `not_done` item with nothing following it up; the message quotes the request and lists the ways to settle it (01 §4, D273) |
 | `E_NO_OBLIGATION` / `E_NO_TICKET` | no | `report(waiting)` without obligation / bad `ticket_id` (01 §1.4-1.5) |
 | `E_STATE` | no | transition not allowed in the current state (D11, T28, terminal) |
@@ -754,7 +749,7 @@ model needs (D7), and an `env` with `PP_TEST_FAUX_DIR`, `PP_TEST_EXTENSIONS=pp-f
 | P-ID | Resolution | Where |
 |---|---|---|
 | P52 | Resolved: agent-channel and operator-socket framing, frame types, handshake, versioning (major in `v`, additive minors, `caps`), error shape; envelope fields are 02's `events` (origin enum, trust, dedupe) | §2, §3 |
-| P53 | Resolved: 23 role tools (22 after the D47 cuts, plus `web_fetch`, D58) with schemas, results, errors, roles, terminal flag, identity fields, transaction | §1 |
+| P53 | Resolved: 23 role tools (22 after the D47 cuts, plus `web_fetch`, D58; 21 after D287) with schemas, results, errors, roles, terminal flag, identity fields, transaction | §1 |
 | P55 | Resolved: 22 commands with flags, exit codes, human/`--json` output; chat view (pinned input line, long-poll); attach to a terminal thread refused; behaviour when projectd is down (start on demand, `--no-start`, read-only fallback) | §5 |
 | P56 | Resolved: TOML, file locations, precedence, validation, defaults table, `pp config show --defaults` | §6 |
 | P57 | Resolved: error catalogue with retryability; JSON logs with correlation ids; `pp logs`; crash ring | §7.1, §7.2 |
