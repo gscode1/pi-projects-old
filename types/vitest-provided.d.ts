@@ -6,6 +6,8 @@ declare module "vitest" {
     projectdBin: string;
     /** The test-build `pp`, beside `projectdBin`. */
     ppBin: string;
+    /** The test-build operator extension (`pi-operator.js`, D129), beside `ppBin`. */
+    piOperatorEntry: string;
     /** The test-build pi package (`index.js`), for `-e` in T2 children. */
     piPackageEntry: string;
   }

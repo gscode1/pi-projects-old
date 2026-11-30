@@ -99,7 +99,7 @@ describe("exit codes (04 §5)", () => {
     expect(human.out).toEqual([]);
   });
 
-  it("pp chat finds pi on PATH (the launcher itself is M6-3)", async () => {
+  it("pp chat finds pi on PATH, then needs the operator extension beside pp (the launcher is chat.test.ts)", async () => {
     const dir = tempDir();
     const { env, root } = registered(dir);
     const bin = join(dir, "bin");
@@ -108,8 +108,9 @@ describe("exit codes (04 §5)", () => {
     writeFileSync(pi, "#!/bin/sh\n");
     chmodSync(pi, 0o755);
     const r = await pp(["chat"], { ...env, PATH: bin }, root);
-    expect(r.code).toBe(2);
-    expect(r.err[0]).toContain("not available yet");
+    // T1 runs `pp` from source, where no `pi-operator.js` sits beside it: a one-line internal error, never a pi run.
+    expect(r.code).toBe(1);
+    expect(r.err[0]).toContain("operator extension not found");
     // A non-executable `pi` does not count.
     chmodSync(pi, 0o644);
     expect((await pp(["chat"], { ...env, PATH: bin }, root)).code).toBe(4);

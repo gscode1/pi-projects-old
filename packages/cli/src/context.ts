@@ -14,6 +14,8 @@ export interface Ctx {
   color: boolean;
   project?: string;
   socket?: string;
+  /** `hello.client` when it is not `pp/<version>` (the pi extension says `pp-pi/<version>`, D129). */
+  client?: string;
   /** stdout. In `--json` mode only the final object goes here. */
   out(text: string): void;
   /** stderr: human-mode errors and unfiltered diagnostics. Warnings go through `warn`. */

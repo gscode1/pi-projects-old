@@ -5,11 +5,14 @@
   "type": "module",
   "exports": {
     ".": "./src/index.ts",
-    "./client": "./src/client/index.ts"
+    "./client": "./src/client/index.ts",
+    "./operator": "./src/operator/extension.ts"
   },
   "dependencies": {
-    "@pp/protocol": "workspace:*",
-    "@pp/projectd": "workspace:*"
+    "@earendil-works/pi-coding-agent": "1.7.0",
+    "@earendil-works/pi-tui": "1.7.0",
+    "@pp/projectd": "workspace:*",
+    "@pp/protocol": "workspace:*"
   },
   "devDependencies": {
     "@pp/faux": "workspace:*",

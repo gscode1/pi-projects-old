@@ -5,7 +5,8 @@
   "type": "module",
   "exports": {
     ".": "./src/index.ts",
-    "./testing": "./src/testing/index.ts"
+    "./testing": "./src/testing/index.ts",
+    "./test/opsock-harness": "./test/opsock-harness.ts"
   },
   "dependencies": {
     "@earendil-works/pi-ai": "1.7.0",

@@ -11,7 +11,7 @@ import type * as NodePty from "node-pty";
 const require = createRequire(import.meta.url);
 
 /** pnpm unpacks the prebuilt `spawn-helper` without its exec bit on some installs; `posix_spawnp` then fails. */
-function ensureHelperExecutable(): void {
+export function ensureHelperExecutable(): void {
   const root = dirname(require.resolve("node-pty/package.json"));
   for (const dir of [`${process.platform}-${process.arch}`]) {
     const helper = join(root, "prebuilds", dir, "spawn-helper");
