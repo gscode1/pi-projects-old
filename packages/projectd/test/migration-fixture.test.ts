@@ -38,7 +38,8 @@ function tables(db: Database.Database): string[] {
 
 function dump(db: Database.Database, only?: ReadonlyMap<string, string[]>): Map<string, Row[]> {
   const out = new Map<string, Row[]>();
-  for (const t of tables(db)) {
+  // With `only`, the v1 tables alone: a later migration may add tables (0005 requests), never touch v1 rows.
+  for (const t of only === undefined ? tables(db) : tables(db).filter((x) => only.has(x))) {
     const cols = only?.get(t);
     out.set(t, db.prepare(`SELECT ${cols?.join(", ") ?? "*"} FROM ${t} ORDER BY rowid`).all() as Row[]);
   }
