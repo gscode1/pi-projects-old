@@ -146,7 +146,9 @@ cap; no progress heuristic exists (D1).
   `thread_send(thread_id, text, ticket_id?)` (P45). A `ticket_id` that is not an open ticket of that thread →
   `E_NO_TICKET`, unless it matches a ticket escalated to a still-open projectd card (T20).
 - A `wake_me` whose target matches an open timer of the same owner re-arms that timer (new `fire_at`, same
-  `timer_id`, the backoff floor still applies) and returns `replaced: true` (D76).
+  `timer_id`, the backoff floor still applies) and returns `replaced: true` (D76). The floor for a thread's `wake_me` is
+  `waits.wake_backoff[n]`, with `n` its wakes so far (last step once past the end); `floored` says `in` was raised to it. The
+  coordinator has no floor (D216).
 - **Tickets and cards (D65).** To ask the operator about a ticket the coordinator uses `decision_request` with
   `ticket_id` (or names the thread: the card then links every open ticket of that thread, `tickets.decision_id`).
   While a linked card is open, T18 does not fire. T19 marks the linked tickets `satisfied` with the answer (one
@@ -590,7 +592,7 @@ nudges are redeliveries of existing events (02 §1.1), not kinds. `trigger` (v1.
 | P43 | §5 persisted operator posts (DB-only CLI, push outbox with retry); §5.1 table; documented gaps (G3 rewording goes into prd rev 3) |
 | P44 | Deferred with presence (D2): one 5 min digest window; no present/away band in v1 |
 | P45 | Coordinator `wake_me` = `origin=timer` event, run ends with `no_reply_needed`; `thread_send(…, ticket_id?)` §1.5 |
-| P46 | Backoff floors `in` (5, 10, 20, 40 min per thread, Fable FB15), 4th consecutive wake → T16; no target-state detection (D1) |
+| P46 | Backoff floors `in` (5, 10, 20, 40 min per thread, Fable FB15), 4th consecutive wake → T16; no target-state detection (D1). Counter, reset and T16 hint: D216; gap: D217 |
 | P47 | §7 |
 | P48 | §6 gap detection by wall vs monotonic delta |
 | P49 | §6 clock table, persisted active time, coalescing |

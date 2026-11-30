@@ -621,7 +621,7 @@ export async function main(argv: readonly string[], env: Env): Promise<number> {
           txns,
           clock,
           ids,
-          push: () => config.boolean("channels.ntfy.enabled"),
+          config,
           onReady: () => threads?.kick(),
           onCoordinatorEvent: () => coordinator?.kick(),
         });
