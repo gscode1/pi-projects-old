@@ -58,3 +58,49 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm test:fs
+
+  # M9-4 (04 §8.6, D245): the tarballs are packed once, then installed on a fresh runner with no repo node_modules.
+  # Nothing is published; the artefact lives only for the run.
+  pack:
+    name: pack tarballs
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v4.4.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: "22"
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm build:release
+      - run: node scripts/pack.mjs "$RUNNER_TEMP/tarballs"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: tarballs
+          path: ${{ runner.temp }}/tarballs/*.tgz
+          retention-days: 1
+
+  install-smoke:
+    name: clean install smoke (${{ matrix.os }})
+    needs: pack
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    steps:
+      # Only the smoke script is taken from the repo; it uses Node built-ins, so no `pnpm install` runs here.
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          sparse-checkout: scripts/smoke-install.mjs
+          sparse-checkout-cone-mode: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: "22"
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: tarballs
+          path: ${{ runner.temp }}/tarballs
+      - run: node scripts/smoke-install.mjs --release "$RUNNER_TEMP/tarballs/pi-projects-release.tgz" --test "$RUNNER_TEMP/tarballs/pi-projects-test.tgz"
