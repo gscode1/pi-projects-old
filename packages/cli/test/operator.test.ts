@@ -7,8 +7,16 @@ import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-a
 import { cursorFilePath, OperatorClient, pullFromCursor, readCursor } from "@pp/cli/client";
 import { buildArgv, coreMethods, defineMethod } from "@pp/projectd";
 import { opsockFixture, type OpsockFixture } from "@pp/projectd/test/opsock-harness";
-import { DecisionAnswerParams, DecisionsListParams, PpError } from "@pp/protocol";
-import type { DecisionAnswerResult, DecisionView } from "@pp/protocol";
+import {
+  AttachOpenParams,
+  DecisionAnswerParams,
+  DecisionsListParams,
+  PpError,
+  StatusParams,
+  ThreadsListParams,
+} from "@pp/protocol";
+import type { DecisionAnswerResult, DecisionView, ThreadView } from "@pp/protocol";
+import Type from "typebox";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { CliError, EXIT } from "../src/args.ts";
 import { createOperator, type OperatorDeps } from "../src/operator/extension.ts";
@@ -22,6 +30,8 @@ interface Entry {
 
 /** Records what the extension registers and uses. Any member outside `ALLOWED` is a breach of the D129 invariant. */
 const ALLOWED = new Set(["registerCommand", "registerFlag", "getFlag", "on", "registerEntryRenderer", "appendEntry"]);
+
+const UI_ALLOWED = new Set(["setStatus", "notify", "select", "setWidget"]);
 
 class FakePi {
   commands = new Map<string, (args: string, ctx: ExtensionContext) => Promise<void>>();
@@ -67,6 +77,46 @@ class FakePi {
   }
 }
 
+/** What the extension asks of `ctx.ui` (D271, D272): anything outside `allowed` is a breach of the invariant. */
+class FakeUi {
+  used = new Set<string>();
+  widgets: Record<string, string[] | undefined> = {};
+  footers = 0;
+  footer: ((tui: unknown, theme: unknown, data: unknown) => { render(w: number): string[] }) | undefined;
+  selected: { title: string; options: string[] }[] = [];
+  /** What the next `select` returns: an option text, or a predicate over the options. */
+  pick: (options: string[]) => string | undefined = () => undefined;
+  api: ExtensionContext["ui"];
+  constructor(status: Record<string, string | undefined>) {
+    const target: Record<string, unknown> = {
+      setStatus: (k: string, t: string | undefined) => (status[k] = t),
+      notify: () => undefined,
+      select: (title: string, options: string[]) => {
+        this.selected.push({ title, options });
+        return Promise.resolve(this.pick(options));
+      },
+      setWidget: (k: string, c: string[] | undefined) => (this.widgets[k] = c),
+      setFooter: (f: FakeUi["footer"]) => {
+        this.footers++;
+        this.footer = f;
+      },
+    };
+    this.api = new Proxy(target, {
+      get: (t, prop) => {
+        this.used.add(String(prop));
+        return t[String(prop)];
+      },
+    }) as unknown as ExtensionContext["ui"];
+  }
+  /** The footer as pi would draw it (theme tokens pass through), or undefined while pi's own footer is in place. */
+  footerText(): string | undefined {
+    const theme = { fg: (_c: string, t: string) => t };
+    return this.footer?.({ requestRender: () => undefined }, theme, {})
+      .render(200)
+      .join("\n");
+  }
+}
+
 interface Rig {
   pi: FakePi;
   status: Record<string, string | undefined>;
@@ -74,6 +124,7 @@ interface Rig {
   ctx: ExtensionContext;
   cursor: string;
   fixtures: Record<string, OpsockFixture>;
+  ui: FakeUi;
   pp(text: string): Promise<void>;
   decide(text: string): Promise<void>;
   input(text: string, o?: { source?: string; streamingBehavior?: string }): Promise<unknown>;
@@ -87,16 +138,17 @@ async function rig(
   o: {
     resolve?: OperatorDeps<{ id: string }>["resolveProject"];
     connect?: OperatorDeps<{ id: string }>["connect"];
+    /** `--pp-chat`. */
+    chat?: boolean;
   } = {},
 ): Promise<Rig> {
   const pi = new FakePi();
   const status: Record<string, string | undefined> = {};
   const clients: OperatorClient[] = [];
   const state = join(Object.values(projects)[0]?.dir ?? ".", "state");
-  const ctx = {
-    cwd: "/work/p1",
-    ui: { setStatus: (k: string, t: string | undefined) => (status[k] = t), notify: () => undefined },
-  } as unknown as ExtensionContext;
+  const ui = new FakeUi(status);
+  pi.flagValues["pp-chat"] = o.chat === true;
+  const ctx = { cwd: "/work/p1", ui: ui.api } as unknown as ExtensionContext;
   const deps: OperatorDeps<{ id: string }> = {
     resolveProject:
       o.resolve ??
@@ -129,6 +181,7 @@ async function rig(
     status,
     clients,
     ctx,
+    ui,
     cursor: cursorFilePath("p1", { XDG_STATE_HOME: state }),
     fixtures: projects,
     pp: (text) => command("pp")(text, ctx),
@@ -164,6 +217,11 @@ describe("operator extension: registration invariant (D129)", () => {
     expect([...r.pi.used].filter((m) => !ALLOWED.has(m))).toEqual([]);
     expect([...r.pi.used].filter((m) => /tool|sendMessage|sendUserMessage/i.test(m))).toEqual([]);
     expect(r.pi.renderers.sort()).toEqual(["pp-note", "pp-post", "pp-sent"]);
+    // No shortcut, no tool, no custom footer outside `pp chat` (D271, D272).
+    expect([...r.pi.used].filter((m) => /shortcut/i.test(m))).toEqual([]);
+    expect(r.ui.footers).toBe(0);
+    await r.pp("threads");
+    expect([...r.ui.used].filter((m) => !UI_ALLOWED.has(m))).toEqual([]);
   });
 });
 
@@ -416,7 +474,7 @@ describe("operator extension: chat mode (D129)", () => {
     const status: Record<string, string | undefined> = {};
     const ctx = {
       cwd: "/w",
-      ui: { setStatus: (k: string, t?: string) => (status[k] = t) },
+      ui: { setStatus: (k: string, t?: string) => (status[k] = t), setFooter: () => undefined },
     } as unknown as ExtensionContext;
     createOperator(pi.api, {
       resolveProject: () => ({ id: "p1" }),
@@ -455,6 +513,204 @@ describe("operator extension: children never load it (D129, 03 §3.3)", () => {
       expect(argv.flatMap((a, i) => (a === "-e" ? [argv[i + 1]] : []))).toEqual(["/dist/package/index.js"]);
       expect(argv.join(" ")).not.toContain("pi-operator");
     }
+  });
+});
+
+/** A socket whose `status`, `threads.list` and `attach.open` are scripted; `attach.input` and thread verbs are traps. */
+async function threadsFixture(init: { active: number; cards: number; model?: string }) {
+  const st = { ...init };
+  const live: ThreadView[] = [];
+  const calls: string[] = [];
+  const streams = new Map<string, { emit: (text: string) => void; end: (state: string) => void }>();
+  const methods = coreMethods();
+  const trap = (name: "attach.input" | "thread.cancel" | "thread.close" | "thread.restart") =>
+    methods.set(
+      name,
+      defineMethod({
+        gate: "none",
+        params: Type.Any(),
+        handle: () => {
+          calls.push(name);
+          return {};
+        },
+      }),
+    );
+  for (const n of ["attach.input", "thread.cancel", "thread.close", "thread.restart"] as const) trap(n);
+  methods.set(
+    "status",
+    defineMethod({
+      gate: "none",
+      params: StatusParams,
+      handle: () => ({
+        project_id: "p1",
+        mode: { coord_mode: "normal", capped: false, safe: false },
+        coordinator: "idle",
+        ...(st.model === undefined ? {} : { coordinator_model: st.model }),
+        threads: { running: st.active, done: 5, failed: 1 },
+        open_cards: st.cards,
+        unseen: 0,
+        cost_24h_usd: 0,
+        reserve_24h_usd: 0,
+        push_failing: false,
+        uncertain_ops: 0,
+        unkillable_runs: 0,
+      }),
+    }),
+  );
+  methods.set(
+    "threads.list",
+    defineMethod({ gate: "none", params: ThreadsListParams, handle: () => ({ threads: live }) }),
+  );
+  methods.set(
+    "attach.open",
+    defineMethod({
+      gate: "none",
+      params: AttachOpenParams,
+      handle: (ctx, p) => {
+        calls.push(`attach.open ${p.thread_id}`);
+        ctx.emit("attach.state", { thread_id: p.thread_id, state: "running" });
+        return new Promise((resolve) => {
+          streams.set(p.thread_id, {
+            emit: (text) => ctx.emit("attach.output", { text }),
+            end: (state) => resolve({ state }),
+          });
+          ctx.signal.addEventListener("abort", () => resolve({ state: "running" }), { once: true });
+        });
+      },
+    }),
+  );
+  const f = await opsockFixture({ methods });
+  const thread = (n: number, title: string): ThreadView => ({
+    thread_id: `t${n}`,
+    seq: n,
+    title,
+    type: "code",
+    state: "running",
+    state_since: 1,
+    active_ms: 0,
+    deadline_ms: 1,
+    restarts_used: 0,
+    extensions: 0,
+    cap_raises: 0,
+    cost_usd: 0,
+    created_at: 1,
+  });
+  return { f, st, live, calls, streams, thread };
+}
+const settle = () => new Promise((r) => setTimeout(r, 150));
+
+describe("operator extension: footer counts and /pp threads (D271)", () => {
+  it("the footer shows active threads and cards, drops zero parts, and clears when idle and off", async () => {
+    const t = await threadsFixture({ active: 0, cards: 0 });
+    const r = await rig({ p1: t.f });
+    await r.pp("on");
+    await settle();
+    expect(r.status["pp"]).toBe("pp chat: p1");
+    t.st.active = 2;
+    await r.pp("");
+    await settle();
+    expect(r.status["pp"]).toBe("pp chat: p1 · 2 active");
+    t.st.cards = 1;
+    await r.pp("");
+    await settle();
+    expect(r.status["pp"]).toBe("pp chat: p1 · 2 active · 1 needs you");
+    await r.pp("off");
+    await r.pp("");
+    await settle();
+    expect(r.status["pp"]).toBe("pp: 2 active · 1 needs you");
+    t.st.active = 0;
+    t.st.cards = 0;
+    await r.pp("");
+    await settle();
+    expect(r.status["pp"]).toBeUndefined();
+  });
+
+  it("/pp threads lists live threads, a pick shows the last 8 lines in a widget, and it never writes", async () => {
+    const t = await threadsFixture({ active: 2, cards: 0 });
+    t.live.push(t.thread(1, "fix the parser"), t.thread(2, "write docs"));
+    const r = await rig({ p1: t.f });
+    r.ui.pick = (o) => o.find((x) => x.startsWith("t1"));
+    await r.pp("threads");
+    expect(r.ui.selected).toEqual([
+      { title: "Threads", options: ["t1 · running · fix the parser", "t2 · running · write docs"] },
+    ]);
+    await settle();
+    t.streams.get("t1")?.emit(Array.from({ length: 12 }, (_, i) => `line ${i}\n`).join(""));
+    await settle();
+    const w = r.ui.widgets["pp-watch"] ?? [];
+    expect(w[0]).toBe("watching t1 · running · fix the parser");
+    expect(w.slice(1)).toEqual(Array.from({ length: 8 }, (_, i) => `line ${i + 4}`));
+    expect(r.pi.entries.filter((e) => e.customType !== ENTRY.note)).toEqual([]);
+
+    // Switch: the first watch is replaced, and "Stop watching" is the first row while watching.
+    r.ui.pick = (o) => o.find((x) => x.startsWith("t2"));
+    await r.pp("threads");
+    expect(r.ui.selected[1]?.options[0]).toBe("Stop watching");
+    await settle();
+    expect(r.ui.widgets["pp-watch"]?.[0]).toBe("watching t2 · running · write docs");
+
+    // Thread end: the widget is cleared and one note says so.
+    t.streams.get("t2")?.end("done");
+    await settle();
+    expect(r.ui.widgets["pp-watch"]).toBeUndefined();
+    expect(r.pi.notes()).toEqual(["info: t2 done: watch ended"]);
+    expect(t.calls.filter((c) => !c.startsWith("attach.open"))).toEqual([]);
+  });
+
+  it("Stop watching clears the widget; shutdown closes the watch connection", async () => {
+    const t = await threadsFixture({ active: 1, cards: 0 });
+    t.live.push(t.thread(1, "a"));
+    const r = await rig({ p1: t.f });
+    r.ui.pick = (o) => o.find((x) => x.startsWith("t1"));
+    await r.pp("threads");
+    await settle();
+    expect(r.ui.widgets["pp-watch"]).toBeDefined();
+    r.ui.pick = (o) => o.find((x) => x === "Stop watching");
+    await r.pp("threads");
+    expect(r.ui.widgets["pp-watch"]).toBeUndefined();
+
+    r.ui.pick = (o) => o.find((x) => x.startsWith("t1"));
+    await r.pp("threads");
+    await settle();
+    const watching = r.clients.length;
+    expect(watching).toBe(3); // the session's connection, and one per watch
+    r.shutdown();
+    await settle();
+    expect(r.ui.widgets["pp-watch"]).toBeUndefined();
+    await Promise.all(r.clients.slice(1).map((c) => c.closed));
+  });
+
+  it("says so when no thread is live", async () => {
+    const t = await threadsFixture({ active: 0, cards: 0 });
+    const r = await rig({ p1: t.f });
+    await r.pp("threads");
+    expect(r.pi.notes()).toEqual(["info: no live threads"]);
+    expect(r.ui.selected).toEqual([]);
+  });
+});
+
+describe("operator extension: the pp chat footer (D272)", () => {
+  it("--pp-chat replaces pi's footer with project, coordinator model and counts", async () => {
+    const t = await threadsFixture({ active: 2, cards: 1, model: "anthropic/claude-x" });
+    const r = await rig({ p1: t.f }, { chat: true });
+    expect(r.ui.footers).toBe(1);
+    expect(r.ui.footerText()).toBe(" p1");
+    await settle();
+    expect(r.ui.footerText()).toBe(" p1 · coordinator anthropic/claude-x · 2 active · 1 needs you");
+    t.st.active = 0;
+    t.st.cards = 0;
+    await r.pp("");
+    await settle();
+    expect(r.ui.footerText()).toBe(" p1 · coordinator anthropic/claude-x");
+  });
+
+  it("/pp on in a normal pi leaves pi's footer alone", async () => {
+    const t = await threadsFixture({ active: 1, cards: 0, model: "m/x" });
+    const r = await rig({ p1: t.f });
+    await r.pp("on");
+    await settle();
+    expect(r.ui.footers).toBe(0);
+    expect(r.ui.used.has("setFooter")).toBe(false);
   });
 });
 
