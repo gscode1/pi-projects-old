@@ -595,7 +595,11 @@ model per usage row (R-E5) without a new column (each child has one model).
   package, pi and prompt versions; a change is audited and shown in the next catch-up summary. Children are never
   re-adopted (D29): threads resume with `--session` on the new pi; the coordinator rotates (D16). A pi pin change MUST
   be released only after S9 resume passes with sessions written by the previous pin; this runs as a CI job on every
-  pin change (Fable FB28), not only as a release rule.
+  pin change (Fable FB28), not only as a release rule. Test, order and bump procedure: D257-D260. The `install-smoke` job
+  runs the upgrade (`npm i -g` of the next version over a running install, then `pp daemon restart`) on both OSes;
+  `packages/projectd/test/migration-fixture.test.ts` migrates the checked-in v1 fixture DB to head in `pnpm check`, so
+  every new migration must keep that file migrating. Run `pp daemon restart` right after the install: children started
+  by the old projectd load the new package, and its `pkg_version` must match projectd's.
 - **Uninstall:** `pp watchdog uninstall --all`, `npm rm -g pi-projects`. State, worktrees and branches stay under
   `$XDG_DATA_HOME/pi-projects`; the README says how to delete them.
 

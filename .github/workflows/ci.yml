@@ -105,6 +105,27 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm test:fs
 
+  # S9 on a pin change (M9-5, D257, 04 §7.5, Fable FB28): a real pi at the current pin resumes the session files the previous
+  # pin wrote (checked-in fixtures under packages/projectd/test/fixtures/pi-sessions). Runs on every PR, so a pin bump
+  # cannot merge with a broken resume. `pnpm check` runs the same file inside T2; this job is the named required check.
+  pi-pin-resume:
+    name: pi pin resume S9 (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v4.4.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: "22"
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm test:pi-resume
+
   # M9-4 (04 §8.6, D245): the tarballs are packed once, then installed on a fresh runner with no repo node_modules.
   # Nothing is published; the artefact lives only for the run.
   pack:
@@ -150,4 +171,5 @@ jobs:
         with:
           name: tarballs
           path: ${{ runner.temp }}/tarballs
-      - run: node scripts/smoke-install.mjs --release "$RUNNER_TEMP/tarballs/pi-projects-release.tgz" --test "$RUNNER_TEMP/tarballs/pi-projects-test.tgz"
+      # --next: the upgrade proof (M9-5, D259), `npm i -g` of the next version over the running install.
+      - run: node scripts/smoke-install.mjs --release "$RUNNER_TEMP/tarballs/pi-projects-release.tgz" --test "$RUNNER_TEMP/tarballs/pi-projects-test.tgz" --next "$RUNNER_TEMP/tarballs/pi-projects-test-next.tgz"

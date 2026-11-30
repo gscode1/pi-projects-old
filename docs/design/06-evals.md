@@ -415,7 +415,7 @@ alternating order), so its planner and report code can be borrowed as patterns.
 | PR touching `projectd/prompts/**`, tool schemas, `limits` defaults, model map (`.github/workflows/eval-smoke.yml`, D177) | T3 smoke (8 scenarios × 2 repeats, ≤ $5, ≤ 15 min) vs the stored baseline `evals/baseline/pr-smoke.json`; posts a table to the PR with the MDE; skips with a notice when the secret is absent | Must-metrics block; others are not evidence (D57) |
 | PR labelled `eval:compare` | Full paired experiment (§5) on affected categories | Decision rule §5.3 |
 | Nightly | T3 full dev + the core T4 set (5, D56) on the default model; stores the baseline | Alert on Must miss or > 2σ drift |
-| pi pin change | S9 resume of sessions written by the previous pin (Fable FB28) | Required check |
+| pi pin change | S9 resume of sessions written by the previous pin (Fable FB28): CI job `pi-pin-resume`, `pnpm test:pi-resume` on every PR (M9-5, D257) | Required check |
 | Pre-release | Full dev + holdout, two model families, k per §5.2 | Release blocker |
 
 **Running T3 by hand (D131).** One command runs T3 scenarios on real models and records the results; it refuses to run
