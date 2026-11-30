@@ -59,6 +59,21 @@ const tick = (r: Rig) =>
     onOutbound: () => undefined,
   });
 
+describe("cost guard: no cap (D275)", () => {
+  it("never warns, never caps and never stops a thread, however much is spent", async () => {
+    const r = rig({ config: { cost: { project_token_cap: "none", thread_token_cap: "none" } } });
+    const a = await live(r, 1);
+    turn(a.b, 900_000_000_000, 900_000_000);
+    await r.settle();
+    turn(a.b, 900_000_000_000, 900_000_000);
+    await r.settle();
+    expect(mode(r).capped).toBe(0);
+    expect(posts(r)).toEqual([]);
+    expect(threadRow(r, a.tid).state).toBe("running");
+    expect(costLimits(r.s.config)).toMatchObject({ projectCapMicros: undefined, reserveTokens: undefined });
+  });
+});
+
 describe("cost guard: project cap in dollars", () => {
   const config = { cost: { project_cap: 1.5, thread_cap: 1.0 } };
 
