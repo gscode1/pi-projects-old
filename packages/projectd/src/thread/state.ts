@@ -58,11 +58,13 @@ const DEFAULT_COORDINATOR_EXPIRY_MS = parseDuration(String(CONFIG_KEYS["waits.co
 /**
  * `threads.wait_expires_at` for a `waiting_coordinator` entry: cleared, so the K3 dispatch that delivers the entry's
  * hint starts the 30 min (D108); while `capped` or under a project fault no digest is delivered, so it starts at
- * entry instead (D72).
+ * entry instead (D72). In `degraded` mode it is due at once (D22, D229).
  */
 function entryWaitExpiry(db: Db, now: number, t: Transition): number | null {
-  const p = db.prepare("SELECT capped, fault_class FROM project WHERE id = 1").get() as
-    { capped: number; fault_class: string | null } | undefined;
+  const p = db.prepare("SELECT capped, fault_class, coord_mode FROM project WHERE id = 1").get() as
+    { capped: number; fault_class: string | null; coord_mode: string } | undefined;
+  // `degraded` (D22): no coordinator can take the wait, so T18 makes the card on the next tick.
+  if (p?.coord_mode === "degraded") return now;
   if (p === undefined || (p.capped === 0 && p.fault_class === null)) return null;
   return now + (t.coordinatorExpiryMs ?? DEFAULT_COORDINATOR_EXPIRY_MS);
 }

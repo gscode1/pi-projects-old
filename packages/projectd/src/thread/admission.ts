@@ -60,6 +60,8 @@ export interface AdmitRequest {
   runId: string;
   agentDir: (runId: string) => string;
   bootId: number;
+  /** A project-fault probe (01 §2.3, D230): the next thread may start although a fault is set. */
+  probe?: boolean;
 }
 
 interface Candidate {
@@ -83,8 +85,9 @@ export function admitNext(db: Db, clock: Clock, req: AdmitRequest): AdmissionRes
     { root: string; vcs: "git" | "none"; capped: number; safe: number; fault_class: string | null } | undefined;
   if (project === undefined) return { blocked: "none" };
   if (project.safe !== 0) return { blocked: "safe" };
-  // 01 §2.3: no dispatch under a project fault (the coordinator probes; a thread waits for the clear).
-  if (project.fault_class !== null) return { blocked: "fault" };
+  // 01 §2.3: no dispatch under a project fault except the probe: the coordinator's, or one thread's when the
+  // coordinator has no event to probe with (D230).
+  if (project.fault_class !== null && req.probe !== true) return { blocked: "fault" };
   if (project.capped !== 0) return { blocked: "capped" };
   const slots = (
     db.prepare("SELECT count(*) AS n FROM thread_runs WHERE role = 'thread' AND run_state <> 'ended'").get() as {
