@@ -35,8 +35,13 @@ export interface ThreadOpts {
   capRaises?: number;
 }
 
-export function threadStore(o: { toml?: string; vcs?: "git" | "none" } = {}): ThreadStore {
-  const project = createTestProject(tempDir("pp-thread-"), o.toml === undefined ? {} : { toml: o.toml });
+export function threadStore(
+  o: { toml?: string; vcs?: "git" | "none"; config?: Record<string, unknown> } = {},
+): ThreadStore {
+  const project = createTestProject(tempDir("pp-thread-"), {
+    ...(o.toml === undefined ? {} : { toml: o.toml }),
+    ...(o.config === undefined ? {} : { config: o.config }),
+  });
   const clock = new FakeClock({ wallMs: Date.UTC(2026, 10, 29, 12) });
   let seed = 0;
   const ids = createIdGen(clock, () => ((seed = (seed * 9301 + 49297) % 233280), seed / 233280));

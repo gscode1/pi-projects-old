@@ -43,12 +43,16 @@ export interface Rig {
 export function rig(
   o: {
     toml?: string;
+    config?: Record<string, unknown>;
     handshake?: () => HandshakeResult | Promise<HandshakeResult>;
     runEnd?: RunEndPolicy;
     onBackend?: (b: FakeBackend) => void;
   } = {},
 ): Rig {
-  const s = threadStore(o.toml === undefined ? {} : { toml: o.toml });
+  const s = threadStore({
+    ...(o.toml === undefined ? {} : { toml: o.toml }),
+    ...(o.config === undefined ? {} : { config: o.config }),
+  });
   const host = new FakeChildHost(s.clock);
   const backends = new Map<string, FakeBackend>();
   const log = new Logger({ clock: s.clock, level: "warn", sinks: [], pid: 1, bootId: "b", component: "test" });

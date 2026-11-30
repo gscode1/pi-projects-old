@@ -160,12 +160,15 @@ function placement(
   return null;
 }
 
-/** 02 §7.1 cost guard, project part: rolling-window spend below the cap, in dollars and, where set, tokens. */
+/**
+ * 02 §7.1 cost guard, project part: rolling-window spend below the cap, in dollars and, where set, tokens. The
+ * operator reserve pool is outside the cap (01 §7), so only `normal` rows count.
+ */
 export function projectGuard(db: Db, now: number, l: AdmissionLimits): boolean {
   const u = db
     .prepare(
       `SELECT coalesce(sum(cost_micros), 0) AS micros, coalesce(sum(input_tokens + output_tokens), 0) AS tokens
-       FROM usage WHERE at > ?`,
+       FROM usage WHERE at > ? AND pool = 'normal'`,
     )
     .get(now - l.windowMs) as { micros: number; tokens: number };
   return u.micros < l.projectCapMicros && (l.projectTokenCap === undefined || u.tokens < l.projectTokenCap);
