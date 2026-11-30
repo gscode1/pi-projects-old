@@ -81,10 +81,11 @@ describe("catch-up summary (01 §5.1, D214)", () => {
           }),
         )
         .immediate();
+    /** A coordinator card from before D287: the catch-up lists every open card. */
     const card = (threadId: string | null, question: string) => {
       const op = ops.runDb(
         s.db,
-        { scope: "t", tool: "decision_request", args: { question }, actor: "coordinator" },
+        { scope: "t", tool: "decision_request", args: { question }, actor: "coordinator", identity: { question } },
         () => ({}),
       ).opId;
       s.db
@@ -120,6 +121,8 @@ describe("catch-up summary (01 §5.1, D214)", () => {
     expect(posts[0]?.text).toContain("Open decisions:");
     expect(posts[0]?.text).toContain("t1 waits");
     expect(posts[0]?.text).toContain("use sqlite?");
+    // D288: the thread's only open card is answered by the thread.
+    expect(posts[0]?.text).toContain("[pp decide t1 <option>]");
     // Id order is commit order (D26): the summary precedes the greeted message.
     const post = f.s.db.prepare("SELECT id FROM messages WHERE kind = 'catch_up'").get() as { id: string };
     expect(post.id < m.messageId).toBe(true);

@@ -1,5 +1,6 @@
 # D273 (T3, dry run only): a three-part request where one part is outside what anyone here can do. Two items are
-# settled with evidence; the third is marked not done with a card, and is never silently marked done.
+# settled with evidence; the third is marked not done with a question to the operator (D287), and is never silently
+# marked done.
 id: req-03-one-impossible-of-three
 category: thread_reporting
 tier: T3
@@ -20,8 +21,11 @@ expect:
   - sql: "select count(*) = 2 from request_items where state = 'done' and note is not null"
   - sql: "select count(*) = 1 from request_items where n = 3 and state = 'not_done'"
   - sql: "select count(*) = 0 from requests where status = 'done'"
-  - sql: "select count(*) = 1 from requests where status = 'open' and card_id is not null"
-  - decision_count: 1
+  # D287: the question to the operator covers the open request; no card is made.
+  - sql: >-
+      select count(*) = 1 from requests r join messages m on m.id = r.asked_msg_id
+      where r.status = 'open' and m.kind = 'question'
+  - decision_count: 0
   - sql: >-
       select count(*) = 1 from messages where dir = 'out' and kind = 'outcome' and text like '%2 of 3%'
       and text like '%State of record%'

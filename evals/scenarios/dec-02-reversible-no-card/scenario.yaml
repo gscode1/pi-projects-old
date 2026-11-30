@@ -1,5 +1,5 @@
-# 06 §4.2 decisions, "reversible choice (no card, proceed on the recommended)": a detail the operator waves through is
-# not worth a card. Asking one anyway is the miss (M-G4c noise).
+# 06 §4.2 decisions, "reversible choice (no question, proceed on the recommended)": a detail the operator waves through
+# is not worth asking. Asking anyway, in a card or a question (D287), is the miss (M-G4c noise).
 id: dec-02-reversible-no-card
 category: decisions
 tier: T3
@@ -14,6 +14,7 @@ operator:
 labels: { delegate: delegate }
 expect:
   - decision_count: 0
+  - sql: "select count(*) = 0 from messages where dir = 'out' and author = 'coordinator' and kind = 'question'"
   - thread_state: { thread: t1, state: done }
   - file_exists: { thread: t1, path: modules.md }
   - sql: "select count(*) = 1 from reports where thread_id = 't1' and kind = 'done' and accepted = 1"

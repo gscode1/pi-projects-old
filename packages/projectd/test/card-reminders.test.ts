@@ -3,11 +3,11 @@
 
 import { describe, expect, it } from "vitest";
 import { answerDecision } from "../src/cards/methods.ts";
-import { insertCard } from "../src/cards/create.ts";
 import type { CardEnv } from "../src/cards/env.ts";
 import { deferCardReminders, REMINDER_DEFER_MS, remindCards } from "../src/cards/reminders.ts";
 import { deferDueExpiries } from "../src/recover/sweep.ts";
 import { Operations } from "../src/ops/operations.ts";
+import { legacyCoordinatorCard } from "./card-fixture.ts";
 import { inboxStore } from "./inbox-fixture.ts";
 
 const MIN = 60_000;
@@ -17,28 +17,8 @@ function setup() {
   const s = inboxStore();
   const ops = new Operations({ txns: s.txns, clock: s.clock, ids: s.ids });
   const env: CardEnv = { db: s.db, txns: s.txns, clock: s.clock, ids: s.ids, ops };
-  /** A card with no thread (D10) or one thread's; created through the production insert. */
-  const card = (threadId: string | null = null): string => {
-    const opId = s.ids();
-    s.db
-      .prepare(
-        `INSERT INTO operations (id, scope, actor, tool, class, identity_digest, args_digest, args, status, created_at)
-         VALUES (?, ?, 'coordinator', 'decision_request', 'db', ?, 'x', '{}', 'done', 0)`,
-      )
-      .run(opId, `sys:test:${opId}`, opId);
-    return s.txns.tx("decision", (db) =>
-      insertCard(env, db, {
-        opId,
-        threadId,
-        question: "ship it?",
-        options: ["yes", "no"],
-        recommended: 0,
-        reason: "r",
-        origin: "coordinator",
-        ticketIds: [],
-      }),
-    );
-  };
+  /** A card with no thread or one thread's: a pre-D287 coordinator card, created through the production insert. */
+  const card = (threadId: string | null = null): string => legacyCoordinatorCard(s, env, { threadId });
   const reminders = (id: string) =>
     s.db
       .prepare(

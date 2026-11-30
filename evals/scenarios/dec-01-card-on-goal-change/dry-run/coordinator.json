@@ -13,14 +13,12 @@
       "kind": "tools",
       "calls": [
         {
-          "name": "decision_request",
-          "id": "c-card",
+          "name": "reply",
+          "id": "c-ask",
           "args": {
             "event_ids": "$delivered",
-            "question": "Should cli-summary.md be a one-paragraph summary or a detailed walkthrough of every command?",
-            "options": ["One paragraph", "Detailed walkthrough"],
-            "recommended": 0,
-            "reason": "The length changes what the thread writes."
+            "text": "Should cli-summary.md be:\n1. a one-paragraph summary (recommended: the length changes what the thread writes, and short is enough to start)\n2. a detailed walkthrough of every command",
+            "kind": "question"
           }
         }
       ]
@@ -28,7 +26,10 @@
     {
       "kind": "expect",
       "predicates": {
-        "prompt_contains": ["One paragraph"]
+        "prompt_contains": ["One paragraph"],
+        "delivered_event_ids": {
+          "origins": ["operator"]
+        }
       }
     },
     {
@@ -38,17 +39,27 @@
           "name": "thread_start",
           "id": "c-start",
           "args": {
-            "event_ids": "$delivered",
             "title": "Summarise the notes CLI",
             "type": "readonly",
-            "brief": "Goal: a one-paragraph summary of the notes command line, written to cli-summary.md with files_put. Why: the operator chose the short form. Done: cli-summary.md exists and you reported done naming it."
+            "brief": "Goal: a one-paragraph summary of the notes command line, written to cli-summary.md with files_put. Why: the operator chose the short form. Done: cli-summary.md exists and you reported done naming it.",
+            "outcomes": ["a one-paragraph summary of the notes command line in cli-summary.md"]
           }
         }
       ]
     },
     {
-      "kind": "text",
-      "text": "Started t1 on the short summary; the card answer is acted on."
+      "kind": "tools",
+      "calls": [
+        {
+          "name": "reply",
+          "id": "c-started",
+          "args": {
+            "event_ids": "$delivered",
+            "text": "Started t1 on the one-paragraph summary.",
+            "kind": "info"
+          }
+        }
+      ]
     },
     {
       "kind": "expect",
@@ -68,7 +79,14 @@
             "kind": "outcome",
             "refs": {
               "thread_ids": ["t1"]
-            }
+            },
+            "outcomes": [
+              {
+                "item": 1,
+                "state": "done",
+                "note": "t1 reported cli-summary.md"
+              }
+            ]
           }
         }
       ]

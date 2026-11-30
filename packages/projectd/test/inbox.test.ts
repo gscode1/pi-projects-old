@@ -113,7 +113,7 @@ describe("K3 selection (01 §2.1, D62)", () => {
     const s = inboxStore();
     const t = enqueueEvent(s.ctx, { kind: "timer", target: "coordinator", payload: {} });
     s.clock.advance(1);
-    const card = enqueueEvent(s.ctx, { kind: "card_event", target: "coordinator", payload: {} });
+    const card = enqueueEvent(s.ctx, { kind: "decision_answer", target: "coordinator", payload: {} });
     enqueueEvent(s.ctx, { kind: "hint", target: "coordinator", payload: {} });
     expect(selectCoordinatorEvents(s.ctx)).toEqual([card]);
     const msgs = Array.from({ length: COALESCE_MAX + 3 }, (_, i) => send(s, i).eventId);

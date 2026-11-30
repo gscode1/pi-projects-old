@@ -1,9 +1,11 @@
-// `pp decide` (04 §5, 01 §1.5): no arguments lists the open cards; `<card> <option>` answers one over `decision.answer`.
+// `pp decide` (04 §5, 01 §1.5): no arguments lists the open cards; `[<card>] <option>` answers one over
+// `decision.answer`. The card is a thread (`t3`), an id or an id prefix; with none named, the sole open card (D288).
 // Headless by construction (`ssh host pp decide …` has no tty): it never prompts, pages or reads stdin. Losing the
-// race against a `decision_close` or another `pp decide` is not an error of the call but is exit 5 with the note.
+// race against another `pp decide` (or a coordinator's late ticket answer, T20) is not an error of the call but is
+// exit 5 with the note.
 
 import type { DecisionView } from "@pp/protocol";
-import { decide as answer } from "@pp/cli/client";
+import { decide as answer, namesCard } from "@pp/cli/client";
 import { EXIT, lastValue, parseFlags, usage } from "../args.ts";
 import type { Ctx, Result } from "../context.ts";
 import { withClient } from "../session.ts";
@@ -18,9 +20,9 @@ function cardLines(c: DecisionView): string[] {
 async function run(ctx: Ctx, argv: readonly string[]): Promise<Result> {
   const p = parseFlags(argv, { value: ["--text"] });
   const text = lastValue(p, "--text");
-  const [card, ...rest] = p.positionals;
-  if (card === undefined) {
-    if (text !== undefined) throw usage("pp decide --text needs a card and an option");
+  const [first, ...rest] = p.positionals;
+  if (first === undefined) {
+    if (text !== undefined) throw usage("pp decide --text needs an option");
     return withClient(ctx, async (client) => {
       const { decisions } = await client.call("decisions.list", { status: "open" });
       return {
@@ -29,9 +31,10 @@ async function run(ctx: Ctx, argv: readonly string[]): Promise<Result> {
       };
     });
   }
-  const option = rest.join(" ").trim();
-  if (option === "") throw usage("pp decide <card> <option> [--text <t>]");
   return withClient(ctx, async (client) => {
+    const card = (await namesCard(client, first)) ? first : undefined;
+    const option = (card === undefined ? p.positionals : rest).join(" ").trim();
+    if (option === "") throw usage("pp decide [<card>] <option> [--text <t>]: the option is missing");
     const res = await answer(client, card, option, text);
     return { data: res, lines: [res.note], ...(res.status === "resolved" ? {} : { exit: EXIT.rejected }) };
   });
@@ -40,6 +43,6 @@ async function run(ctx: Ctx, argv: readonly string[]): Promise<Result> {
 export const decide: Command = {
   name: "decide",
   summary: "list open cards, or answer one",
-  usage: ["decide [<card> <option>] [--text <t>]"],
+  usage: ["decide [[<card>] <option>] [--text <t>]"],
   run,
 };

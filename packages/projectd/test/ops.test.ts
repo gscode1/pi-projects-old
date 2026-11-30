@@ -71,10 +71,10 @@ describe("DB operations: replay, conflict, rollback (02 §2, D28)", () => {
     let runs = 0;
     const exec = () => ({ n: ++runs });
     const first = s.txns.tx("reply", (db) =>
-      s.ops.runDb(db, call("decision_request", { question: "Q?", options: ["a", "b"] }), exec),
+      s.ops.runDb(db, call("ask_coordinator", { question: "Q?", options: ["a", "b"] }), exec),
     );
     const again = s.txns.tx("reply", (db) =>
-      s.ops.runDb(db, call("decision_request", { options: ["a", "b"], question: " Q? " }), exec),
+      s.ops.runDb(db, call("ask_coordinator", { options: ["a", "b"], question: " Q? " }), exec),
     );
     expect(first).toMatchObject({ replayed: false, result: { n: 1 } });
     expect(again).toEqual({ opId: first.opId, result: { n: 1 }, replayed: true });
@@ -86,8 +86,8 @@ describe("DB operations: replay, conflict, rollback (02 §2, D28)", () => {
     const s = setup();
     let runs = 0;
     const exec = () => ({ decision_id: `D${++runs}` });
-    const first = s.ops.runDb(s.db, call("decision_request", { question: "Q?", options: ["a", "b"] }), exec);
-    const e = caught(() => s.ops.runDb(s.db, call("decision_request", { question: "Q?", options: ["a", "c"] }), exec));
+    const first = s.ops.runDb(s.db, call("ask_coordinator", { question: "Q?", options: ["a", "b"] }), exec);
+    const e = caught(() => s.ops.runDb(s.db, call("ask_coordinator", { question: "Q?", options: ["a", "c"] }), exec));
     expect(e.code).toBe("E_CONFLICT");
     expect(e.details).toEqual({
       op_id: first.opId,
@@ -97,7 +97,7 @@ describe("DB operations: replay, conflict, rollback (02 §2, D28)", () => {
     expect(runs).toBe(1);
     // Another scope is another operation (02 §2: the scope is part of the key).
     expect(
-      s.ops.runDb(s.db, call("decision_request", { question: "Q?", options: ["a", "c"] }, "S2"), exec).replayed,
+      s.ops.runDb(s.db, call("ask_coordinator", { question: "Q?", options: ["a", "c"] }, "S2"), exec).replayed,
     ).toBe(false);
   });
 

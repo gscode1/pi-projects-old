@@ -67,3 +67,30 @@ export function expireWaits(env: CardEnv): void {
     env.txns.tx("decision", (db) => fireWaitExpiry(env, db, threadId));
   }
 }
+
+/**
+ * D287: the coordinator asked the operator about a waiting thread's question in chat (`reply(kind=question)` naming
+ * the thread). The thread's wait expiry restarts at now + `waits.coordinator_expiry` (never earlier than it was), so
+ * the T18 card does not follow the chat question within minutes. Once per open ticket: a question that names no
+ * ticket not already asked about changes nothing, so the card still comes if the operator never answers. Transaction
+ * body; returns the threads whose expiry moved.
+ */
+export function restartAskedWaits(
+  db: Db,
+  a: { threadIds: readonly string[]; messageId: string; now: number; expiryMs: number },
+): string[] {
+  const moved: string[] = [];
+  for (const threadId of new Set(a.threadIds)) {
+    if (getThread(db, threadId)?.state !== "waiting_coordinator") continue;
+    const asked = db
+      .prepare("UPDATE tickets SET asked_msg_id = ? WHERE thread_id = ? AND status = 'open' AND asked_msg_id IS NULL")
+      .run(a.messageId, threadId).changes;
+    if (asked === 0) continue;
+    db.prepare("UPDATE threads SET wait_expires_at = max(coalesce(wait_expires_at, 0), ?) WHERE id = ?").run(
+      a.now + a.expiryMs,
+      threadId,
+    );
+    moved.push(threadId);
+  }
+  return moved;
+}

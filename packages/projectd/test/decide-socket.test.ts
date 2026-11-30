@@ -4,10 +4,10 @@
 
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
-import { decide, resolveCard, resolveOption } from "@pp/cli/client";
+import { decide, namesCard, resolveCard, resolveOption, soleCard } from "@pp/cli/client";
 import { PpError } from "@pp/protocol";
 import { describe, expect, it, onTestFinished } from "vitest";
-import { createProjectdCard, insertCard } from "../src/cards/create.ts";
+import { createProjectdCard } from "../src/cards/create.ts";
 import type { CardEnv } from "../src/cards/env.ts";
 import { addCardMethods } from "../src/cards/methods.ts";
 import { coreMethods, OperatorSocket } from "../src/opsock/index.ts";
@@ -15,6 +15,7 @@ import { Operations } from "../src/ops/operations.ts";
 import { systemProcessTable } from "../src/os/proc.ts";
 import { NO_CHILDREN } from "./opsock-harness.ts";
 import { OperatorClient } from "@pp/cli/client";
+import { legacyCoordinatorCard } from "./card-fixture.ts";
 import { inboxStore } from "./inbox-fixture.ts";
 
 async function rig() {
@@ -36,27 +37,7 @@ async function rig() {
   onTestFinished(() => sock.close());
   const client = await OperatorClient.connect({ socketPath, client: "pp/test" });
   onTestFinished(() => client.close());
-  const card = (question = "ship it?"): string => {
-    const opId = s.ids();
-    s.db
-      .prepare(
-        `INSERT INTO operations (id, scope, actor, tool, class, identity_digest, args_digest, args, status, created_at)
-         VALUES (?, ?, 'coordinator', 'decision_request', 'db', ?, 'x', '{}', 'done', 0)`,
-      )
-      .run(opId, `sys:test:${opId}`, opId);
-    return s.txns.tx("decision", (db) =>
-      insertCard(env, db, {
-        opId,
-        threadId: null,
-        question,
-        options: ["sqlite", "postgres"],
-        recommended: 0,
-        reason: "r",
-        origin: "coordinator",
-        ticketIds: [],
-      }),
-    );
-  };
+  const card = (question = "ship it?"): string => legacyCoordinatorCard(s, env, { question });
   return { s, env, client, card };
 }
 
@@ -71,6 +52,13 @@ describe("resolving what the operator typed", () => {
     { decision_id: "01JAAAAAAAAAAAAAAAAAAAAAAA", options: ["sqlite", "postgres", "Postgres replica"] },
     { decision_id: "01JABBBBBBBBBBBBBBBBBBBBBB", options: ["yes", "no"] },
   ];
+
+  it("the sole card, or a refusal listing the open ones", () => {
+    const view = cards as unknown as Parameters<typeof soleCard>[0];
+    expect(() => soleCard([])).toThrow(expect.objectContaining({ code: "E_NOT_FOUND" }));
+    expect(soleCard(view.slice(0, 1)).decision_id).toBe("01JAAAAAAAAAAAAAAAAAAAAAAA");
+    expect(() => soleCard(view)).toThrow(/2 open cards/);
+  });
 
   it("a card by full id or unique prefix, any case", () => {
     const view = cards as unknown as Parameters<typeof resolveCard>[0];
@@ -104,11 +92,11 @@ describe("decide over the operator socket", () => {
     expect(x.s.db.prepare("SELECT answer FROM decisions WHERE id = ?").get(id)).toEqual({ answer: 1 });
   });
 
-  it("a card without a thread: the answer is one card event for the coordinator and nothing else wakes", async () => {
+  it("a pre-D287 card without a thread: the answer is one event for the coordinator, nothing else wakes", async () => {
     const x = await rig();
     const id = x.card();
     await decide(x.client, id, "0", "and keep it simple");
-    const evs = x.s.db.prepare("SELECT target, kind, payload FROM events WHERE kind = 'card_event'").all() as {
+    const evs = x.s.db.prepare("SELECT target, kind, payload FROM events WHERE kind = 'decision_answer'").all() as {
       target: string;
       kind: string;
       payload: string;
@@ -138,6 +126,53 @@ describe("decide over the operator socket", () => {
     const ev = x.s.db.prepare("SELECT payload FROM events WHERE kind = 'decision_answer'").get() as { payload: string };
     expect(JSON.parse(ev.payload)).toMatchObject({ option: 1, text: "focus on the parser only" });
     expect(x.s.db.prepare("SELECT state FROM threads WHERE id = ?").get(t.threadId)).toEqual({ state: "ready" });
+  });
+
+  it("D288: a thread names its sole open card; the card post says so; a loser by thread is told when", async () => {
+    const x = await rig();
+    const t = x.s.thread(1);
+    x.s.db
+      .prepare("UPDATE threads SET state = 'waiting_operator', state_cause = 'deadline' WHERE id = ?")
+      .run(t.threadId);
+    const id = x.s.txns.tx("decision", (db) =>
+      createProjectdCard(x.env, db, { threadId: t.threadId, cause: "deadline", since: 1 }),
+    ).decisionId;
+    const post = x.s.db.prepare("SELECT text FROM messages WHERE kind = 'card' AND decision_id = ?").get(id) as {
+      text: string;
+    };
+    expect(post.text).toContain(`Answer: /pp-decide ${t.threadId} <option>  (or pp decide ${t.threadId} <option>)`);
+    expect(await namesCard(x.client, t.threadId)).toBe(true);
+    expect(await namesCard(x.client, "0")).toBe(false);
+    expect(await namesCard(x.client, id.slice(0, 8))).toBe(true);
+    expect(await namesCard(x.client, "extend")).toBe(false);
+    expect(await decide(x.client, t.threadId, "extend")).toMatchObject({ status: "resolved", decision_id: id });
+    const lost = await decide(x.client, t.threadId, "0");
+    expect(lost.status).toBe("already_resolved");
+  });
+
+  it("D288: with no card named the sole open card is answered; none or several are refused with the list", async () => {
+    const x = await rig();
+    expect(await code(decide(x.client, undefined, "0"))).toBe("E_NOT_FOUND");
+    const a = x.card("first?");
+    expect(await decide(x.client, undefined, "postgres")).toMatchObject({ status: "resolved", decision_id: a });
+    x.card("second?");
+    x.card("third?");
+    await expect(decide(x.client, undefined, "0")).rejects.toThrow(/2 open cards; name one/);
+  });
+
+  it("D288: a thread with several open cards needs the id", async () => {
+    const x = await rig();
+    const t = x.s.thread(1);
+    x.s.db
+      .prepare("UPDATE threads SET state = 'waiting_operator', state_cause = 'deadline' WHERE id = ?")
+      .run(t.threadId);
+    const mk = (cause: string, since: number) =>
+      x.s.txns.tx("decision", (db) => createProjectdCard(x.env, db, { threadId: t.threadId, cause, since })).decisionId;
+    const a = mk("deadline", 1);
+    mk("thread_cost", 2);
+    await expect(decide(x.client, t.threadId, "0")).rejects.toThrow(new RegExp(`has 2 open cards; name one by id`));
+    expect(await decide(x.client, a, "0")).toMatchObject({ status: "resolved", decision_id: a });
+    expect(await decide(x.client, t.threadId, "0")).toMatchObject({ status: "resolved" });
   });
 
   it("an unknown card is E_NOT_FOUND", async () => {

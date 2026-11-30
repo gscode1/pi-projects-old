@@ -1,14 +1,13 @@
 // Card creation (02 §7.1 "Card created", D10, D65): one transaction writes the `decisions` row, links tickets
 // (`tickets.decision_id`), posts the card to the operator (`messages(kind='card', decision_id)` + push) and audits it.
-// A card with a `thread_id` is a blocking obligation of that thread: T22 moves a waiting or not yet running thread
-// to `waiting_operator`; a running or stalled thread keeps its state and O3 applies the card at run end (T23).
+// Every card is projectd's and a blocking obligation of its thread (D287); the caller applies the thread transition.
 
 import { writeAudit } from "../audit/audit.ts";
 import { addHint } from "../inbox/digest.ts";
 import { postOperator } from "../inbox/posts.ts";
 import { sysScope } from "../ops/operations.ts";
 import type { Db } from "../store/db.ts";
-import { getThread, transitionThread } from "../thread/state.ts";
+import { getThread } from "../thread/state.ts";
 import { type CardEnv, digestLimits, firstReminderAt, inboxCtx } from "./env.ts";
 import { type AskTicket, projectdCardSpec, type ProjectdCardCause } from "./options.ts";
 import { PROJECTD_CARD_TOOL } from "./rows.ts";
@@ -20,16 +19,22 @@ export interface NewCard {
   options: readonly string[];
   recommended: number;
   reason: string;
-  origin: "coordinator" | "projectd";
   /** Tickets this card answers (D65); each must belong to `threadId`. */
   ticketIds: readonly string[];
 }
 
-/** The operator's view of a card: question, numbered options, the reason and how to answer. */
+/**
+ * The operator's view of a card: question, numbered options, the reason and how to answer. The answer hint names the
+ * thread (D288: `pp decide t3 1`); a card without a thread (only from before D287) is named by its id.
+ */
 export function renderCard(id: string, c: Omit<NewCard, "opId" | "ticketIds">): string {
   const head = c.threadId === null ? `Decision ${id}` : `Decision ${id} (${c.threadId})`;
   const lines = c.options.map((o, i) => `  [${i}] ${o}${i === c.recommended ? "  (recommended)" : ""}`);
-  return [`${head}: ${c.question}`, ...lines, `Why: ${c.reason}`, `Answer: pp decide ${id} <option>`].join("\n");
+  const answer =
+    c.threadId === null
+      ? `Answer: pp decide ${id} <option>`
+      : `Answer: /pp-decide ${c.threadId} <option>  (or pp decide ${c.threadId} <option>)`;
+  return [`${head}: ${c.question}`, ...lines, `Why: ${c.reason}`, answer].join("\n");
 }
 
 /** Transaction body: inserts the card and its post; returns the decision id. */
@@ -39,7 +44,7 @@ export function insertCard(env: CardEnv, db: Db, c: NewCard): string {
   db.prepare(
     `INSERT INTO decisions (id, thread_id, question, options, recommended, reason, origin, status, op_id, created_at,
                             next_reminder_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, 'open', ?, ?, ?)`,
+     VALUES (?, ?, ?, ?, ?, ?, 'projectd', 'open', ?, ?, ?)`,
   ).run(
     id,
     c.threadId,
@@ -47,7 +52,6 @@ export function insertCard(env: CardEnv, db: Db, c: NewCard): string {
     JSON.stringify(c.options),
     c.recommended,
     c.reason,
-    c.origin,
     c.opId,
     now,
     firstReminderAt(env, now),
@@ -58,30 +62,13 @@ export function insertCard(env: CardEnv, db: Db, c: NewCard): string {
   }
   postOperator(inboxCtx(env, db), { kind: "card", text: renderCard(id, c), decisionId: id, opId: c.opId });
   writeAudit(db, env.clock, {
-    actor: c.origin,
+    actor: "projectd",
     action: "card_created",
     subject: c.threadId ?? id,
     opId: c.opId,
     detail: { decision_id: id, blocking: c.threadId !== null, tickets: c.ticketIds },
   });
   return id;
-}
-
-const T22_FROM = ["queued", "ready", "waiting_timer", "waiting_coordinator"] as const;
-
-/**
- * The blocking half of a card for its thread (D10): T22 → `waiting_operator(decision)` from a state that has no
- * process; T23 (running, stalled) and a thread already `waiting_operator` keep their state (several cards per
- * thread are allowed, 01 §1.5). Returns the row applied, or null.
- */
-export function blockThread(env: CardEnv, db: Db, threadId: string): "T22" | "T23" | null {
-  const t = getThread(db, threadId);
-  if (t === undefined) return null;
-  if ((T22_FROM as readonly string[]).includes(t.state)) {
-    transitionThread(db, env.clock, { threadId, row: "T22", to: "waiting_operator", cause: "decision" });
-    return "T22";
-  }
-  return t.state === "running" || t.state === "stalled" ? "T23" : null;
 }
 
 export interface ProjectdCardRequest {
@@ -132,7 +119,6 @@ export function createProjectdCard(
         options: spec.options.map((o) => o.label),
         recommended: spec.recommended,
         reason: spec.reason,
-        origin: "projectd",
         ticketIds,
       });
       addHint(

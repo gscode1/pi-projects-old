@@ -34,8 +34,6 @@ const fields =
 export const OP_TOOL_IDENTITY = {
   reply: allArgs,
   no_reply_needed: none,
-  decision_request: fields("question"),
-  decision_close: fields("decision_id"),
   thread_start: (args: Args): unknown => ({ title: normaliseTitle(str(args, "title")) }),
   thread_send: allArgs,
   thread_restart: fields("thread_id"),

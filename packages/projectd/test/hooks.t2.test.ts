@@ -74,8 +74,6 @@ async function start(role: Role, script: Script, extra: Omit<SpawnPiOptions, "sc
         return { ok: true, r: { message_id: ULID("M"), ...rest } };
       case "no_reply_needed":
         return { ok: true, r: { acked: [], ...rest } };
-      case "decision_request":
-        return { ok: true, r: { decision_id: ULID("D"), ...rest } };
       case "thread_send":
         return { ok: true, r: { event_id: ULID("S"), thread_state: "running", ...rest } };
       default:
@@ -140,38 +138,40 @@ const toolEnds = (ev: BackendEvent[]) =>
 describe("S21: raw args reach projectd with the terminal tool's req (D81)", () => {
   const RUNS = 10;
 
-  it(
-    'coordinator decision_request: raw `recommended: "1"` beside the coerced 1, 10/10',
-    { timeout: 60_000 },
-    async () => {
-      const E = ULID("A");
-      const steps: Step[] = [];
-      for (let i = 0; i < RUNS; i++) {
-        steps.push(
-          terminal(
-            "decision_request",
-            { event_ids: [E], question: "ship it?", options: ["yes", "no"], recommended: "1", reason: "s21" },
-            `dr${i}`,
-          ),
-        );
-      }
-      const h = await start("coordinator", { steps });
-      let rawFirst = 0;
-      for (let i = 0; i < RUNS; i++) {
-        await runOnce(h, [{ event_id: E, origin: "operator" }]);
-        const req = h.reqs.find((r) => r.p["tool_call_id"] === `dr${i}`);
-        expect(req?.m).toBe("decision_request");
-        const raw = sessionToolArgs(h.pc, "coordinator", `dr${i}`);
-        expect(raw).toMatchObject({ recommended: "1" });
-        expect(req?.p["raw_args"]).toEqual(raw);
-        expect(req?.p["args"]).toMatchObject({ recommended: 1 });
-        // Arrival order of pi's stdout `message_end` vs the fd-3 req; recorded, not required (the fallback is taken).
-        const me = h.pc.events.filter((x) => x.e.type === "message_end")[i];
-        if (me !== undefined && req !== undefined && me.at <= req.at) rawFirst++;
-      }
-      console.log(`S21: stdout message_end seen before the fd-3 req in ${rawFirst}/${RUNS} runs`);
-    },
-  );
+  it('coordinator reply: raw outcome `item: "1"` beside the coerced 1, 10/10', { timeout: 60_000 }, async () => {
+    const E = ULID("A");
+    const steps: Step[] = [];
+    for (let i = 0; i < RUNS; i++) {
+      steps.push(
+        terminal(
+          "reply",
+          {
+            event_ids: [E],
+            text: "s21",
+            kind: "outcome",
+            refs: { thread_ids: ["t1"] },
+            outcomes: [{ item: "1", state: "done", note: "s21" }],
+          },
+          `dr${i}`,
+        ),
+      );
+    }
+    const h = await start("coordinator", { steps });
+    let rawFirst = 0;
+    for (let i = 0; i < RUNS; i++) {
+      await runOnce(h, [{ event_id: E, origin: "operator" }]);
+      const req = h.reqs.find((r) => r.p["tool_call_id"] === `dr${i}`);
+      expect(req?.m).toBe("reply");
+      const raw = sessionToolArgs(h.pc, "coordinator", `dr${i}`);
+      expect(raw).toMatchObject({ outcomes: [{ item: "1" }] });
+      expect(req?.p["raw_args"]).toEqual(raw);
+      expect(req?.p["args"]).toMatchObject({ outcomes: [{ item: 1 }] });
+      // Arrival order of pi's stdout `message_end` vs the fd-3 req; recorded, not required (the fallback is taken).
+      const me = h.pc.events.filter((x) => x.e.type === "message_end")[i];
+      if (me !== undefined && req !== undefined && me.at <= req.at) rawFirst++;
+    }
+    console.log(`S21: stdout message_end seen before the fd-3 req in ${rawFirst}/${RUNS} runs`);
+  });
 
   it(
     'thread report: raw `commands: "make"` beside the coerced ["make"]; non-terminal tools carry no raw_args',

@@ -313,8 +313,56 @@ describe("operator extension: /pp and /pp-decide against a real operator socket"
       "info: resolved: answered: ship",
       expect.stringMatching(/^error: E_SCHEMA: unknown option "nope"; 0 ship, 1 hold/),
       "info: resolved: answered: hold",
-      "error: usage: /pp-decide <card> <option> [text]",
+      "error: usage: /pp-decide [<card>] <option> [text]",
     ]);
+  });
+
+  it("/pp-decide names a card by its thread, or answers the only open card; several open need a name (D288)", async () => {
+    const answers: unknown[] = [];
+    const view = (id: string, thread: string, options: string[]): DecisionView => ({
+      decision_id: id,
+      thread_id: thread,
+      origin: "projectd",
+      question: `Question for ${thread}?`,
+      options,
+      recommended: 0,
+      reason: "r",
+      status: "open",
+      ticket_ids: [],
+      created_at: 1,
+    });
+    let cards = [view("01HAAAAAAAAAAAAAAAAAAAAAAA", "t3", ["resume", "re-brief", "cancel the thread"])];
+    const methods = coreMethods();
+    methods.set(
+      "decisions.list",
+      defineMethod({ gate: "none", params: DecisionsListParams, handle: () => ({ decisions: cards }) }),
+    );
+    methods.set(
+      "decision.answer",
+      defineMethod({
+        gate: "ancestry",
+        params: DecisionAnswerParams,
+        handle: (_c, p): DecisionAnswerResult => {
+          answers.push(p);
+          return { status: "resolved", note: "answered" };
+        },
+      }),
+    );
+    const f = await opsockFixture({ methods });
+    const r = await rig({ p1: f });
+    await r.decide("t3 re-brief focus on\nthe parser");
+    await r.decide("0");
+    await r.decide("cancel");
+    cards = [...cards, view("01HBBBBBBBBBBBBBBBBBBBBBBB", "t4", ["yes", "no"])];
+    await r.decide("1");
+    await r.decide("t4 yes");
+    expect(answers).toEqual([
+      { decision_id: "01HAAAAAAAAAAAAAAAAAAAAAAA", option: 1, text: "focus on\nthe parser" },
+      { decision_id: "01HAAAAAAAAAAAAAAAAAAAAAAA", option: 0 },
+      { decision_id: "01HAAAAAAAAAAAAAAAAAAAAAAA", option: 2 },
+      { decision_id: "01HBBBBBBBBBBBBBBBBBBBBBBB", option: 0 },
+    ]);
+    expect(r.pi.notes()[3]).toMatch(/^error: E_NOT_FOUND: 2 open cards; name one \(thread or id\):\n {2}t3 {2}01HAAA/);
   });
 
   it("/pp @project rebinds the session to another project", async () => {
@@ -410,6 +458,29 @@ describe("operator extension: chat mode (D129)", () => {
     // The first line started the long-poll: the reply is drawn.
     f.post("reply");
     await vi.waitFor(() => expect(r.pi.posts()).toEqual(["reply"]));
+  });
+
+  it("a typed option is chat, never a card answer: '0' and 'yes' are message.send only (D288)", async () => {
+    const answers: unknown[] = [];
+    const methods = coreMethods();
+    methods.set(
+      "decision.answer",
+      defineMethod({
+        gate: "ancestry",
+        params: DecisionAnswerParams,
+        handle: (_c, p): DecisionAnswerResult => {
+          answers.push(p);
+          return { status: "resolved", note: "answered" };
+        },
+      }),
+    );
+    const f = await opsockFixture({ methods });
+    const r = await rig({ p1: f });
+    await r.pp("on");
+    expect(await r.input("0")).toEqual({ action: "handled" });
+    expect(await r.input("yes")).toEqual({ action: "handled" });
+    expect(inRows(f).map((m) => (m as { text: string }).text)).toEqual(["0", "yes"]);
+    expect(answers).toEqual([]);
   });
 
   it("fails closed: a failed send is an error entry and still handled, never continue", async () => {

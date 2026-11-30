@@ -3,7 +3,7 @@
 
 export const ERROR_CODES = {
   E_SCHEMA: { retryable: false, meaning: "args fail the schema or raw-args check" },
-  E_NOT_ALLOWED: { retryable: false, meaning: "role/type matrix, disallowed model, projectd card for decision_close" },
+  E_NOT_ALLOWED: { retryable: false, meaning: "role/type matrix, disallowed model" },
   E_STALE_RUN: { retryable: false, meaning: "wrong run_gen or after an accepted terminal tool" },
   E_TERMINAL_BATCH: { retryable: false, meaning: "sibling of a terminal tool in one batch" },
   E_FETCH_TO_SHELL: { retryable: false, meaning: "bash command pipes fetched text into a shell" },

@@ -11,7 +11,7 @@ export interface OperatorVerb {
 export const OPERATOR_VERBS: readonly OperatorVerb[] = [
   { verb: "send", usage: "pp send <text>", purpose: "message the coordinator" },
   { verb: "status", usage: "pp status", purpose: "see the project, open requests and cards" },
-  { verb: "decide", usage: "pp decide <card> <option>", purpose: "answer a decision card" },
+  { verb: "decide", usage: "pp decide [<thread or card>] <option>", purpose: "answer a decision card" },
   { verb: "deliver", usage: "pp deliver <thread>", purpose: "push a finished code thread's branch to the remote" },
   { verb: "attach", usage: "pp attach <thread>", purpose: "talk to a running thread" },
   { verb: "thread", usage: "pp thread cancel|close|restart <thread>", purpose: "end or restart a thread" },

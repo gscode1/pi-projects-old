@@ -1,7 +1,7 @@
 // Acks (01 §4, 02 §1.1, D17, D61). Coordinator: a tool's `event_ids`, accepted only for ids delivered in the current
-// dispatch (`E_NOT_DELIVERED`), and an `origin=operator` id only by `reply` or `decision_request` (`E_NEEDS_REPLY`,
-// Fable FB1). A bad id rejects the whole call: it throws inside the tool's operation transaction, so nothing is
-// acked and the tool has no effect. Thread: an accepted `report` acks every event delivered in its dispatch.
+// dispatch (`E_NOT_DELIVERED`), and an `origin=operator` id only by `reply` (`E_NEEDS_REPLY`, Fable FB1, D287). A
+// bad id rejects the whole call: it throws inside the tool's operation transaction, so nothing is acked and the tool
+// has no effect. Thread: an accepted `report` acks every event delivered in its dispatch.
 
 import { PpError } from "@pp/protocol";
 import type { Db } from "../store/db.ts";
@@ -60,7 +60,7 @@ function checkAcks(db: Db, req: Omit<AckRequest, "opId">): Delivered[] {
   if (operatorIds.length > 0 && !(OPERATOR_ACK_TOOLS as readonly string[]).includes(req.tool)) {
     throw new PpError(
       "E_NEEDS_REPLY",
-      `operator messages need reply or decision_request; ${req.tool} acks nothing: ${operatorIds.join(", ")}`,
+      `operator messages need reply; ${req.tool} acks nothing: ${operatorIds.join(", ")}`,
       { event_ids: operatorIds },
     );
   }

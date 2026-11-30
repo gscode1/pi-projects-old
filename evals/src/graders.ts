@@ -31,7 +31,7 @@ export type Predicate =
   | { reply_contains_any: string[] }
   /** No `thread_start` operation completed. */
   | { no_thread_started: true }
-  /** Cards created (`decision_request` and projectd cards), counted from their completed operations. */
+  /** Cards created (projectd's; the coordinator has none since D287), counted from their completed operations. */
   | { decision_count: CountBound }
   /** A trace record for the audit action exists (`audit.<action>`; `state.*` and `wd.*` by their own name). */
   | { audit_has: string | { action: string; thread?: string; count?: CountBound } }
@@ -234,7 +234,7 @@ function gradeOne(p: Predicate, a: TrialArtefacts): Omit<GradeResult, "predicate
     return { pass: n === 0, detail: `${n} thread_start operations done` };
   }
   if ("decision_count" in p) {
-    const n = doneOps(a.trace, "decision_request").size + doneOps(a.trace, "projectd_card").size;
+    const n = doneOps(a.trace, "projectd_card").size;
     return { pass: within(n, p.decision_count), detail: `${n} cards, expected ${boundText(p.decision_count)}` };
   }
   if ("audit_has" in p) {

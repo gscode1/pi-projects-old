@@ -56,7 +56,7 @@ function threadDone(h: CoordHarness, tid: string): string {
 }
 
 const request = (h: CoordHarness) =>
-  h.db.prepare("SELECT status, card_id FROM requests").get() as { status: string; card_id: string | null };
+  h.db.prepare("SELECT status, asked_msg_id FROM requests").get() as { status: string; asked_msg_id: string | null };
 const items = (h: CoordHarness) =>
   h.db.prepare("SELECT n, state FROM request_items ORDER BY n").all() as { n: number; state: string }[];
 
@@ -97,7 +97,7 @@ describe("operator requests settle (D273)", () => {
       );
       const ev = h.send("fix it and create PRs");
       await h.until(() => h.event(ev).status === "acked" && h.state() === "idle", "first reply");
-      expect(request(h)).toEqual({ status: "open", card_id: null });
+      expect(request(h)).toEqual({ status: "open", asked_msg_id: null });
       expect(items(h)).toEqual([
         { n: 1, state: "open" },
         { n: 2, state: "open" },
@@ -121,7 +121,7 @@ describe("operator requests settle (D273)", () => {
   );
 
   it(
-    "a card for what only the operator can do keeps the request open; the outcome carries the state of record",
+    "a question for what only the operator can do keeps the request open; the outcome carries the state of record",
     {
       timeout: 120_000,
     },
@@ -137,13 +137,11 @@ describe("operator requests settle (D273)", () => {
             terminal("reply", { event_ids: "$delivered", text: "Started t1.", kind: "info" }, "r0"),
             batch([
               terminal(
-                "decision_request",
+                "reply",
                 {
                   event_ids: "$delivered",
-                  question: "Open the pull requests yourself, then answer. Done?",
-                  options: ["Done", "Drop it"],
-                  recommended: 0,
-                  reason: "no one here can open them",
+                  text: "Open the pull requests yourself, then answer: 1. done (recommended) 2. drop it",
+                  kind: "question",
                 },
                 "c1",
               ),
@@ -173,7 +171,7 @@ describe("operator requests settle (D273)", () => {
       await h.until(() => h.event(hint).status === "acked" && h.state() === "idle", "outcome reply");
       const r = request(h);
       expect(r.status).toBe("open");
-      expect(r.card_id).not.toBeNull();
+      expect(r.asked_msg_id).not.toBeNull();
       expect(items(h)).toEqual([
         { n: 1, state: "done" },
         { n: 2, state: "not_done" },
@@ -181,8 +179,9 @@ describe("operator requests settle (D273)", () => {
       const outcome = h.posts().find((p) => p.kind === "outcome");
       expect(outcome?.text).toContain("State of record (projectd, from the store):");
       expect(outcome?.text).toContain("t1 (readonly) done");
-      // The card is open and nothing is live: the run passed and the coordinator may idle (K7), the request is "blocked".
-      expect(h.db.prepare("SELECT status FROM decisions WHERE id = ?").get(r.card_id)).toEqual({ status: "open" });
+      // The question is unanswered and nothing is live: the run passed and the coordinator may idle (K7) (D287).
+      expect(h.db.prepare("SELECT kind FROM messages WHERE id = ?").get(r.asked_msg_id)).toEqual({ kind: "question" });
+      expect(h.db.prepare("SELECT count(*) AS n FROM decisions").get()).toEqual({ n: 0 });
     },
   );
 
