@@ -7,13 +7,22 @@ import type { Db } from "../store/db.ts";
 /** Memory rows with provenance resolved from the store (03 §6.2); memory/ owns the table. */
 export { loadMemory } from "../memory/store.ts";
 
+/** One handoff message is history, not the thing to act on: a long one is cut so 20 of them cannot fill the context. */
+export const HANDOFF_MESSAGE_CHARS = 2000;
+
 /** The K1 handoff of a rotated session: the last `messages` (oldest first), open threads and cards, unacked ids. */
 export function loadHandoff(db: Db, messages: number): Handoff {
   const last = (
     db
       .prepare("SELECT author, kind, text, created_at FROM messages ORDER BY created_at DESC, id DESC LIMIT ?")
       .all(messages) as HandoffMessage[]
-  ).reverse();
+  )
+    .reverse()
+    .map((m) =>
+      m.text.length <= HANDOFF_MESSAGE_CHARS
+        ? m
+        : { ...m, text: `${m.text.slice(0, HANDOFF_MESSAGE_CHARS)} […truncated, ${m.text.length} characters]` },
+    );
   const threads = db
     .prepare(
       `SELECT id, title, type, state FROM threads WHERE state NOT IN ('done', 'failed', 'cancelled', 'closed')
