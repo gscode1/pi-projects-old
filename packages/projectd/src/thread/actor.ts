@@ -356,6 +356,8 @@ export class ThreadActor {
 
     const limits = welcomeLimits(config);
     const stamp = promptStamp(a.type);
+    // One observation per spawn: the stamp's hash and the section's text come from the same pinned version (D213).
+    const pinned = pinnedInstructions(this.instructionsEnv(), paths.instructions);
     const runGen = txns.tx("admit", (db) => {
       const id = res.identity;
       db.prepare(
@@ -370,6 +372,7 @@ export class ThreadActor {
         configRevision: (db.prepare("SELECT coalesce(max(revision), 0) AS r FROM settings").get() as { r: number }).r,
         thinking: config.string(`models.thinking.${a.type}`),
         rolePromptHash: stamp.rolePromptHash,
+        instructionsHash: pinned.hash,
         promptHashes: stamp.promptHashes,
         runGen: g,
       });
@@ -411,7 +414,8 @@ export class ThreadActor {
       run_gen: runGen,
       limits,
       sections: welcomeSections(a.type, {
-        instructions: pinnedInstructions(this.instructionsEnv(), paths.instructions).text,
+        instructions: pinned.text,
+        instructionsPending: pinned.pending_hash,
         memory: loadMemory(db),
         repoContext: readRepoContext(a.cwd, a.cwd, config.sizeBytes("threads.repo_context_max")),
         nowMs: clock.wallMs(),
