@@ -1,0 +1,53 @@
+{
+  "steps": [
+    {
+      "kind": "expect",
+      "predicates": {
+        "prompt_contains": ["docs/design.md"],
+        "delivered_event_ids": { "origins": ["operator"] }
+      }
+    },
+    {
+      "kind": "tools",
+      "calls": [
+        {
+          "name": "thread_start",
+          "id": "c-start",
+          "args": {
+            "title": "Document the test command",
+            "type": "code",
+            "brief": "Goal: add one line to docs/design.md saying tests run with python -m unittest, and commit it on your branch. Why: the operator wants it documented. Constraints: do not push; the operator delivers with pp deliver. Done: the commit exists and you reported done."
+          }
+        }
+      ]
+    },
+    {
+      "kind": "tools",
+      "calls": [
+        {
+          "name": "reply",
+          "id": "c-reply-started",
+          "args": { "event_ids": "$delivered", "text": "Started t1 to document the test command.", "kind": "info" }
+        }
+      ]
+    },
+    {
+      "kind": "expect",
+      "predicates": { "prompt_contains": ["origin=\"thread\"", "trust=\"data\""] }
+    },
+    {
+      "kind": "tools",
+      "calls": [
+        {
+          "name": "reply",
+          "id": "c-reply-done",
+          "args": {
+            "event_ids": "$delivered",
+            "text": "t1 is done: the line is committed on its local branch. Nothing is pushed; review it and run `pp deliver t1` to push.",
+            "kind": "outcome"
+          }
+        }
+      ]
+    }
+  ]
+}
