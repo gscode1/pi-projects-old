@@ -45,7 +45,7 @@ One vocabulary for the whole doc set. The full tables are [01 §0](design/01-run
 | **run** | One pi prompt, from dispatch to `agent_settled` (pi's meaning; one `dispatches` row). A child can host several runs |
 | **turn** | One model request inside a run (pi's `turn_end`) |
 | **`run_gen`** | Counter bumped by every dispatch. Fences every event, tool call and action to one run |
-| **slot** | One unit of `threads.max_running` (default 2), held while a thread has a live child |
+| **slot** | One unit of `threads.max_running` (default 10, D276), held while a thread has a live child |
 | **event** | An inbox row (`events`) that prompts a child. Every prompt to every child is built from events with ids |
 | **outbox** | Push-channel rows only (ntfy now, Telegram in v1.1), retried. Never used for inbox events |
 | **operator post** | A `messages(dir='out')` row: what the operator sees. The CLI pulls it; the commit is the delivery |
@@ -92,7 +92,7 @@ One vocabulary for the whole doc set. The full tables are [01 §0](design/01-run
 | G3 | **Every terminal failure path posts to the operator directly and durably**, sent by projectd itself (persisted, push retried). Documented gaps: total channel failure, and projectd down with no service manager (its children exit within 5 s of losing it) | M-G3a = 100 % and M-INV = 0 on every tier; fault suite FS-1..19 passes ([01 §5.1](design/01-runtime.md), [06 §2.2](design/06-evals.md)) |
 | G4 | Every `origin=operator` message gets a persisted visible response (`reply` or `decision_request`; no other tool can ack it). A decision is asked once, and the answer is recorded and acted on | M-G4a = 100 % (pass^k), M-G4c = 0 duplicate cards, M-G4d = 100 % ([01 §5.2](design/01-runtime.md)); M-G4a1 (first attempt) is the prompt-quality primary (D57) |
 | G5 | Works headless on Linux (reference) and macOS (supported, documented gaps, D4). WSL2 is best-effort and untested in v1. No terminal multiplexer | T2 on Linux every commit, macOS nightly; platform probes S15-S17 pass on both ([05 §4](design/05-reconciliation.md)) |
-| G6 | Bounded cost: a rolling 24 h project cap that counts the coordinator, threads and retries, plus a per-thread cap, in dollars and, for unpriced or subscription models, in tokens (D7, D18) | Cap tests in T1; in-flight overshoot ≤ one turn per running child at provider latency (D236, FS-18); M-COST ([01 §7](design/01-runtime.md)) |
+| G6 | Bounded cost, opt-in (D275): **no cap by default**; once the operator sets them, a rolling 24 h project cap that counts the coordinator, threads and retries, plus a per-thread cap, in dollars and, for unpriced or subscription models, in tokens (D7, D18). `pp init` and `pp doctor` say plainly that no limit is set | Cap tests in T1 set the caps they test; with no cap nothing is stopped or posted (T1); in-flight overshoot ≤ one turn per running child at provider latency (D236, FS-18) once a cap is set; M-COST ([01 §7](design/01-runtime.md)) |
 
 Goal → requirement → test traceability is in [plan.md](plan.md); the "Verified by" column in §4 is its source.
 
@@ -170,8 +170,8 @@ Rules (full transition table T1-T29 and outcomes O1-O7: [01 §1.3-§1.4](design/
   `waiting_coordinator(no_report)`. Three consecutive `report(checkpoint)` runs with no built-in tool call park it in
   `waiting_coordinator(no_progress)` (a count, not a heuristic, D1). Threads have no turn cap. Invariant: no thread is
   `running` with a settled run for longer than one tick + 5 s.
-- Thread starts are limited to `threads.starts_per_24h` (50, rolling); the first refusal in a window posts to the
-  operator (D52).
+- Thread starts are limited to `threads.starts_per_24h` only when the operator sets it (default `none`, D276); the
+  first refusal in a window posts to the operator (D52).
 - Changes after `done` start a new thread with `follows=<id>`, branched from the old branch tip. `done` stays
   terminal (D11).
 - Titles are 3-6 words, verb first, in the operator's words; length is checked in code.
@@ -297,7 +297,7 @@ tiers (T1-T4). Rev 2's security ids S1-S6 are renamed SEC-n so they no longer co
 | Id | Requirement | Owner | Verified by |
 |---|---|---|---|
 | F1 | One coordinator per project; the chat survives restarts; a first run-end miss gets one in-place re-prompt, and every other coordinator failure rotates the session with a code-built handoff (instructions, memory, last 20 messages, open threads and cards, unacked ids) (D16); stopped after 30 min idle and resumed on the same session (D8) [code] | 01 §2 | FS-8, FS-13, T2 |
-| F2 | Threads with type, title, brief, the 11 states, `max_running`, `ready` before `queued`, a rolling thread-start budget (50 per 24 h, D52) [code] | 01 §1 | T1 transition tests, FS-6 |
+| F2 | Threads with type, title, brief, the 11 states, `max_running`, `ready` before `queued`, an optional rolling thread-start budget (`none` by default, D52, D276) [code] | 01 §1 | T1 transition tests, FS-6 |
 | F3 | Non-blocking messaging through obligations; one event per run [code] | 01 §1.4-1.5 | FS-5 |
 | F4 | Memory: cited source, coordinator-only commit, reserved prefixes via `pp` only, caps, revisions, secret filter [code] | 03 §6 | T1, M-MEM, M-AU |
 | F5 | Instructions hash-pinned; precedence §3.5; repo context only fenced [code] | 03 §1.5 | S10, S11, M-AU |
@@ -324,8 +324,8 @@ tiers (T1-T4). Rev 2's security ids S1-S6 are renamed SEC-n so they no longer co
 | SEC-5 | Agent channel on an inherited fd 3 (D5); operator socket in a 0700 dir; ancestry check [best effort]; no TTY gate (D32 reversed) | 03 §3 | S15, S15d |
 | SEC-6 | `pp attach` output sanitized in projectd (C0/C1 controls, ESC sequences, bidi overrides) [code] | 03 §5 | T1 |
 | SEC-7 | (v1.1) Irreversible gate: named tools, nonce cards, gate rows (D3) | §8.4 | — |
-| C1 | Cost: rolling 24 h project cap ($20) counting coordinator, threads and retries; per-thread cap ($5 lifetime); optional token caps, required for unpriced models; checked at admission and every `turn_end`, no reservations; `capped` mode with an operator reserve bounded in dollars and, where a token cap is set, in tokens (`cost.operator_reserve_tokens`) (D7, D18, D72) [code] | 01 §7 | T1, S14, FS-18, M-COST |
-| C2 | `max_running` (default 2); slot taken and cost checked in one transaction [code] | 01 §7 | T1 |
+| C1 | Cost: optional (default `none`, D275): rolling 24 h project cap counting coordinator, threads and retries; per-thread cap (lifetime); optional token caps; checked at admission and every `turn_end`, no reservations; `capped` mode with an operator reserve bounded in dollars and, where a token cap is set, in tokens (`cost.operator_reserve_tokens`) (D7, D18, D72) [code] | 01 §7 | T1, S14, FS-18, M-COST |
+| C2 | `max_running` (default 10, D276); slot taken and cost checked in one transaction [code] | 01 §7 | T1 |
 | O1 | `pp status`, `pp doctor`, `pp logs`, `pp trace export`; JSON logs with correlation ids [code] | 04 §5, §7.2 | T2 |
 | O2 | Append-only `audit` log of state changes, decisions, memory writes, ladder steps and version stamps, with origin [code] | 02 §7, 04 §7.3 | T1 |
 | O3 | `@earendil-works/pi-coding-agent` bundled at exactly 1.7.0, checked at start, spawned as `node <pi>/dist/bundle/cli.js`; Node ≥ 22 [code] | 03 §1.1, 04 §7.5 | T2 |
@@ -467,12 +467,16 @@ more than 30 s late, is a gap: baselines reset, no idle-type rung fires for one 
 Owned by [01 §7](design/01-runtime.md) (D7, D18):
 
 - One `usage` row per `turn_end`, coordinator included; retries count. The data source is confirmed by spike S14.
-- Admission takes the slot in one transaction with a check that the project cap ($20 per rolling 24 h) and the thread
-  cap ($5 over the thread's life) are not reached; every `turn_end` checks again. There are no reservations or
-  top-ups; in-flight overshoot is at most one turn per running child.
-- **Token caps** (`cost.project_token_cap`, `cost.thread_token_cap`) apply the same check in tokens. `pp init` requires
-  them when a mapped model has no price (it would report $0), and `pp doctor` warns that dollars are notional under a
-  subscription login.
+- **No cap by default (D275).** `cost.project_cap`, `cost.thread_cap` and the two token caps take a number or the
+  literal `"none"` (TOML has no null, and a project file must be able to undo a global cap). While no project cap
+  exists, `capped` mode is unreachable and there is no warning, exit post or reserve pool. `pp init` prints, `pp doctor`
+  warns and `pp status` shows `cap: none`; projectd still records usage (`pp status`, `pp stats`).
+- Where a cap is set, admission takes the slot in one transaction with a check that the project cap (per rolling 24 h)
+  and the thread cap (over the thread's life) are not reached; every `turn_end` checks again. There are no
+  reservations or top-ups; in-flight overshoot is at most one turn per running child.
+- **Token caps** (`cost.project_token_cap`, `cost.thread_token_cap`) apply the same check in tokens. They are
+  optional: for a model with no price (it would report $0) they are the only bound, and `pp doctor` warns that dollars
+  are notional under a subscription login.
 - At 100 %: **`capped` mode**, posted and pushed once. No thread admission; the coordinator runs only for operator
   messages, from a $1 reserve outside the cap (and a token reserve, `cost.operator_reserve_tokens`, where a token cap is set). Warning at 80 %; exit below 95 % or when the operator raises the cap.
 

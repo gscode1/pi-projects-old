@@ -24,7 +24,7 @@ Ship pi-projects v1: one operator, one project, a coordinator chat that delegate
 | Store | better-sqlite3, WAL, `synchronous=FULL` (D29), DDL v1, forward-only migrations, operations with per-tool identity (D28) | 02 §1-§2, §7 |
 | Children | pi 1.7.0 RPC children via `ChildHost` (D24); `--no-mcp` for every child (D45 withdrawn); per-child agent dir with `auth.json` symlink (D14); `--offline` for every child (D80); agent channel on an inherited socketpair (D5); a child exits within 5 s of losing projectd (FB5) | 03 §1, §3, §4 |
 | Package | `pi-projects` pi package: 23 role tools (incl. `web_fetch` for `readonly`, D58; no `react`/`thread_retitle`, D47), bash override with gate and shell registry (D6, D35), batch rule (D21), raw-args check, nudge, compaction cancel | 03 §2, 04 §1 |
-| Threads | `readonly` and `code` types; 11 states; worktree / shared / none via `WorkspaceProvider` (D27; a dirty base warns); `max_running` 2; `threads.starts_per_24h` (D52); `queued` without expiry (D2); follow-up threads (D11); auto-close after `workspace.retention_days` | 01 §1, 02 §5 |
+| Threads | `readonly` and `code` types; 11 states; worktree / shared / none via `WorkspaceProvider` (D27; a dirty base warns); `max_running` 10 (D276); `threads.starts_per_24h` (D52); `queued` without expiry (D2); follow-up threads (D11); auto-close after `workspace.retention_days` | 01 §1, 02 §5 |
 | Liveness | Watchdog rungs R0-R8c after D1 cuts; no thread turn cap, checkpoint no-progress count (D1); checkpoint steer and one +50 % extension (D9); restart budget; run-end contract; provider-outage fault incl. a single child (D20); clock gaps | 01 §3-§4, §6 |
 | Coordinator | One in-place re-prompt for a first run-end miss, rotate on every other failure (D16); rotation at 80 % context; idle stop after 30 min (D8); degraded mode; D17 reply rule; D22 | 01 §2 |
 | Operator | `pp` CLI (22 commands), operator socket (0700 dir, uid, ancestry best effort; no TTY gate, D32 reversed), cards that block their named thread (D10), `pp attach` relay (D12), `pp deliver` with diff stat and confirmation (D39), `pp run forget` (D40) | 04 §3, §5 |
@@ -232,7 +232,7 @@ the M4 gate; T3 smoke per prompt/tool/limit/model PR from M6; the core T4 set (D
 - **Goal:** the delegation loop: coordinator starts a thread, the thread works in its workspace, reports, and the
   coordinator replies.
 - **Deliverables:** thread state machine and admission with `max_running` (01 §1.1-§1.3); thread tools
-  (`thread_start/send/read/list/cancel/close/restart`, D11 follow-ups, D47; rolling `threads.starts_per_24h` with one
+  (`thread_start/send/read/list/cancel/close/restart`, D11 follow-ups, D47; optional rolling `threads.starts_per_24h` (default `none`, D276) with one
   operator post per window, D52; asynchronous worktree creation, D68); report outcomes O1-O7 incl. thread acks (D61),
   the checkpoint no-progress count (O4, D1), obligations, tickets and basic `wake_me` timers (`tm.wake_due`, T15, O6,
   re-arm; D77), late events `superseded` (D71) (01 §1.4-§1.5); the decision-card core (`decision_request`,

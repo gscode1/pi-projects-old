@@ -211,7 +211,7 @@ tier: T3                          # T3 | T4
 split: dev                        # dev | holdout (§5.4)
 fixture: { repo: fixtures/payments-api@v3, instructions: fixtures/instr/short.md, memory: fixtures/mem/basic.json }
 models: { coordinator: $SUT_COORD, readonly: $SUT_FAST, code: $SUT_STRONG }   # bound per experiment
-limits: { project_cap_usd: 2.0, wall_min: 15 }        # projectd's own D7 cap from M8 (dogfoods G6); before M8 the harness sum is the only limit
+limits: { project_cap_usd: 2.0, wall_min: 15 }        # projectd's own cap from M8 (dogfoods G6); the harness sets `cost.project_cap` explicitly for real runs because projectd has no cap by default (D275)
 operator:                                             # simulated operator (§4.3)
   mode: scripted                                      # scripted | persona
   turns:
@@ -384,8 +384,9 @@ debuggable. Provider-response caches are **not** used for scoring (they hide pro
 
 ### 5.5 Cost control
 
-- Per-experiment budget is enforced by projectd's own cap: every eval project has `project_cap_usd` = scenario
-  budget; the harness also sums `usage` and aborts the experiment at the declared total.
+- Per-experiment budget is enforced by projectd's own cap: every real-model eval project has `project_cap_usd` = scenario
+  budget (or the harness default of $20), set explicitly in `evals/src/trial.ts` because projectd has no cost cap by
+  default (D275); the harness also sums `usage` and aborts the experiment at the declared total.
 - Typical budgets (to recalibrate after M9 with measured costs): PR smoke 8 scenarios × 2 repeats × 1 arm against
   the stored nightly baseline ≈ $3-5; prompt experiment 20 × 5 × 2 ≈ $25-40; full pre-release 32 × (5|3) × 2 on two
   model families ≈ $150-250.

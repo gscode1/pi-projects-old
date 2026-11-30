@@ -557,9 +557,9 @@ CREATE TABLE paths (path TEXT PRIMARY KEY, project_id TEXT NOT NULL REFERENCES p
 ```
 
 **Cost guard (D7 as amended, D18, 01 §7), at admission and at every `turn_end`, guard read in the same
-transaction:** thread slots in use (`thread_runs_slots`, role `thread`) < `max_running` (admission only);
+transaction (a cap set to `"none"` skips its term, D275):** thread slots in use (`thread_runs_slots`, role `thread`) < `max_running` (admission only);
 `used_24h < project_cap`, where `used_24h` = `SUM(usage.cost_micros WHERE at > now − 24 h)`; for a thread also
-`SUM(usage WHERE thread_id = ?) < thread_cap` ($5 over the thread's life). Where `cost.project_token_cap` /
+`SUM(usage WHERE thread_id = ?) < thread_cap` (over the thread's life). Where `cost.project_token_cap` /
 `cost.thread_token_cap` are set, the same sums over `input_tokens + output_tokens` are checked too. A failing guard at
 `turn_end` fires R7. The thread caps are multiplied by (1 + `threads.cap_raises`) (D66). `capped` admits only
 coordinator runs for `origin=operator` events, charged to the operator reserve (`pool='operator_reserve'`); their guard

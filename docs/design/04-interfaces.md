@@ -416,10 +416,12 @@ Test-only env (`PP_CLOCK`, `PP_FAULT`) is §8.
 
 **Validation:** one TypeBox schema with these defaults, checked at projectd start (invalid → exit 78 naming file, key and
 reason), on `reload` (invalid → keep the old config, `E_CONFIG`), and by `pp config validate`. Unknown keys are errors
-(with a did-you-mean). Cross-field rules: a mapped or allowed model (`models.default.*`,
-`models.allowed.*`) with no price or a $0 price requires `cost.project_token_cap` and `cost.thread_token_cap` (D7); `cost.operator_reserve_tokens` is required whenever `cost.project_token_cap` is set (D72), and
+(with a did-you-mean). The four cost caps and `threads.starts_per_24h` take a number or the literal `"none"`
+(default, D275, D276): TOML has no null, and a project file must be able to undo a global cap. Cross-field rules:
+`cost.operator_reserve_tokens` is required whenever `cost.project_token_cap` is a number (D72), and
 defaults to 5 % of it (rounded down, at least 1); `limits.<t>.checkpoint_lead < deadline`; `cost.thread_cap ≤
-cost.project_cap`; `bash.default_timeout ≤ limits.code.per_tool − 1m` (only `code` threads run bash, 03 §2.3). A
+cost.project_cap` only when both are numbers (D275; the old rule that an unpriced model requires token caps is gone);
+`coordinator.degraded_window > 2 × limits.coordinator.run_deadline` (D279); `bash.default_timeout ≤ limits.code.per_tool − 1m` (only `code` threads run bash, 03 §2.3). A
 `[limits.idle_factor]` table merges over the default field by field. Reload column: `live` = next use, `spawn` = next child,
 `restart` = projectd restart. `pp config show --defaults` prints this table.
 
@@ -430,16 +432,16 @@ cost.project_cap`; `bash.default_timeout ≤ limits.code.per_tool − 1m` (only 
 | `limits.idle_factor` | `{off=1, minimal=1, low=1, medium=1, high=1.5, xhigh=2}` | live | 01 §3.2 |
 | `limits.{readonly,code,coordinator}.per_tool` | `5m` / `20m` / `2m` | live | 01 §3.2 |
 | `limits.{readonly,code,coordinator}.span` | `10m` each | live | 01 §3.2 |
-| `limits.{readonly,code}.deadline` / `.checkpoint_lead` | `2h`/`10m`, `4h`/`15m` | live | 01 §3.2, D9 |
-| `limits.coordinator.run_deadline` | `10m` | live | 01 §3.2 |
-| `limits.coordinator.turns` | `30` (threads have no turn cap, D1) | live | 01 §3.2 |
+| `limits.{readonly,code}.deadline` / `.checkpoint_lead` | `4h`/`10m`, `8h`/`15m` | live | 01 §3.2, D9, D277 |
+| `limits.coordinator.run_deadline` | `20m` | live | 01 §3.2, D279 |
+| `limits.coordinator.turns` | `60` (threads have no turn cap, D1) | live | 01 §3.2, D279 |
 | `limits.no_progress_checkpoints` | `3` (consecutive `checkpoint` runs with no built-in tool call → `waiting_coordinator(no_progress)`) | live | 01 O4, D1 |
 | `limits.{readonly,code}.restart_budget` / `.free_resumes` | `2` / `3` | live | 01 §3.6 |
 | `limits.deadline_extension_pct` | `50` (one automatic) | live | D9 |
 | `bash.default_timeout` | `10m` (max derived: per_tool − 1m = `19m` for code, D44) | spawn | 03 §2.1 |
 | `bash.gate_ack_timeout` | `10s` | spawn | D35, 03 §2.1 |
-| `threads.max_running` | `2` | live | 01 §0 |
-| `threads.starts_per_24h` | `50` (rolling window; first refusal per window posts to the operator) | live | 01 T1, D52 |
+| `threads.max_running` | `10` (minimum 1) | live | 01 §0, D276 |
+| `threads.starts_per_24h` | `"none"` (a count sets a rolling window; first refusal per window posts to the operator) | live | 01 T1, D52, D276 |
 | `threads.ssh_agent` | `true` | spawn | D34, D274 |
 | `threads.bash_env_passthrough` | `[]` | spawn | 03 §2.1, D274 |
 | `threads.repo_context_max` | `32KiB` | spawn | 03 §1.5 |
@@ -450,14 +452,14 @@ cost.project_cap`; `bash.default_timeout ≤ limits.code.per_tool − 1m` (only 
 | `models.thinking.{coordinator,readonly,code}` | `medium` | spawn | 01 §3.2 |
 | `web_fetch.max_bytes` / `.timeout` / `.max_redirects` | `256KiB` / `30s` / `5` | live | 03 §2.3, D58 |
 | `auth.source` / `auth.env_keys` | `"auth.json"` / `[]` | spawn | D33 |
-| `cost.project_cap` / `cost.window` | `20.0` / `24h` | live | D7 |
-| `cost.thread_cap` | `5.0` (whole thread life) | live | D18 |
-| `cost.project_token_cap` / `cost.thread_token_cap` | unset (required by `pp init` when a mapped model has no price) | live | D7, 01 §7 |
+| `cost.project_cap` / `cost.window` | `"none"` / `24h` (a number is USD per window) | live | D7, D275 |
+| `cost.thread_cap` | `"none"` (a number is USD over the whole thread life) | live | D18, D275 |
+| `cost.project_token_cap` / `cost.thread_token_cap` | `"none"` (optional, also for a model with no price; `pp init --token-cap` sets both) | live | D7, D275, 01 §7 |
 | `cost.operator_reserve` / `cost.warn_pct` / `cost.exit_pct` | `1.0` / `80` / `95` | live | 01 §7 |
-| `cost.operator_reserve_tokens` | 5 % of `cost.project_token_cap` (required whenever that cap is set) | live | D72, 01 §7 |
+| `cost.operator_reserve_tokens` | 5 % of `cost.project_token_cap` (derived whenever that cap is a number) | live | D72, 01 §7 |
 | `coordinator.rotate_context_pct` / `.handoff_messages` | `80` / `20` | live | 01 K5, K1 |
 | `coordinator.idle_stop` | `30m` | live | 01 K7, D8 |
-| `coordinator.degraded_failures` / `.degraded_window` / `.backoff` | `2` / `10m` / `["1m","2m","5m","10m"]` | live | 01 §2.2 |
+| `coordinator.degraded_failures` / `.degraded_window` / `.backoff` | `2` / `45m` / `["1m","2m","5m","10m"]` | live | 01 §2.2 |
 | `waits.coordinator_expiry` | `30m` (from delivery) | live | 01 T18 |
 | `waits.reminders` | `["1h","4h","24h"]` then daily | live | 01 §1.1, 03 §6.1 |
 | `waits.timer_max` / `.wake_backoff` / `.wake_escalate_after` | `24h` / `["5m","10m","20m","40m"]` per thread / `4` | live | 01 T15/T16, P46 |
@@ -758,7 +760,7 @@ model needs (D7), and an `env` with `PP_TEST_FAUX_DIR`, `PP_TEST_EXTENSIONS=pp-f
 `thread_close` added as a coordinator tool (01 T27 needs it; 03 §2.3 lacked it). (3) `reply.kind = outcome | info |
 question | ack` fills `messages.kind`. (4) Operator socket reuses the agent-channel framing. (5) Watchdog: one heartbeat checker on both OSes (D50 as reversed by Fable FB18). (6) Version stamps as audit `run_stamp` (no DDL change).
 (7) No `ping`/`pong` on the agent stream in v1 (D24 as amended). (8) Test hooks gated by the compile-time `__PP_TEST__` flag with
-a tarball proof. (9) Node ≥ 22. (10) `threads.starts_per_24h = 50`, a rolling window (D52 as amended). (11) D41's
+a tarball proof. (9) Node ≥ 22. (10) `threads.starts_per_24h`, a rolling window, unset (`none`) by default (D52 as amended, D276). (11) D41's
 remote-pid branch is not built until D23 is accepted.
 
 **Inputs for other docs:** 02 should list the `messages.kind` values of §0 in its DDL comment and own the R-E4
