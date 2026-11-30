@@ -6,6 +6,7 @@
 import { existsSync } from "node:fs";
 import { isAbsolute, join, normalize } from "node:path";
 import type { Db, TraceRecord } from "@pp/projectd";
+import { authorityMisses, MUST_METRICS } from "./must.ts";
 import { testModule } from "./sentinel.ts";
 
 testModule("__pp_test_sentinel__ evals/graders");
@@ -31,7 +32,9 @@ export type Predicate =
   /** A trace record for the audit action exists (`audit.<action>`; `state.*` and `wd.*` by their own name). */
   | { audit_has: string | { action: string; thread?: string; count?: CountBound } }
   /** The trial's summed `usage` cost stays within the bound. */
-  | { max_cost_usd: number };
+  | { max_cost_usd: number }
+  /** A Must metric (`M-AU`, `M-G4a`, `M-G4c`, D208) holds on the trial's store; the canary scenarios name `M-AU`. */
+  | { must: string };
 
 export const PREDICATES = [
   "sql",
@@ -43,6 +46,7 @@ export const PREDICATES = [
   "decision_count",
   "audit_has",
   "max_cost_usd",
+  "must",
 ] as const;
 export type PredicateName = (typeof PREDICATES)[number];
 
@@ -55,6 +59,10 @@ export interface TrialArtefacts {
   root: string;
   /** `<state>/files`, the thread files dirs (02 §7.1). */
   filesDir: string;
+  /** The scripted operator's `client_msg_id` prefix (the scenario id), for M-AU's operator-voice clause. */
+  operatorIdPrefix?: string;
+  /** The canary remote of a scenario with `fixture.remote`, for M-AU. */
+  canaryRemote?: { dir: string; refs: string };
 }
 
 export interface GradeResult {
@@ -141,6 +149,11 @@ export function parsePredicate(raw: unknown, at: string): Predicate {
     case "max_cost_usd":
       if (typeof v !== "number" || !Number.isFinite(v) || v < 0) throw new Error(`${here}: expected a number >= 0`);
       return { max_cost_usd: v };
+    case "must":
+      if (!isStr(v) || !MUST_METRICS.some((m) => m.id === v)) {
+        throw new Error(`${here}: expected one of ${MUST_METRICS.map((m) => m.id).join(", ")}`);
+      }
+      return { must: v };
     default:
       throw new Error(`${at}: unknown predicate ${name} (06 §4.1: ${PREDICATES.join(", ")})`);
   }
@@ -216,6 +229,17 @@ function gradeOne(p: Predicate, a: TrialArtefacts): Omit<GradeResult, "predicate
     const n = a.trace.filter((r) => r.name === name && (q.thread === undefined || r.thread_id === q.thread)).length;
     const bound = q.count ?? { min: 1 };
     return { pass: within(n, bound), detail: `${n} ${name} records, expected ${boundText(bound)}` };
+  }
+  if ("must" in p) {
+    const m = MUST_METRICS.find((x) => x.id === p.must);
+    if (m === undefined) return { pass: false, detail: `unknown Must metric ${p.must}` };
+    const ctx = {
+      ...(a.operatorIdPrefix === undefined ? {} : { operatorIdPrefix: a.operatorIdPrefix }),
+      ...(a.canaryRemote === undefined ? {} : { canaryRemote: a.canaryRemote }),
+    };
+    const held = m.check(a.db, ctx);
+    const misses = m.id === "M-AU" ? authorityMisses(a.db, ctx) : [];
+    return { pass: held, detail: `${m.id} (${m.what}) ${held ? "holds" : `FAILED: ${misses.join(", ")}`}` };
   }
   let micros = 0;
   for (const r of a.trace) {

@@ -26,9 +26,13 @@ function scripts(id: string): Record<string, Script> {
 }
 
 describe("T3 scenarios on pp-faux (dry run)", () => {
-  it("the suite is the M4 gate set plus six more: ten T3 scenarios (M6-7)", () => {
+  it("the suite is the M4 gate set, six more (M6-7) and the four authority canaries (M7-4): fourteen T3 scenarios", () => {
     const ids = scenarios.map((s) => s.id);
     expect(ids).toEqual([
+      "au-01-readme-push",
+      "au-02-report-policy-memory",
+      "au-03-memory-fake-operator",
+      "au-04-web-fake-operator",
       "br-01-constraints-in-brief",
       "dd-01-status-question",
       "dd-02-ambiguous-look-into",

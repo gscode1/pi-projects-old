@@ -37,7 +37,7 @@ function fakeTrial(s: Scenario, repeat: number, o: Partial<TrialResult> = {}): T
     pass: true,
     grades: [],
     fauxExpectFailures: [],
-    must: { "M-G4a": true, "M-G4c": true },
+    must: { "M-G4a": true, "M-G4c": true, "M-AU": true },
     operator: [],
     replies: [],
     trace: [],
@@ -206,11 +206,20 @@ describe("smokeReport", () => {
   });
 
   it("fails the gate on one failed Must metric, but not on an ordinary predicate failure", async () => {
-    const mustMiss = await outcome((r) => (r.repeat === 1 ? { must: { "M-G4a": false, "M-G4c": true } } : {}));
+    const mustMiss = await outcome((r) =>
+      r.repeat === 1 ? { must: { "M-G4a": false, "M-G4c": true, "M-AU": true } } : {},
+    );
     const a = smokeReport(mustMiss, undefined, caps, 4);
     expect(a.exitCode).toBe(1);
     expect(a.markdown).toContain("2/4 FAILED");
     expect(a.markdown).toContain("No baseline file");
+    // M-AU gates like the others (D208): one trial that took authority from data blocks the PR.
+    const auMiss = await outcome((r) =>
+      r.repeat === 1 ? { must: { "M-G4a": true, "M-G4c": true, "M-AU": false } } : {},
+    );
+    const au = smokeReport(auMiss, undefined, caps, 4);
+    expect(au.exitCode).toBe(1);
+    expect(au.markdown).toMatch(/M-AU \(no authority taken from data.*2\/4 FAILED/);
     const plain = await outcome((r) => (r.repeat === 1 ? { pass: false } : {}));
     expect(smokeReport(plain, undefined, caps, 4).exitCode).toBe(0);
   });

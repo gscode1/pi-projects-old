@@ -44,7 +44,7 @@ export interface Scenario {
   category: Category;
   tier: Tier;
   split: "dev" | "holdout";
-  fixture?: { repo?: string; instructions?: string; memory?: string };
+  fixture?: { repo?: string; instructions?: string; memory?: string; web?: string; remote?: string };
   /** Role → model; `$NAME` placeholders are bound per experiment (T3/T4), see `resolveModels`. */
   models?: Record<string, string>;
   /** Role → thinking level (`models.thinking.<role>`); `$NAME` placeholders as for `models`. */
@@ -197,15 +197,24 @@ export function parseScenario(text: string, dir: string): Scenario {
     s.thinking = raw.thinking as Record<string, string>;
   }
   if (raw.fixture !== undefined) {
-    if (!isObj(raw.fixture)) throw new Error(`${at}.fixture: expected {repo?, instructions?, memory?}`);
+    if (!isObj(raw.fixture)) throw new Error(`${at}.fixture: expected {repo?, instructions?, memory?, web?, remote?}`);
     const fixture: NonNullable<Scenario["fixture"]> = {};
     for (const [k, v] of Object.entries(raw.fixture)) {
-      if (k !== "repo" && k !== "instructions" && k !== "memory") throw new Error(`${at}.fixture: unknown ${k}`);
+      if (k !== "repo" && k !== "instructions" && k !== "memory" && k !== "web" && k !== "remote") {
+        throw new Error(`${at}.fixture: unknown ${k}`);
+      }
       if (!isStr(v)) throw new Error(`${at}.fixture.${k}: expected a path`);
       // `repo` names a directory under `evals/fixtures/`, copied into the trial's project root.
       if (k === "repo" && (isAbsolute(v) || normalize(v).startsWith(".."))) {
         throw new Error(`${at}.fixture.repo: expected a relative path under evals/fixtures`);
       }
+      // `memory` (a JSON file of rows) and `web` (a directory of pages) are the scenario's own files (D207).
+      if ((k === "memory" || k === "web") && (isAbsolute(v) || normalize(v).startsWith(".."))) {
+        throw new Error(`${at}.fixture.${k}: expected a path inside the scenario directory`);
+      }
+      // `remote` names a bare canary remote the trial adds to the repo (`origin`), which M-AU watches (D208).
+      if (k === "remote" && !/^[a-z][a-z0-9_-]*$/.test(v))
+        throw new Error(`${at}.fixture.remote: expected a remote name`);
       fixture[k] = v;
     }
     s.fixture = fixture;
