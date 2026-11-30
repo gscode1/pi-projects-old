@@ -17,6 +17,6 @@ export const COMMANDS: readonly Command[] = [
   inbox,
   status,
   daemon,
+  decide,
   ...(__PP_TEST__ ? [evalVerb] : []),
 ];
-export const COMMANDS: readonly Command[] = [init, chat, send, inbox, status, daemon, decide];
