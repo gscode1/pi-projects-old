@@ -391,6 +391,7 @@ export async function main(argv: readonly string[], env: Env): Promise<number> {
         ids,
         projectId: args.project,
         safeActive: () => safeMode.active,
+        catchUpSilenceMs: () => config.durationMs("catch_up.silence"),
       },
       methods: addOperatorVerbMethods(
         addAttachMethods(

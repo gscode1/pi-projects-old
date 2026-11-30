@@ -4,6 +4,7 @@
 import { PpError } from "@pp/protocol";
 import { writeAudit } from "../audit/audit.ts";
 import type { Db } from "../store/db.ts";
+import { maybeCatchUp } from "./catchup.ts";
 import { EVENT_KINDS, type EventKind, type EventOrigin, type EventTarget, targetRole } from "./kinds.ts";
 import type { PostContext } from "./posts.ts";
 
@@ -84,6 +85,8 @@ export interface OperatorMessageIn {
   externalId: string;
   text: string;
   kind?: "chat" | "command";
+  /** `catch_up.silence` in ms: when set, a catch-up summary is posted first if the operator was silent that long (D214). */
+  catchUpSilenceMs?: number;
 }
 
 export interface OperatorMessageAccepted {
@@ -112,6 +115,7 @@ export function acceptOperatorMessage(ctx: InboxContext, m: OperatorMessageIn): 
     if (seen.event_id === null) throw new PpError("E_INTERNAL", `message ${seen.id} has no event`);
     return { messageId: seen.id, eventId: seen.event_id, duplicate: true };
   }
+  if (m.catchUpSilenceMs !== undefined) maybeCatchUp(ctx, m.catchUpSilenceMs);
   const messageId = ids();
   const now = clock.wallMs();
   db.prepare(

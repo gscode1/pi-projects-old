@@ -12,7 +12,15 @@ export function sendOperatorMessage(deps: MethodDeps, p: MessageSendParams): Mes
   const { db, clock, ids } = deps;
   const r = db
     .transaction(() =>
-      acceptOperatorMessage({ db, clock, ids }, { channel: CLI_CHANNEL, externalId: p.client_msg_id, text: p.text }),
+      acceptOperatorMessage(
+        { db, clock, ids },
+        {
+          channel: CLI_CHANNEL,
+          externalId: p.client_msg_id,
+          text: p.text,
+          ...(deps.catchUpSilenceMs === undefined ? {} : { catchUpSilenceMs: deps.catchUpSilenceMs() }),
+        },
+      ),
     )
     .immediate();
   return { message_id: r.messageId, event_id: r.eventId, duplicate: r.duplicate };

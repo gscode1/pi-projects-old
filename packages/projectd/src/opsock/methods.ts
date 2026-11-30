@@ -17,6 +17,8 @@ export interface MethodDeps {
   projectId: string;
   /** `safe` mode after a store write failure (02 §4): the flag may not have reached the store (D154). */
   safeActive?: () => boolean;
+  /** `catch_up.silence` in ms (live config, 04 §6); unset: no catch-up summary (D214). */
+  catchUpSilenceMs?: () => number;
 }
 
 export interface MethodContext {
