@@ -1,6 +1,6 @@
 // `pnpm check:pack` (plan §5, 04 §8.6, D53, D245): the tarball proof on what `npm pack` would ship, after
 // `pnpm build:release`. Nothing is published.
-//   1. the `npm pack --dry-run` file list holds only `package.json`, LICENSE and `dist/**`, none of them under
+//   1. the packed file list holds only `package.json`, LICENSE and `dist/**`, none of them under
 //      `testing/` or named pp-faux or pp-chaos;
 //   2. the extracted tarball holds 0 occurrences of `__pp_test_sentinel__` and no pp-faux, pp-chaos or fault driver;
 //   3. and 4. run on an installed copy by `smoke-install.mjs`: every test env var exits 78, `pp eval` exits 2,
@@ -15,29 +15,25 @@ import { ROOT } from "./bundle.mjs";
 import { packRelease, packTest } from "./pack.mjs";
 
 const SENTINEL = "__pp_test_sentinel__";
-const PKG_DIR = join(ROOT, "packages/pi-projects");
 const problems = [];
 
-const dry = spawnSync("npm", ["pack", "--dry-run", "--json"], { cwd: PKG_DIR, encoding: "utf8" });
-if (dry.status !== 0) {
-  console.error(`check:pack: npm pack --dry-run failed: ${dry.stderr}`);
-  process.exit(1);
-}
-const listed = JSON.parse(dry.stdout)[0].files.map((f) => f.path);
-for (const p of listed) {
-  if (/(^|\/)testing\/|pp-faux|pp-chaos/.test(p)) problems.push(`tarball lists ${p} (check 1)`);
-  if (!(p === "package.json" || p === "LICENSE" || p.startsWith("dist/")))
-    problems.push(`tarball lists unexpected ${p}`);
-}
-for (const must of [
-  "package.json",
-  "LICENSE",
-  "dist/pp.js",
-  "dist/projectd.js",
-  "dist/pi-operator.js",
-  "dist/package/index.js",
-]) {
-  if (!listed.includes(must)) problems.push(`tarball lacks ${must}`);
+/** Checks 1: the packed file list holds only what a release ships. */
+function checkFileList(listed) {
+  for (const p of listed) {
+    if (/(^|\/)testing\/|pp-faux|pp-chaos/.test(p)) problems.push(`tarball lists ${p} (check 1)`);
+    if (!(p === "package.json" || p === "LICENSE" || p.startsWith("dist/")))
+      problems.push(`tarball lists unexpected ${p}`);
+  }
+  for (const must of [
+    "package.json",
+    "LICENSE",
+    "dist/pp.js",
+    "dist/projectd.js",
+    "dist/pi-operator.js",
+    "dist/package/index.js",
+  ]) {
+    if (!listed.includes(must)) problems.push(`tarball lacks ${must}`);
+  }
 }
 
 const work = realpathSync(mkdtempSync(join(tmpdir(), "pp-pack-")));
@@ -46,6 +42,15 @@ try {
   mkdirSync(out);
   const release = packRelease(out);
   const test = await packTest(out);
+
+  // The list of the very tarball (`npm pack --dry-run --json` printed no usable list on one runner's npm).
+  const ls = spawnSync("tar", ["-tzf", release], { encoding: "utf8" });
+  if (ls.status !== 0) throw new Error(`tar -t: ${ls.stderr}`);
+  const listed = ls.stdout
+    .split("\n")
+    .filter((l) => l !== "" && !l.endsWith("/"))
+    .map((l) => l.replace(/^package\//, ""));
+  checkFileList(listed);
 
   const extract = join(work, "x");
   mkdirSync(extract);
