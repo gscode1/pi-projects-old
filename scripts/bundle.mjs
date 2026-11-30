@@ -72,6 +72,19 @@ export function bundleCli({ outfile, test }) {
   });
 }
 
+/**
+ * The operator's pi extension (D129, `dist/pi-operator.js`): loaded by the operator's own pi, never by a child. pi and its
+ * TUI stay external so they resolve to the running pi's own modules; the client code and typebox are inlined like `pp`.
+ */
+export function bundleOperator({ outfile, test }) {
+  return bundle({
+    entry: "packages/cli/src/operator/main.ts",
+    outfile,
+    test,
+    external: ["better-sqlite3", "@earendil-works/*"],
+  });
+}
+
 /** The pi package keeps pi and typebox external so they resolve to pi's own modules (D79). */
 export async function bundlePiPackage({ outdir, test }) {
   await bundle({

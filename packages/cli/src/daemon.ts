@@ -16,7 +16,8 @@ import type { ResolvedProject } from "./project.ts";
 export const START_BUDGET_MS = 10_000;
 const RETRY_MS = 50;
 
-const clientName = (): string => `pp/${__PP_PKG_VERSION__}`;
+/** `hello.client`: `pp/<version>`, or the extension's `pp-pi/<version>` (`Ctx.client`, D129). */
+const clientName = (ctx: Ctx): string => ctx.client ?? `pp/${__PP_PKG_VERSION__}`;
 
 /** `dist/projectd.js` next to this bundle; the test build puts its projectd beside its `pp` the same way. */
 export function projectdBin(): string {
@@ -33,9 +34,9 @@ export function socketFor(ctx: Ctx, p: ResolvedProject): string {
   return socketPathFor(p.id, ctx.env, socketOverride(ctx));
 }
 
-async function tryConnect(socketPath: string, timeoutMs: number): Promise<OperatorClient | undefined> {
+async function tryConnect(ctx: Ctx, socketPath: string, timeoutMs: number): Promise<OperatorClient | undefined> {
   try {
-    return await OperatorClient.connect({ socketPath, client: clientName(), timeoutMs });
+    return await OperatorClient.connect({ socketPath, client: clientName(ctx), timeoutMs });
   } catch (e) {
     if (e instanceof PpError && e.code === "E_UNAVAILABLE") return undefined;
     if (e instanceof PpError && e.code === "E_TIMEOUT") throw new CliError(EXIT.unreachable, e.code, e.message);
@@ -45,13 +46,13 @@ async function tryConnect(socketPath: string, timeoutMs: number): Promise<Operat
 
 /** Connects without starting anything; undefined when projectd is not running. */
 export function connectIfRunning(ctx: Ctx, p: ResolvedProject): Promise<OperatorClient | undefined> {
-  return tryConnect(socketFor(ctx, p), START_BUDGET_MS);
+  return tryConnect(ctx, socketFor(ctx, p), START_BUDGET_MS);
 }
 
 /** Connects, starting projectd on demand unless `--no-start`. Exit 3 when it is unreachable or did not start in 10 s. */
 export async function connectOrStart(ctx: Ctx, p: ResolvedProject): Promise<OperatorClient> {
   const socketPath = socketFor(ctx, p);
-  const first = await tryConnect(socketPath, START_BUDGET_MS);
+  const first = await tryConnect(ctx, socketPath, START_BUDGET_MS);
   if (first !== undefined) return first;
   if (ctx.noStart) {
     throw new CliError(EXIT.unreachable, "E_UNAVAILABLE", `projectd is not running for ${p.id} (--no-start)`);
@@ -71,7 +72,7 @@ export async function connectOrStart(ctx: Ctx, p: ResolvedProject): Promise<Oper
   child.unref();
   const deadline = Date.now() + START_BUDGET_MS;
   while (Date.now() < deadline) {
-    const c = await tryConnect(socketPath, Math.max(1, deadline - Date.now()));
+    const c = await tryConnect(ctx, socketPath, Math.max(1, deadline - Date.now()));
     if (c !== undefined) return c;
     // 75: another start won the lock; its socket answers soon. Anything else is a failed start.
     if (exitCode !== undefined && exitCode !== 75) {

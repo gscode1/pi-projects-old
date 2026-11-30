@@ -4,10 +4,12 @@
 //  3. `projectd --build-info` reports a release build without test hooks;
 //  4. a release projectd exits 78, naming the variable, when any test-hook env var is set (PP_FAULT and PP_BOOT_ID with
 //     real values too), and no release file carries the PP_FAULT driver;
-//  5. the release `pp` runs (M3-11): `pp init` has no pp-faux path, so every provider goes through the bundled pi's
+//  5. the operator extension (M6-3, D129): `dist/pi-operator.js` is the package's only `pi.extensions` entry, keeps pi and
+//     its TUI external, and a real pi loads it and lists exactly `/pp` and `/pp-decide` (no tool);
+//  6. the release `pp` runs (M3-11): `pp init` has no pp-faux path, so every provider goes through the bundled pi's
 //     `pi auth check` (here against a temp agent dir), and `pp status` reads the store without starting projectd.
 
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import {
   mkdirSync,
   mkdtempSync,
@@ -59,6 +61,27 @@ for (const f of files(pkgDir).filter((f) => f.endsWith(".js"))) {
   if (/function getAgentDir\b/.test(text)) problems.push(`${relative(ROOT, f)}: defines pi's getAgentDir`);
 }
 
+// The operator extension (D129): the package manifest names it and only it, and it keeps pi's modules external.
+const operatorJs = join(RELEASE_DIR, "pi-operator.js");
+{
+  const manifest = JSON.parse(readFileSync(join(ROOT, "packages/pi-projects/package.json"), "utf8"));
+  if (JSON.stringify(manifest.pi) !== JSON.stringify({ extensions: ["./dist/pi-operator.js"] })) {
+    problems.push(`packages/pi-projects/package.json: pi must be { extensions: ["./dist/pi-operator.js"] } (D129)`);
+  }
+  let text = "";
+  try {
+    text = readFileSync(operatorJs, "utf8");
+  } catch {
+    problems.push(`${relative(ROOT, operatorJs)} missing`);
+  }
+  const inlined = text.match(/^\/\/ .*node_modules\/.*@earendil-works.*$/gm) ?? [];
+  if (inlined.length > 0) problems.push(`pi-operator.js bundles ${inlined[0].slice(3)}`);
+  if (/function getAgentDir\b/.test(text)) problems.push("pi-operator.js defines pi's getAgentDir");
+  if (/registerTool\(|sendUserMessage\(|sendMessage\(/.test(text)) {
+    problems.push("pi-operator.js registers a tool or sends a message into the session (D129)");
+  }
+}
+
 const projectd = join(RELEASE_DIR, "projectd.js");
 const cleanEnv = Object.fromEntries(Object.entries(process.env).filter(([k]) => !TEST_HOOK_ENV.includes(k)));
 const info = spawnSync(process.execPath, [projectd, "--build-info"], { encoding: "utf8", env: cleanEnv });
@@ -90,6 +113,47 @@ for (const k of TEST_HOOK_ENV) {
   });
   if (r.status !== 78)
     problems.push(`release projectd --print-defaults with both hooks set exited ${r.status}, expected 78`);
+}
+
+/** A real pi (RPC mode, no model, offline) loads the release extension: `get_commands` lists `/pp` and `/pp-decide` only. */
+async function operatorSmoke(sandbox, env) {
+  const cli = join(ROOT, "packages/projectd/node_modules/@earendil-works/pi-coding-agent/dist/bundle/cli.js");
+  const agentDir = join(sandbox, "operator-agent");
+  mkdirSync(agentDir, { recursive: true });
+  const child = spawn(
+    process.execPath,
+    [cli, "--mode", "rpc", "--agent-dir", agentDir, "-ne", "-e", operatorJs, "--no-tools", "--no-session", "--offline"],
+    { env, cwd: sandbox, stdio: ["pipe", "pipe", "pipe"] },
+  );
+  let out = "";
+  let err = "";
+  child.stdout.on("data", (d) => (out += d));
+  child.stderr.on("data", (d) => (err += d));
+  const result = await new Promise((resolve) => {
+    const timer = setTimeout(() => resolve("timeout"), 30_000);
+    child.stdout.on("data", () => {
+      const line = out.split("\n").find((l) => l.includes('"get_commands"') && l.includes('"response"'));
+      if (line !== undefined) {
+        clearTimeout(timer);
+        resolve(line);
+      }
+    });
+    child.once("exit", () => {
+      clearTimeout(timer);
+      resolve("exit");
+    });
+    child.stdin.write(JSON.stringify({ id: "1", type: "get_commands" }) + "\n");
+  });
+  child.kill("SIGKILL");
+  try {
+    const res = JSON.parse(result);
+    const names = (res.data?.commands ?? []).filter((c) => c.source === "extension").map((c) => c.name).sort();
+    if (JSON.stringify(names) !== JSON.stringify(["pp", "pp-decide"])) {
+      problems.push(`pi loading pi-operator.js lists extension commands ${JSON.stringify(names)}`);
+    }
+  } catch {
+    problems.push(`pi did not load pi-operator.js (${String(result).slice(0, 80)}): ${err.trim().slice(0, 300)}`);
+  }
 }
 
 const sandbox = realpathSync(mkdtempSync(join(tmpdir(), "pp-release-smoke-")));
@@ -144,6 +208,7 @@ try {
   expectThat(r.status === 3, "send --no-start", r);
   r = pp(["eval", "run"], join(sandbox, "real"));
   expectThat(r.status === 2, "eval (test builds only)", r);
+  await operatorSmoke(sandbox, env);
 } finally {
   rmSync(sandbox, { recursive: true, force: true });
 }

@@ -1,0 +1,443 @@
+// M6-3 (T1): the operator extension (D129) against a fake ExtensionAPI and a real operator socket (projectd's own
+// `OperatorSocket` over a real project store): `/pp`, bare `/pp`, `/pp-decide`, `@project` rebinding, chat mode, the
+// `--pp-chat` flag and the registration invariant.
+
+import { join } from "node:path";
+import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
+import { cursorFilePath, OperatorClient, pullFromCursor, readCursor } from "@pp/cli/client";
+import { coreMethods, defineMethod } from "@pp/projectd";
+import { opsockFixture, type OpsockFixture } from "@pp/projectd/test/opsock-harness";
+import { DecisionAnswerParams, DecisionsListParams, PpError } from "@pp/protocol";
+import type { DecisionAnswerResult, DecisionView } from "@pp/protocol";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
+import { CliError, EXIT } from "../src/args.ts";
+import { createOperator, type OperatorDeps } from "../src/operator/extension.ts";
+import { ENTRY, postLine } from "../src/operator/render.ts";
+
+type Handler = (...a: never[]) => unknown;
+interface Entry {
+  customType: string;
+  data: { text?: string; level?: string; author?: string; id?: string };
+}
+
+/** Records what the extension registers and uses. Any member outside `ALLOWED` is a breach of the D129 invariant. */
+const ALLOWED = new Set(["registerCommand", "registerFlag", "getFlag", "on", "registerEntryRenderer", "appendEntry"]);
+
+class FakePi {
+  commands = new Map<string, (args: string, ctx: ExtensionContext) => Promise<void>>();
+  flags: string[] = [];
+  events: string[] = [];
+  handlers = new Map<string, Handler>();
+  renderers: string[] = [];
+  entries: Entry[] = [];
+  used = new Set<string>();
+  flagValues: Record<string, boolean> = {};
+  api: ExtensionAPI;
+
+  constructor() {
+    const target: Record<string, unknown> = {
+      registerCommand: (name: string, o: { handler: (a: string, c: ExtensionContext) => Promise<void> }) =>
+        this.commands.set(name, o.handler),
+      registerFlag: (name: string) => this.flags.push(name),
+      getFlag: (name: string) => this.flagValues[name],
+      on: (event: string, h: Handler) => {
+        this.events.push(event);
+        this.handlers.set(event, h);
+        return () => undefined;
+      },
+      registerEntryRenderer: (type: string) => this.renderers.push(type),
+      appendEntry: (customType: string, data: Entry["data"]) => this.entries.push({ customType, data }),
+    };
+    this.api = new Proxy(target, {
+      get: (t, prop) => {
+        this.used.add(String(prop));
+        return t[String(prop)];
+      },
+    }) as unknown as ExtensionAPI;
+  }
+
+  notes(): string[] {
+    return this.entries.filter((e) => e.customType === ENTRY.note).map((e) => `${e.data.level}: ${e.data.text}`);
+  }
+  posts(): string[] {
+    return this.entries.filter((e) => e.customType === ENTRY.post).map((e) => e.data.text ?? "");
+  }
+  sent(): string[] {
+    return this.entries.filter((e) => e.customType === ENTRY.sent).map((e) => e.data.text ?? "");
+  }
+}
+
+interface Rig {
+  pi: FakePi;
+  status: Record<string, string | undefined>;
+  clients: OperatorClient[];
+  ctx: ExtensionContext;
+  cursor: string;
+  fixtures: Record<string, OpsockFixture>;
+  pp(text: string): Promise<void>;
+  decide(text: string): Promise<void>;
+  input(text: string, o?: { source?: string; streamingBehavior?: string }): Promise<unknown>;
+  start(): void;
+  shutdown(): void;
+}
+
+/** One session of the extension over `projects` (each a real operator socket); `known` lists the resolvable ids. */
+async function rig(
+  projects: Record<string, OpsockFixture>,
+  o: { resolve?: OperatorDeps<{ id: string }>["resolveProject"]; connect?: OperatorDeps<{ id: string }>["connect"] } = {},
+): Promise<Rig> {
+  const pi = new FakePi();
+  const status: Record<string, string | undefined> = {};
+  const clients: OperatorClient[] = [];
+  const state = join(Object.values(projects)[0]?.dir ?? ".", "state");
+  const ctx = {
+    cwd: "/work/p1",
+    ui: { setStatus: (k: string, t: string | undefined) => (status[k] = t), notify: () => undefined },
+  } as unknown as ExtensionContext;
+  const deps: OperatorDeps<{ id: string }> = {
+    resolveProject:
+      o.resolve ??
+      ((_cwd, flag) => {
+        const id = flag ?? "p1";
+        if (!(id in projects)) throw new CliError(EXIT.usage, "E_NOT_IN_PROJECT", `not in a project: ${id}; run pp init`);
+        return { id };
+      }),
+    connect:
+      o.connect ??
+      (async (p) => {
+        const f = projects[p.id];
+        if (f === undefined) throw new Error(`no fixture ${p.id}`);
+        const c = await OperatorClient.connect({ socketPath: f.socketPath, client: "pp-pi/test" });
+        clients.push(c);
+        onTestFinished(() => c.close());
+        return c;
+      }),
+    cursorFile: (p) => cursorFilePath(p.id, { XDG_STATE_HOME: state }),
+  };
+  createOperator(pi.api, deps);
+  const command = (name: string) => {
+    const h = pi.commands.get(name);
+    if (h === undefined) throw new Error(`no command ${name}`);
+    return h;
+  };
+  const r: Rig = {
+    pi,
+    status,
+    clients,
+    ctx,
+    cursor: cursorFilePath("p1", { XDG_STATE_HOME: state }),
+    fixtures: projects,
+    pp: (text) => command("pp")(text, ctx),
+    decide: (text) => command("pp-decide")(text, ctx),
+    input: async (text, ev = {}) =>
+      (pi.handlers.get("input") as (e: unknown, c: unknown) => Promise<unknown>)({ type: "input", text, source: "interactive", ...ev }, ctx),
+    start: () => (pi.handlers.get("session_start") as (e: unknown, c: unknown) => void)({ type: "session_start" }, ctx),
+    shutdown: () => (pi.handlers.get("session_shutdown") as (e: unknown, c: unknown) => void)({ type: "session_shutdown" }, ctx),
+  };
+  onTestFinished(() => r.shutdown());
+  r.start();
+  return r;
+}
+
+const inRows = (f: OpsockFixture) =>
+  f.db.prepare("SELECT channel, author, text FROM messages WHERE dir = 'in' ORDER BY id").all();
+
+describe("operator extension: registration invariant (D129)", () => {
+  it("registers two commands, one flag, one input handler, no tool, and never touches sendMessage", async () => {
+    const f = await opsockFixture();
+    const r = await rig({ p1: f });
+    expect([...r.pi.commands.keys()].sort()).toEqual(["pp", "pp-decide"]);
+    expect(r.pi.flags).toEqual(["pp-chat"]);
+    expect(r.pi.events.filter((e) => e === "input")).toHaveLength(1);
+    expect(r.pi.events.sort()).toEqual(["input", "session_shutdown", "session_start"]);
+    expect(r.pi.events).not.toContain("context");
+    // Every use of the pi API goes through the proxy: nothing outside the allowed six, so no registerTool and no
+    // sendMessage / sendUserMessage / setActiveTools even by reference.
+    expect([...r.pi.used].filter((m) => !ALLOWED.has(m))).toEqual([]);
+    expect([...r.pi.used].filter((m) => /tool|sendMessage|sendUserMessage/i.test(m))).toEqual([]);
+    expect(r.pi.renderers.sort()).toEqual(["pp-note", "pp-post", "pp-sent"]);
+  });
+});
+
+describe("operator extension: /pp and /pp-decide against a real operator socket", () => {
+  it("/pp <text> sends one message over message.send, echoes it, and the poller shows the reply", async () => {
+    const f = await opsockFixture();
+    const r = await rig({ p1: f });
+    await r.pp("  hello coordinator ");
+    expect(inRows(f)).toEqual([{ channel: "cli", author: "operator", text: "hello coordinator" }]);
+    expect(r.pi.sent()).toEqual(["hello coordinator"]);
+    // The long-poll started with the first /pp: a post that arrives later is drawn without another command.
+    f.post("hi operator");
+    await vi.waitFor(() => expect(r.pi.posts()).toEqual(["hi operator"]));
+    expect(r.pi.entries.find((e) => e.customType === ENTRY.post)?.data).toMatchObject({ author: "coordinator" });
+    await vi.waitFor(() => expect(readCursor(r.cursor)).toMatch(/^m:/));
+  });
+
+  it("bare /pp pulls unseen posts once; the cursor file is the one pp inbox uses", async () => {
+    const f = await opsockFixture();
+    f.post("one");
+    f.post("two");
+    const r = await rig({ p1: f });
+    await r.pp("");
+    expect(r.pi.posts()).toEqual(["one", "two"]);
+    expect(r.pi.notes()).toEqual([]);
+    // Nothing is left for `pp inbox` (the same pullFromCursor over the same file) ...
+    const inbox = await f.connect();
+    expect((await pullFromCursor(inbox, r.cursor, { limit: 200, mark_seen: true }, () => undefined)).items).toEqual([]);
+    await r.pp("");
+    expect(r.pi.notes()).toEqual(["info: no new posts"]);
+  });
+
+  it("a post that pp inbox already took is not shown again", async () => {
+    const f = await opsockFixture();
+    f.post("taken by pp inbox");
+    const r = await rig({ p1: f });
+    const inbox = await f.connect();
+    expect((await pullFromCursor(inbox, r.cursor, { limit: 200, mark_seen: true }, () => undefined)).items).toHaveLength(1);
+    await r.pp("");
+    expect(r.pi.posts()).toEqual([]);
+    expect(r.pi.notes()).toEqual(["info: no new posts"]);
+  });
+
+  it("/pp-decide answers a card by id prefix and option label or number, with text", async () => {
+    const answers: unknown[] = [];
+    const card: DecisionView = {
+      decision_id: "01HZZZZZZZZZZZZZZZZZZZZZZZ",
+      origin: "coordinator",
+      question: "Ship it?",
+      options: ["ship", "hold", "cancel thread"],
+      recommended: 0,
+      reason: "r",
+      status: "open",
+      ticket_ids: [],
+      created_at: 1,
+    };
+    const methods = coreMethods();
+    methods.set(
+      "decisions.list",
+      defineMethod({ gate: "none", params: DecisionsListParams, handle: () => ({ decisions: [card] }) }),
+    );
+    methods.set(
+      "decision.answer",
+      defineMethod({
+        gate: "ancestry",
+        params: DecisionAnswerParams,
+        handle: (_c, p): DecisionAnswerResult => {
+          answers.push(p);
+          return { status: "resolved", note: `answered: ${card.options[p.option] ?? "?"}` };
+        },
+      }),
+    );
+    const f = await opsockFixture({ methods });
+    const r = await rig({ p1: f });
+    await r.decide("01HZZZ Hold");
+    await r.decide("01HZZZZZZZZZZZZZZZZZZZZZZZ 0 because of the audit");
+    await r.decide("01HZZZ nope");
+    await r.decide("01H 1");
+    await r.decide("");
+    expect(answers).toEqual([
+      { decision_id: card.decision_id, option: 1 },
+      { decision_id: card.decision_id, option: 0, text: "because of the audit" },
+      { decision_id: card.decision_id, option: 1 },
+    ]);
+    expect(r.pi.notes()).toEqual([
+      "info: resolved: answered: hold",
+      "info: resolved: answered: ship",
+      expect.stringMatching(/^error: E_USAGE: no option "nope" on this card: \[0\] ship, \[1\] hold/),
+      "info: resolved: answered: hold",
+      "error: usage: /pp-decide <card> <option> [text]",
+    ]);
+  });
+
+  it("/pp @project rebinds the session to another project", async () => {
+    const f1 = await opsockFixture();
+    const f2 = await opsockFixture();
+    const r = await rig({ p1: f1, p2: f2 });
+    await r.pp("to one");
+    await r.pp("@p2 to two");
+    await r.pp("still two");
+    expect(inRows(f1)).toEqual([{ channel: "cli", author: "operator", text: "to one" }]);
+    expect(inRows(f2).map((m) => (m as { text: string }).text)).toEqual(["to two", "still two"]);
+    // The poller moved with the binding: a post of p2 shows, one of p1 does not.
+    f1.post("from one");
+    f2.post("from two");
+    await vi.waitFor(() => expect(r.pi.posts()).toContain("from two"));
+    expect(r.pi.posts()).not.toContain("from one");
+    await r.pp("@nowhere text");
+    expect(r.pi.notes().at(-1)).toMatch(/^error: E_NOT_IN_PROJECT/);
+    await r.pp("back on two");
+    expect(inRows(f2)).toHaveLength(3);
+  });
+
+  it("no project: an error entry, nothing thrown, nothing sent", async () => {
+    const f = await opsockFixture();
+    const r = await rig(
+      { p1: f },
+      {
+        resolve: () => {
+          throw new CliError(EXIT.usage, "E_NOT_IN_PROJECT", "not in a project: /x; run pp init");
+        },
+      },
+    );
+    await expect(r.pp("hello")).resolves.toBeUndefined();
+    await expect(r.pp("")).resolves.toBeUndefined();
+    expect(r.pi.notes().every((n) => /^error: (not sent: )?E_NOT_IN_PROJECT/.test(n))).toBe(true);
+    expect(r.pi.notes().length).toBeGreaterThanOrEqual(2);
+    expect(inRows(f)).toEqual([]);
+  });
+
+  it("the poller stops on session_shutdown: its connection closes and later posts are not drawn", async () => {
+    const f = await opsockFixture();
+    const r = await rig({ p1: f });
+    await r.pp("start");
+    const [c] = r.clients;
+    expect(c).toBeDefined();
+    r.shutdown();
+    await c?.closed;
+    f.post("after shutdown");
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(r.pi.posts()).toEqual([]);
+    expect(r.clients).toHaveLength(1);
+  });
+
+  it("a projectd restart: the connection is replaced on the next send", async () => {
+    const f = await opsockFixture();
+    const r = await rig({ p1: f });
+    await r.pp("one");
+    r.clients[0]?.close();
+    await r.clients[0]?.closed;
+    await r.pp("two");
+    expect(inRows(f).map((m) => (m as { text: string }).text)).toEqual(["one", "two"]);
+    expect(r.pi.notes().filter((n) => n.startsWith("error"))).toEqual([]);
+  });
+});
+
+describe("operator extension: chat mode (D129)", () => {
+  it("/pp on and /pp off toggle the mode and set and clear the footer status", async () => {
+    const f = await opsockFixture();
+    const r = await rig({ p1: f });
+    expect(r.status["pp"]).toBeUndefined();
+    await r.pp("on");
+    expect(r.status["pp"]).toBe("pp chat: p1");
+    expect(r.pi.notes()[0]).toMatch(/chat mode on.*\/model.*!cmd.*compaction/);
+    await r.pp("off");
+    expect(r.status["pp"]).toBeUndefined();
+    expect(await r.input("not for the coordinator")).toEqual({ action: "continue" });
+    expect(inRows(f)).toEqual([]);
+  });
+
+  it("a line while on is one message.send, one echo entry, and handled (idle, steer and follow-up)", async () => {
+    const f = await opsockFixture();
+    const r = await rig({ p1: f });
+    await r.pp("on");
+    for (const ev of [{}, { streamingBehavior: "steer" }, { streamingBehavior: "followUp" }]) {
+      expect(await r.input(`line ${JSON.stringify(ev)}`, ev)).toEqual({ action: "handled" });
+    }
+    expect(inRows(f).map((m) => (m as { text: string }).text)).toEqual([
+      "line {}",
+      'line {"streamingBehavior":"steer"}',
+      'line {"streamingBehavior":"followUp"}',
+    ]);
+    expect(r.pi.sent()).toHaveLength(3);
+    // The first line started the long-poll: the reply is drawn.
+    f.post("reply");
+    await vi.waitFor(() => expect(r.pi.posts()).toEqual(["reply"]));
+  });
+
+  it("fails closed: a failed send is an error entry and still handled, never continue", async () => {
+    const f = await opsockFixture();
+    // E_ANCESTRY: the test process counts as a child of projectd.
+    f.live.current = { pids: new Set([process.pid]), pgids: new Set(), shellPgids: new Set() };
+    const refused = await rig({ p1: f });
+    await refused.pp("on");
+    expect(await refused.input("under a thread's bash")).toEqual({ action: "handled" });
+    expect(refused.pi.notes().some((n) => /^error: not sent: E_ANCESTRY/.test(n))).toBe(true);
+    expect(refused.pi.notes().some((n) => /^error: replies: E_ANCESTRY/.test(n))).toBe(true);
+    expect(inRows(f)).toEqual([]);
+
+    const f2 = await opsockFixture();
+    const down = await rig(
+      { p1: f2 },
+      { connect: () => Promise.reject(new PpError("E_UNAVAILABLE", "projectd is not running (--no-start)")) },
+    );
+    await down.pp("on");
+    expect(await down.input("daemon down")).toEqual({ action: "handled" });
+    expect(down.pi.notes().some((n) => /^error: not sent: E_UNAVAILABLE/.test(n))).toBe(true);
+
+    const none = await rig(
+      { p1: f2 },
+      {
+        resolve: () => {
+          throw new CliError(EXIT.usage, "E_NOT_IN_PROJECT", "not in a project");
+        },
+      },
+    );
+    await none.pp("on");
+    expect(none.status["pp"]).toBe("pp chat: (no project)");
+    expect(await none.input("no project")).toEqual({ action: "handled" });
+    expect(none.pi.notes().some((n) => /^error: not sent: E_NOT_IN_PROJECT/.test(n))).toBe(true);
+  });
+
+  it("refuses slash text with a notice and does not send it; empty lines are swallowed", async () => {
+    const f = await opsockFixture();
+    const r = await rig({ p1: f });
+    await r.pp("on");
+    expect(await r.input("/skill:review x")).toEqual({ action: "handled" });
+    expect(await r.input("   ")).toEqual({ action: "handled" });
+    expect(r.pi.notes().at(-1)).toMatch(/^error: chat mode: slash text is not sent/);
+    expect(inRows(f)).toEqual([]);
+  });
+
+  it("rpc and extension sources pass through, in both modes", async () => {
+    const f = await opsockFixture();
+    const r = await rig({ p1: f });
+    expect(await r.input("hi", { source: "rpc" })).toEqual({ action: "continue" });
+    await r.pp("on");
+    expect(await r.input("hi", { source: "rpc" })).toEqual({ action: "continue" });
+    expect(await r.input("hi", { source: "extension" })).toEqual({ action: "continue" });
+    expect(inRows(f)).toEqual([]);
+  });
+
+  it("--pp-chat starts the mode on and /pp off refuses; one-shot /pp works in both modes", async () => {
+    const f = await opsockFixture();
+    const pi = new FakePi();
+    pi.flagValues["pp-chat"] = true;
+    // Build by hand: the flag must be set before session_start.
+    const status: Record<string, string | undefined> = {};
+    const ctx = { cwd: "/w", ui: { setStatus: (k: string, t?: string) => (status[k] = t) } } as unknown as ExtensionContext;
+    createOperator(pi.api, {
+      resolveProject: () => ({ id: "p1" }),
+      connect: async () => {
+        const c = await f.connect();
+        return c;
+      },
+      cursorFile: () => join(f.dir, "cursor"),
+    });
+    (pi.handlers.get("session_start") as (e: unknown, c: unknown) => void)({}, ctx);
+    onTestFinished(() => (pi.handlers.get("session_shutdown") as (e: unknown, c: unknown) => void)({}, ctx));
+    expect(status["pp"]).toBe("pp chat: p1");
+    const input = pi.handlers.get("input") as (e: unknown, c: unknown) => Promise<unknown>;
+    const cmd = (n: string, a: string) => pi.commands.get(n)?.(a, ctx);
+    await cmd("pp", "off");
+    expect(status["pp"]).toBe("pp chat: p1");
+    expect(pi.notes().at(-1)).toMatch(/^error: pp chat always sends to the coordinator and cannot be turned off/);
+    expect(await input({ text: "a typed line", source: "interactive" }, ctx)).toEqual({ action: "handled" });
+    await cmd("pp", "a slash command line");
+    expect(inRows(f).map((m) => (m as { text: string }).text)).toEqual(["a typed line", "a slash command line"]);
+    // The mode also switches on in a normal pi, where the one-shot form works either way.
+    const g = await opsockFixture();
+    const plain = await rig({ p1: g });
+    await plain.pp("one-shot while off");
+    await plain.pp("on");
+    await plain.pp("one-shot while on");
+    expect(inRows(g).map((m) => (m as { text: string }).text)).toEqual(["one-shot while off", "one-shot while on"]);
+  });
+});
+
+describe("operator extension: rendering", () => {
+  it("draws a post with its time, author and kind", () => {
+    const theme = { fg: (_c: string, t: string) => t } as never;
+    const line = postLine({ id: "x", author: "coordinator", kind: "card", text: "Decision X", at: 0 }, theme);
+    expect(line).toMatch(/^\d\d:\d\d:\d\d coordinator \[card\]: Decision X$/);
+  });
+});

@@ -14,6 +14,11 @@
   "files": [
     "dist"
   ],
+  "pi": {
+    "extensions": [
+      "./dist/pi-operator.js"
+    ]
+  },
   "dependencies": {
     "@earendil-works/pi-ai": "1.7.0",
     "@earendil-works/pi-coding-agent": "1.7.0",
