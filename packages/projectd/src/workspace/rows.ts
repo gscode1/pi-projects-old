@@ -1,6 +1,7 @@
 // `workspaces` rows (02 §5, §7; D76) and the `shared` lease. Transaction-body functions: call them inside the
 // transaction that makes the change (thread_start, admission, the terminal transition, close).
 
+import { sysScope } from "../ops/operations.ts";
 import type { Db } from "../store/db.ts";
 import type { WorkspaceKind } from "./types.ts";
 
@@ -74,4 +75,16 @@ export function hasOpenRun(db: Db, threadId: string): boolean {
     db.prepare(`SELECT 1 FROM thread_runs WHERE thread_id = ? AND run_state <> 'ended' LIMIT 1`).get(threadId) !==
     undefined
   );
+}
+
+/** The newest `worktree_snapshot` result's skipped counts: the cap left uncommitted files out of the deliverable. */
+export function snapshotSkipped(db: Db, threadId: string): { files: number; bytes: number } | undefined {
+  const snap = db
+    .prepare(
+      `SELECT result FROM operations WHERE scope = ? AND tool = 'worktree_snapshot' AND status = 'done'
+       ORDER BY completed_at DESC, id DESC LIMIT 1`,
+    )
+    .get(sysScope("worktree_snapshot", threadId)) as { result: string | null } | undefined;
+  if (snap?.result == null) return undefined;
+  return (JSON.parse(snap.result) as { skipped?: { files: number; bytes: number } }).skipped;
 }

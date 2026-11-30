@@ -59,6 +59,20 @@ export interface PushIntent {
   sha: string;
 }
 
+/** `pp deliver` preview (D194): what `sha` adds on top of `baseSha`. */
+export interface DiffStatQuery {
+  baseSha: string;
+  sha: string;
+}
+
+export interface DiffStatResult {
+  files: number;
+  insertions: number;
+  deletions: number;
+  /** `git diff --stat` text, one line per file. */
+  text: string;
+}
+
 export interface SnapshotResult {
   headSha: string;
   /** Set when a snapshot commit (with the `PP-Op:` trailer) holds the uncommitted changes. */
@@ -88,6 +102,8 @@ export interface WorkspaceProvider {
   prepare(intent: CreateIntent, opId: string): Promise<void>;
   /** Snapshot commit of a dirty worktree with the trailer `PP-Op: <opId>`; runs only after `int.reaped` (D67). */
   snapshot(intent: SnapshotIntent, opId: string): Promise<SnapshotResult>;
+  /** Reads only: the diff stat of `baseSha..sha` (`pp deliver` shows it before asking, D194). */
+  diffStat(q: DiffStatQuery): Promise<DiffStatResult>;
   /** Plain push from projectd's own environment (D34); rejects when the push fails. */
   push(intent: PushIntent, opId: string): Promise<{ pushedSha: string }>;
   /** `git worktree remove` (never forced) + prune; deletes the branch only when asked (`--delete-branch`). */
