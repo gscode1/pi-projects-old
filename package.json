@@ -15,6 +15,7 @@
     "typecheck": "tsc -b",
     "test:t1": "node scripts/run-t1.mjs",
     "test:t2": "node scripts/run-t2.mjs",
+    "test:fs": "node scripts/run-fs-gate.mjs",
     "eval:t3": "node scripts/run-t3.mjs",
     "build:release": "node scripts/build.mjs --release",
     "check:bundle": "node scripts/check-bundle.mjs"

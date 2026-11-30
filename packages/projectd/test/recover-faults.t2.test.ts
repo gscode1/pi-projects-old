@@ -20,6 +20,7 @@ import { openProjectDb } from "../src/store/db.ts";
 import type { TestProject } from "../src/testing/project.ts";
 import { createTestProject } from "../src/testing/project.ts";
 import { tempDir } from "./helpers.ts";
+import { trials } from "./fs-trials.ts";
 import { alive, rows, sleep, startProjectd, until } from "./daemon-t2.ts";
 
 const REPLY = terminal("reply", { event_ids: "$delivered", text: "all done", kind: "info" }, "r0");
@@ -91,8 +92,8 @@ async function seedOpenRun(
 }
 
 describe("FS-7: stale pgid and stale lock after a simulated reboot (PP_BOOT_ID)", () => {
-  it(
-    "a recorded identity from another boot is never signalled; the runs end stale and the thread resumes",
+  it.each(trials())(
+    "a recorded identity from another boot is never signalled; the runs end stale and the thread resumes, trial %i",
     { timeout: 90_000 },
     async () => {
       const project = createTestProject(tempDir("pp-fs7-"), { toml: FAST });
@@ -136,7 +137,7 @@ describe("FS-7: stale pgid and stale lock after a simulated reboot (PP_BOOT_ID)"
 });
 
 describe("FS-15: an operator message during startup recovery", () => {
-  it("is stored at once and answered once recovery is done", { timeout: 90_000 }, async () => {
+  it.each(trials())("is stored at once and answered once recovery is done, trial %i", { timeout: 90_000 }, async () => {
     const project = createTestProject(tempDir("pp-fs15-"), {
       toml: `${FAST}[stop]\nterm_grace = "3s"\n`,
     });
@@ -177,8 +178,8 @@ describe("FS-15: an operator message during startup recovery", () => {
 });
 
 describe("FS-16: disk full outside SQLite (PP_FAULT …:enospc), real daemon", () => {
-  it(
-    "files_put:after_effect: the thread gets a tool error, and the next start settles the pending op; nothing is lost",
+  it.each(trials())(
+    "files_put:after_effect: the thread gets a tool error, and the next start settles the pending op; nothing is lost, trial %i",
     { timeout: 90_000 },
     async () => {
       const project = createTestProject(tempDir("pp-fs16b-"), { toml: FAST });

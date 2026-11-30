@@ -37,3 +37,24 @@ jobs:
           for _ in $(seq 1 30); do [ -S "$rt/bus" ] && break; sleep 1; done
           XDG_RUNTIME_DIR="$rt" systemctl --user is-system-running || true
       - run: pnpm check
+
+  # The fault-suite gate (06 §2.2, D164): FS-1..7, FS-9..11, FS-15, FS-16 and FS-19, every case at 10 trials, on both
+  # OSes, required for merge. Its own job, so it runs beside `check` and not behind it; `pnpm check` still runs each
+  # case once in T2.
+  fault-suite:
+    name: fault suite 10/10 (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm test:fs

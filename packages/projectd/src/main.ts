@@ -50,7 +50,7 @@ import {
   ownedDirsFor,
 } from "./opsock/index.ts";
 import { Operations } from "./ops/operations.ts";
-import { osBootId, processStartMs, systemProcessTable } from "./os/proc.ts";
+import { osBootId, type ProcessTable, processStartMs, systemProcessTable } from "./os/proc.ts";
 import { RpcBackend } from "./rpc/backend.ts";
 import { type Db, openProjectDb, StoreOpenError } from "./store/db.ts";
 import { dataRoot, ensureStateDirs, type Env, globalConfigFile, isProjectId, statePaths } from "./store/layout.ts";
@@ -273,7 +273,22 @@ export async function main(argv: readonly string[], env: Env): Promise<number> {
   });
 
   const txns = new Txns(db);
-  const host = new LocalChildHost({ entry: piEntry(piRoot), clock, bootId: () => bootId });
+  // A test build records every signal the host sends, for the M-INV foreign-kill check (testing/kill-ledger.ts).
+  let procs: ProcessTable | undefined;
+  if (__PP_TEST__) {
+    const { recordingProcessTable } = await import("./testing/kill-ledger.ts");
+    procs = recordingProcessTable(systemProcessTable, {
+      path: join(paths.logs, "kill-ledger.jsonl"),
+      boot: () => bootId,
+      now: () => clock.wallMs(),
+    });
+  }
+  const host = new LocalChildHost({
+    entry: piEntry(piRoot),
+    clock,
+    bootId: () => bootId,
+    ...(procs === undefined ? {} : { procs }),
+  });
   const shells = new ShellRegistry({ db, txns, clock, host });
   let coordinator: CoordinatorActor | undefined;
   let threads: ThreadScheduler | undefined;
