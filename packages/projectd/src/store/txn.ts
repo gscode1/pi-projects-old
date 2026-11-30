@@ -70,8 +70,21 @@ export interface StoreGuard {
   failed(err: StoreWriteError): void;
 }
 
+/** Databases whose open transaction made a thread admissible; `Txns.run` drains it after the commit (#127). */
+const admissible = new WeakSet<Db>();
+
+/**
+ * Call inside a transaction that makes a thread admissible (a new `queued` thread, any move to `ready`/`queued`). The
+ * `Txns` admission listener runs once, after that transaction commits, so admission does not wait for the next tick.
+ * A rolled-back transaction drops the hint.
+ */
+export function markAdmissible(db: Db): void {
+  admissible.add(db);
+}
+
 export class Txns {
   private readonly db: Db;
+  private admissionListener: (() => void) | undefined;
   private readonly hook: BoundaryHook | undefined;
   private guard: StoreGuard | undefined;
 
@@ -83,6 +96,11 @@ export class Txns {
   /** Wired once at startup, after the store opened (`recover/safe.ts`). */
   setGuard(guard: StoreGuard | undefined): void {
     this.guard = guard;
+  }
+
+  /** Wired once at startup to the thread scheduler's `kick` (D210); it must only enqueue, never run inline. */
+  onAdmissible(listener: (() => void) | undefined): void {
+    this.admissionListener = listener;
   }
 
   /** One `BEGIN IMMEDIATE` transaction for a DB-only row of 02 §7.1 (fault points before_txn1 / after_txn1). */
@@ -125,14 +143,18 @@ export class Txns {
     if (this.guard?.blocked() === true) {
       throw new StoreWriteError("SAFE_MODE", new Error("projectd is in safe mode: store writes are paused"));
     }
+    admissible.delete(this.db);
     try {
-      return this.db
+      const out = this.db
         .transaction(() => {
           if (__PP_TEST__) fault.beforeStoreWrite();
           return fn(this.db);
         })
         .immediate();
+      if (admissible.delete(this.db)) this.admissionListener?.();
+      return out;
     } catch (err) {
+      admissible.delete(this.db);
       if (classifyStoreError(err) === "write_failed") {
         const failure = new StoreWriteError(String((err as { code: unknown }).code), err);
         this.guard?.failed(failure);
