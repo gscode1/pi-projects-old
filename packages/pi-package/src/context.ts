@@ -1,5 +1,5 @@
 // What the factory hands to each registration point once `welcome` has arrived (03 §2 step 4). M3-2 (tools),
-// M3-3 (hooks) and M3-4 (bash) build on it; nothing here reads the filesystem (AGENT.md: children reach the store only
+// M3-3 (hooks) and M3-4 (bash) build on it; nothing here reads the filesystem (AGENTS.md: children reach the store only
 // through the agent channel).
 
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";

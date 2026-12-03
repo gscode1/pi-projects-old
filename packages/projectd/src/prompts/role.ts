@@ -1,6 +1,6 @@
 // Role prompts (03 §7, PRD §3.5). The texts live in `packages/projectd/prompts/*.md` and are inlined into the
 // projectd bundle (`?raw`), because projectd is what sends them (`welcome.sections.role_prompt`, 04 §2) and stamps
-// them (`run_stamp`, 04 §7.3); the package never reads files (AGENT.md). One file per role plus `shared.md`.
+// them (`run_stamp`, 04 §7.3); the package never reads files (AGENTS.md). One file per role plus `shared.md`.
 
 import type { ToolRole } from "@pp/protocol";
 import coordinatorMd from "../../prompts/coordinator.md?raw";

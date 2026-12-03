@@ -15,7 +15,7 @@ and the outbox, and makes sure every failure ends in a message to you.
 | [docs/plan.md](docs/plan.md) | Implementation plan: spike, milestones, acceptance tests (in progress) |
 | [docs/design/](docs/design/) | Normative design specs: decisions, runtime, store, process and security, interfaces, evals |
 | [docs/reviews/](docs/reviews/) | Reviews of the PRD and how each finding was resolved |
-| [AGENT.md](AGENT.md) | Rules for coding agents and contributors |
+| [AGENTS.md](AGENTS.md) | Rules for coding agents and contributors |
 
 ## Security
 

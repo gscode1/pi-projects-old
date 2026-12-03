@@ -6,7 +6,7 @@
 // The state dir is not in `welcome`: it is the grandparent of the child's agent dir (`<state>/agents/<run_token>`,
 // 02 §6.1), which pi exports as `getAgentDir()`. Any other agent dir layout (a dev run) protects `~/.pi` only.
 // Paths are compared lexically, as pi resolves them (`resolveToCwd`): the package does not touch the filesystem
-// (AGENT.md), so a symlink into a protected dir evades the guard like any `bash` spelling does.
+// (AGENTS.md), so a symlink into a protected dir evades the guard like any `bash` spelling does.
 
 import { basename, dirname, isAbsolute, join, resolve, sep } from "node:path";
 
