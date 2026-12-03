@@ -6,7 +6,7 @@ D60-D81 of `reviews/09-hunt-*.md` as rev 3.2), `design/01-06`, `reviews/04-readi
 §4 (spike) and theme M. PRD sections are cited by topic, because the PRD is being renumbered for rev 3. Requirement
 ids (F, L, C, O, SEC) are the PRD's requirement table ids; rev 3 renames the PRD's S1-S5 to SEC-1..5 so they do not
 collide with spike probe ids. This file owns P61-P65 and P67 (05-reconciliation §3). Implementation agents follow
-`AGENT.md`; every issue below is one branch, one worktree, one PR. Time and effort are not planning inputs (D59):
+`AGENTS.md`; every issue below is one branch, one worktree, one PR. Time and effort are not planning inputs (D59):
 the plan fixes order, dependencies and quality gates only.
 
 ## 1. Goal, scope, quality gates
@@ -83,9 +83,9 @@ M2, and M1 (which depends on no probe) runs in parallel with it. **Stage B** pro
 the first test of the issue named in its row, written before that issue's code, and its fallback is applied inside
 that issue. S10c, S10d, S10e (MCP, D45 withdrawn) and S16b (`systemd-notify`, D50 reversed) are dropped. Total: 29
 probes (S20 runs in two parts, S20a/S20b). **Day 0:** the pi package name is resolved: `@earendil-works/pi-coding-agent`
-1.7.0 exists on npm, `@mariozechner/pi-coding-agent` stops at 0.73.1; AGENT.md already pins the former (FB27).
+1.7.0 exists on npm, `@mariozechner/pi-coding-agent` stops at 0.73.1; AGENTS.md already pins the former (FB27).
 
-**Harness sketch.** `tools/probes/` (kept in the repo, not shipped, rerun on every pi pin change per AGENT.md):
+**Harness sketch.** `tools/probes/` (kept in the repo, not shipped, rerun on every pi pin change per AGENTS.md):
 `lib/spawn.ts` (spawn `pi --mode rpc` with 03 §1.2 argv, `stdio: ['pipe','pipe','pipe','pipe']`, own pgid, temp
 `HOME` and `XDG_*`), `lib/rpc.ts` (JSONL send/receive with ids, event log with mono timestamps), `lib/ps.ts`
 (`ps -eo pid,pgid,sid,lstart,args` snapshots, marker-file checks), `ext/pp-faux/` (prototype: pi-ai `fauxProvider`
@@ -117,7 +117,7 @@ override with gate, hooks under test). Each probe is `probes/sNN.ts`, prints `{i
 with its design-doc edit list. **No-go (stop, escalate to the operator):** S1 and the mock-HTTP fallback both fail;
 S8d fails (v1 would ship `readonly` threads only); S15 and its fallback fail; S10 cannot be made exact.
 
-**ADR output:** `docs/decisions/0001-spike-results.md` (creates `docs/decisions/`, per AGENT.md): pi version and
+**ADR output:** `docs/decisions/0001-spike-results.md` (creates `docs/decisions/`, per AGENTS.md): pi version and
 commit, OS versions, the per-probe result table per OS, measured numbers, fallbacks taken with doc edits,
 confirmation or change of D5, D6, D14, D25, D35. The ADR is merged before M2 starts; stage-B results are appended to
 it by their owning issues.
@@ -472,12 +472,12 @@ pi-projects/
 |---|---|---|
 | Workspace | **pnpm workspaces**, version pinned by `packageManager` (12.21.0) | Strict `node_modules` catches undeclared deps, which matters because the release bundle must contain exactly what is declared (04 §8.6); `workspace:*` keeps `pp-faux`/`pp-chaos` private; `pnpm -r --filter` runs per-package checks in parallel worktrees. npm workspaces hoist and hide phantom deps; one published package remains (`npm i -g pi-projects`, G1) |
 | Runtime | Node ≥ 22 (`engines`, D52), CI on 22 LTS and current | `uv_disable_stdio_inheritance` CLOEXEC behaviour (Astra A2), stable `net.Socket({fd})` |
-| Language | TypeScript strict, `noUncheckedIndexedAccess`, no `any` (AGENT.md) | |
+| Language | TypeScript strict, `noUncheckedIndexedAccess`, no `any` (AGENTS.md) | |
 | Bundler | esbuild with `--define:__PP_TEST__=false` for release | D53 dead-code elimination |
 | SQLite | `better-sqlite3`, exact pin, prebuilt binaries | The only native dep (04 §7.5); synchronous API fits single-writer txns |
 | Schemas | `typebox` exact pin, equal to pi's (1.3.27, D79) | Shared by package registration and projectd re-validation (04 §1.1); external in the package bundle so pi's own copy is used |
 | Other deps | `@earendil-works/pi-coding-agent` 1.7.0 exact (§6.2 item 2), `smol-toml`, `ulid` | 04 §7.5 |
-| Tests | vitest; per-test timeout 10 s (T1), 60 s (T2); dev-only `node-pty` for PTY tests | AGENT.md test rules |
+| Tests | vitest; per-test timeout 10 s (T1), 60 s (T2); dev-only `node-pty` for PTY tests | AGENTS.md test rules |
 | Lint/format | ESLint (typescript-eslint) + Prettier; custom rules: no direct time reads in `packages/projectd/**` outside `clock/`, no `src/testing/**` import outside `if (__PP_TEST__)`, no `fs` access to the state dir from `pi-package` | invariants as code |
 
 **`pnpm check` (defined in M1, required before every PR):**
@@ -522,7 +522,7 @@ macOS for every PR; T3 smoke runs per 06 §6 triggers.
 | # | Item | Resolution |
 |---|---|---|
 | 1 | Language and native strategy | Node/TS, no addon: D5 (fd socketpair), D25 (SQLite lock), D50 (heartbeat watchdog, no `systemd-notify`) |
-| 2 | SQLite binding and pragmas | better-sqlite3, WAL, `synchronous=FULL` (02 §7, D29). Package name resolved on day 0 (FB27): `@earendil-works/pi-coding-agent` 1.7.0 (npm); AGENT.md, 03 §1.1 and 04 §7.5 agree |
+| 2 | SQLite binding and pragmas | better-sqlite3, WAL, `synchronous=FULL` (02 §7, D29). Package name resolved on day 0 (FB27): `@earendil-works/pi-coding-agent` 1.7.0 (npm); AGENTS.md, 03 §1.1 and 04 §7.5 agree |
 | 3 | Topology | D8 |
 | 4 | Wire protocols | 04 §2, §3 |
 | 5 | DDL and migrations | 02 §6.4, §7 |

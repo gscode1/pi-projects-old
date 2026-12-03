@@ -1,4 +1,4 @@
-// State layout (02 §6.1). Tests point XDG_DATA_HOME / XDG_CONFIG_HOME at a temp dir (AGENT.md), so both are
+// State layout (02 §6.1). Tests point XDG_DATA_HOME / XDG_CONFIG_HOME at a temp dir (AGENTS.md), so both are
 // honoured on every OS; without them the platform defaults apply.
 
 import { mkdirSync } from "node:fs";

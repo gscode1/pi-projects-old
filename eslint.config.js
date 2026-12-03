@@ -43,7 +43,7 @@ export default tseslint.config(
         {
           paths: ["fs", "node:fs", "fs/promises", "node:fs/promises"].map((name) => ({
             name,
-            message: "The pi package reaches the store and files only through the agent channel (AGENT.md).",
+            message: "The pi package reaches the store and files only through the agent channel (AGENTS.md).",
           })),
         },
       ],

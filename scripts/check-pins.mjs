@@ -1,4 +1,4 @@
-// `pnpm check:pins` (plan §5, AGENT.md, D79): every dependency is an exact version; pi is 1.7.0 everywhere and equal
+// `pnpm check:pins` (plan §5, AGENTS.md, D79): every dependency is an exact version; pi is 1.7.0 everywhere and equal
 // to projectd's PI_PIN; typebox equals pi's own typebox dependency; pi's own @earendil-works deps are the same pin.
 
 import { existsSync, readFileSync, readdirSync, realpathSync } from "node:fs";
