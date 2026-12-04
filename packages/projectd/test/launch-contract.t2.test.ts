@@ -6,7 +6,7 @@
 // S10 per role: the check passes with the test build's tool set (pi's built-ins, the package and the declared test
 // extensions, here pp-faux, which registers no tool); coordinator tools == the allowlist; a model fallback is
 // `launch_rejected(model)`; `bash -c env` in a thread shows no `PP_*`, provider key, token or `SSH_AUTH_SOCK` in
-// either `auth_source` mode. The release-build S10 is s10-release.test.ts (nightly).
+// either `auth_source` mode. The release-build S10 is s10-release.test.ts (CI job `probes`).
 
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";

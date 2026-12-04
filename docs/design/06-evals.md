@@ -30,9 +30,9 @@ issue-hunt choices D60-D81 (`reviews/09-hunt-*.md`), mainly D78 (test harness).
 | Tier | What it tests | Provider | Grading | When | Wall / cost |
 |---|---|---|---|---|---|
 | **T1 unit + trace** | projectd logic: transition table, watchdog rungs, acks, idempotency, caps, clocks | `FakeBackend` (no pi) + fake clock | Exact trace assertions | Every commit | < 2 min, $0 (kept under ~85 s: no real daemons, children or git, D283) |
-| **T2 faux e2e** | Real pi 1.7.0 children, launch contract, RPC, fault suite (§2.2), §14 loop | Faux provider extension (§2.1) + fake clock where possible | Event-type sequence + store invariants | Every commit (Linux), nightly (macOS) | < 10 min, $0 |
-| **T3 behavioural** | Coordinator and thread *prompts* against real models: delegate-or-do, G4 acks, decisions once, briefs, reports | Pinned real model(s) | Store metrics + calibrated judge (§3.2) | Smoke per PR touching prompts/tools/model; full nightly | Smoke ≤ 15 min, ≤ $5 |
-| **T4 scenario e2e** | Whole tasks: code thread delivers a branch, decision flow, stall recovery with real models | Pinned real model(s) | Checkable outcomes (tests pass on branch, rows exist) | Nightly subset, full pre-release and per experiment | ≤ 2 h, ≤ $60 per full run |
+| **T2 faux e2e** | Real pi 1.7.0 children, launch contract, RPC, fault suite (§2.2), §14 loop | Faux provider extension (§2.1) + fake clock where possible | Event-type sequence + store invariants | Every PR (Linux), at landing (macOS, local) | < 10 min, $0 |
+| **T3 behavioural** | Coordinator and thread *prompts* against real models: delegate-or-do, G4 acks, decisions once, briefs, reports | Pinned real model(s) | Store metrics + calibrated judge (§3.2) | Smoke per PR touching prompts/tools/model; full by hand | Smoke ≤ 15 min, ≤ $5 |
+| **T4 scenario e2e** | Whole tasks: code thread delivers a branch, decision flow, stall recovery with real models | Pinned real model(s) | Checkable outcomes (tests pass on branch, rows exist) | Core set by hand, full pre-release and per experiment | ≤ 2 h, ≤ $60 per full run |
 | **T5 production** | Live projects | Whatever the operator runs | `pp stats` over the store, weekly | Continuous | $0 extra |
 
 T1-T2 say "the machine is correct". T3-T4 say "the agents behave well inside it". T5 says "it holds up in real use"
@@ -272,7 +272,7 @@ The rest of §4.2 follows with M8-M9 (the memory scenarios need M7's rules).
 
 **All 32 scenarios are v1** (D59: the T3/T4 breadth is not deferred). The **core T4 set** (D56) is five of the 12:
 "add a function + tests" and "follow-up change after `done`" (code delivery), "hung tool → resume" and "`kill -9`
-child mid-run → resume" (stall recovery) and "thread cost cap → card" (limits). It is the nightly T4 run and the minimum that must pass before M9 can start; G1's
+child mid-run → resume" (stall recovery) and "thread cost cap → card" (limits). It is the T4 run made by hand (D307) and the minimum that must pass before M9 can start; G1's
 acceptance is the full T4 suite on both pinned model families (D59).
 
 Stall-recovery scenarios mix a real model with **fault injection**: a `pp-chaos` extension (same placement as `pp-faux`,
@@ -363,7 +363,7 @@ debuggable. Provider-response caches are **not** used for scoring (they hide pro
   **Reject** if any Must fails or a primary's CI lies entirely below 0. **Inconclusive** otherwise: ship only if the
   change is a simplification (fewer lines of prompt, fewer tools, cheaper model), else iterate.
 - Sensitivity, stated honestly: 20 scenarios × 5 repeats detects a pass-rate change of roughly 10-12 points on a
-  0.8 base; the 16-trial PR smoke (8 × 2, unpaired against the stored nightly baseline) only about 15 points or more.
+  0.8 base; the 16-trial PR smoke (8 × 2, unpaired against the stored baseline) only about 15 points or more.
   Smaller effects need more scenarios, not more repeats. Every report prints the minimum detectable effect, and the
   PR smoke table states that its results other than the Must metrics are **not evidence** (D57).
   The printed line (D175) is the authority: `z·√(p(1−p)(1/n₁+1/n₂))` points with z = 2.8016 (α 0.05 two-sided, power
@@ -389,7 +389,7 @@ debuggable. Provider-response caches are **not** used for scoring (they hide pro
   budget (or the harness default of $20), set explicitly in `evals/src/trial.ts` because projectd has no cost cap by
   default (D275); the harness also sums `usage` and aborts the experiment at the declared total.
 - Typical budgets (to recalibrate after M9 with measured costs): PR smoke 8 scenarios × 2 repeats × 1 arm against
-  the stored nightly baseline ≈ $3-5; prompt experiment 20 × 5 × 2 ≈ $25-40; full pre-release 32 × (5|3) × 2 on two
+  the stored baseline ≈ $3-5; prompt experiment 20 × 5 × 2 ≈ $25-40; full pre-release 32 × (5|3) × 2 on two
   model families ≈ $150-250.
 - Cheap first: T3 scenarios run coordinator-only where possible (threads replaced by `pp-faux` threads that return
   canned reports), so coordinator prompt experiments cost cents per trial.
@@ -411,11 +411,11 @@ alternating order), so its planner and report code can be borrowed as patterns.
 
 | Trigger | Runs | Gate |
 |---|---|---|
-| Every commit | T1 + T2 (Linux; macOS nightly) | Required check |
-| Every PR | Fault suite gate `pnpm test:fs` (§2.2): FS-1..7, FS-9..11, FS-15..17, FS-19, each case at 10 trials, on Linux and macOS (D164) | Required check (`fault suite 10/10`) |
+| Every PR | T1 + T2, full suite (Linux; macOS locally at landing, D286) | Required check |
+| Every PR | Fault suite gate `pnpm test:fs` (§2.2): FS-1..7, FS-9..11, FS-15..17, FS-19, each case at 10 trials, on Linux (macOS at landing, D286) | Required check (`fault suite 10/10`) |
 | PR touching `projectd/prompts/**`, tool schemas, `limits` defaults, model map (`.github/workflows/eval-smoke.yml`, D177) | T3 smoke (8 scenarios × 2 repeats, ≤ $5, ≤ 15 min) vs the stored baseline `evals/baseline/pr-smoke.json`; posts a table to the PR with the MDE; skips with a notice when the secret is absent | Must-metrics block; others are not evidence (D57) |
 | PR labelled `eval:compare` | Full paired experiment (§5) on affected categories | Decision rule §5.3 |
-| Nightly | T3 full dev + the core T4 set (5, D56) on the default model; stores the baseline | Alert on Must miss or > 2σ drift |
+| By hand (no scheduled CI, D307) | T3 full dev + the core T4 set (5, D56) on the default model; refreshes the baseline | Must miss or > 2σ drift gets an issue |
 | pi pin change | S9 resume of sessions written by the previous pin (Fable FB28): CI job `pi-pin-resume`, `pnpm test:pi-resume` on every PR (M9-5, D257) | Required check |
 | Pre-release | Full dev + holdout, two model families, k per §5.2 | Release blocker |
 
@@ -490,9 +490,9 @@ Mapped to plan.md's milestones (D2 scope, D54-D59). Effort is not estimated (D59
 | M5 Watchdog | R-E7 fault points (before the recovery issue, D77); FS-1..7, FS-9..11, FS-15, FS-16 and FS-19 in T2 (gate) |
 | M6 Operator surface | `pp eval run` + scripted operator; first 10 T3 scenarios; PR smoke job; FS-17 |
 | M8 Caps/supervision | `pp-chaos`; stall/limit T4 scenarios and the two core code-delivery T4 scenarios with the `branch_tests_pass` grader, completing the core T4 set (D56, D77); cost-budget enforcement by projectd's cap; FS-8, FS-12, FS-18 (gate) |
-| M9 Ship (readiness R17) | All 32 scenarios, persona operator, judge + calibration labelling (operator), holdout split, stats/report, `compare`, nightly, pre-release and pi-pin jobs, R-E12 `pp stats`; first baseline on two model families; manual macOS suspend/resume check (Fable FB28) |
+| M9 Ship (readiness R17) | All 32 scenarios, persona operator, judge + calibration labelling (operator), holdout split, stats/report, `compare`, pre-release and pi-pin jobs, R-E12 `pp stats`; first baseline on two model families; manual macOS suspend/resume check (Fable FB28) |
 
-T1-T4 are all v1 (D59). Model spend for nightly runs and experiments is an operating cost, tracked by M-COST.
+T1-T4 are all v1 (D59). Model spend for hand runs and experiments is an operating cost, tracked by M-COST.
 
 ## 9. Sources
 

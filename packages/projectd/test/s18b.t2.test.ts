@@ -1,4 +1,4 @@
-// S18b (plan §4 M8-3, D134, D227): memory at a long context. Opt-in (`PP_S18B=1`, nightly), never in `pnpm check`.
+// S18b (plan §4 M8-3, D134, D227): memory at a long context. Opt-in (`PP_S18B=1`, run by hand), never in `pnpm check`.
 // Same production path as S18 (coordinator actor and thread scheduler over real pi 1.7.0 children and pp-faux), but
 // the usage is not scripted: pp-faux's core then reports input tokens proportional to the context (chars / 4), so
 // pi's own thread auto-compaction and the coordinator's K5 rotation at 80 % of the window fire as they would with a

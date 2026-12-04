@@ -3,9 +3,7 @@ import { spawnSync } from "node:child_process";
 
 const BUDGET_MS = 120_000;
 const started = performance.now();
-// On a PR, CI sets PP_TEST_CHANGED to the base sha: only tests whose module graph reaches a changed file run (D285).
-const changed = process.env.PP_TEST_CHANGED ? ["--changed", process.env.PP_TEST_CHANGED, "--passWithNoTests"] : [];
-const res = spawnSync("pnpm", ["exec", "vitest", "run", "--project", "t1", ...changed, ...process.argv.slice(2)], {
+const res = spawnSync("pnpm", ["exec", "vitest", "run", "--project", "t1", ...process.argv.slice(2)], {
   stdio: "inherit",
 });
 const elapsed = Math.round(performance.now() - started);

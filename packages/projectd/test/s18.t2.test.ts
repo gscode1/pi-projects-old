@@ -6,7 +6,7 @@
 // reports 20 input tokens, so pi never compacts it and the heap tracks a context no real model has (#80, D134).
 // Pass: 0 protocol errors; 0 leaked pgids; total RSS ≤ 750 MB and ≤ 300 MB per child; spawn → `agent_start` p95 < 3 s.
 //
-// The full probe runs nightly (`PP_S18=1`, job `s18`) and gates on the budgets; every T2 run takes a short variant of
+// The full probe is opt-in (`PP_S18=1`, run by hand, D307) and gates on the budgets; every T2 run takes a short variant of
 // the same code that gates on protocol errors, leaked pgids and completed thread cycles only. The short form has no
 // wall window: it runs until SHORT_CYCLES threads have ended `done`, 3 children were seen at once and SPAWNS spawns were
 // measured, and fails only when nothing changes for STALL_MS (#162: a fixed 20 s saw too few spawns on a loaded host).
@@ -348,7 +348,7 @@ describe("S18: coordinator + 2 threads", () => {
       console.log(`S18 ${JSON.stringify(report)}`);
       expect(report.protocol_errors).toBe(0);
       expect(latencies.length).toBeGreaterThanOrEqual(SPAWNS);
-      // The budgets are the probe's verdict (nightly, a dedicated run); a 20 s variant on a shared CI runner checks the
+      // The budgets are the probe's verdict (opt-in, a dedicated run); a 20 s variant on a shared CI runner checks the
       // loop's correctness and reports the numbers without gating on them (D99).
       if (FULL) {
         expect(report.spawn_p95_ms).toBeLessThan(3000);
