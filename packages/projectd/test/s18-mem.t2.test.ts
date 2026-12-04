@@ -1,5 +1,5 @@
 // S18 memory probe (issue #80): where the RSS of the S18 soak goes. Opt-in only (`PP_S18_MEM=1`), never in the T2
-// gate or the nightly jobs; the starting point for S18b (M8-3, D134). Findings: ADR 0001, "S18 memory investigation". The same production path as s18.t2.test.ts (coordinator actor + ThreadScheduler with `max_running` 2 over
+// gate; the starting point for S18b (M8-3, D134). Findings: ADR 0001, "S18 memory investigation". The same production path as s18.t2.test.ts (coordinator actor + ThreadScheduler with `max_running` 2 over
 // pp-faux), plus the `memprobe-ext.ts` test extension in every child, which logs the child's own memory after a full
 // GC. Modes (`PP_S18_MEM_MODE`):
 //   soak       every thread run continues in the same child and session (S18's soak);

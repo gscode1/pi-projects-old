@@ -1,7 +1,7 @@
 // S15d (ADR 0001 stage B, plan §2.2, owned by M3-8): a connect to the operator socket from another uid is refused on
 // both OSes, because the socket's dir is 0700 and owned by projectd's uid (03 §3.3; Node cannot read peer
-// credentials, D31). Needs passwordless `sudo -u nobody`, so it runs only with PP_S15D=1: the nightly job on the
-// CI VMs (.github/workflows/nightly.yml). Normal CI covers the modes and checks themselves (opsock-server.test.ts).
+// credentials, D31). Needs passwordless `sudo -u nobody`, so it runs only with PP_S15D=1: the `probes` job on
+// the CI VMs (.github/workflows/ci.yml). Normal CI covers the modes and checks themselves (opsock-server.test.ts).
 //
 // The base dir is world-searchable on purpose, so the only barrier left is projectd's own 0700 dir. A positive
 // control opens that dir and the socket and shows `nobody` can then connect with the same prober, so the refusal
@@ -39,7 +39,7 @@ function run(cmd: string[], asOther: boolean): string {
   return `${r.stdout.trim()}${r.status === 0 ? "" : ` [exit ${r.status}] ${r.stderr.trim()}`}`;
 }
 
-describe.skipIf(!enabled)("S15d: operator socket from another uid (nightly VM job)", () => {
+describe.skipIf(!enabled)("S15d: operator socket from another uid (CI VM job)", () => {
   it("is refused on this OS; the same prober connects once the dir is opened (control)", async () => {
     const base = realpathSync(mkdtempSync("/tmp/pp-s15d-"));
     onTestFinished(() => rmSync(base, { recursive: true, force: true }));

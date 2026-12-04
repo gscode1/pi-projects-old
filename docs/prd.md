@@ -91,7 +91,7 @@ One vocabulary for the whole doc set. The full tables are [01 §0](design/01-run
 | G2 | The coordinator stays responsive; long work runs in threads | M-G4b latency and M-DD2 "coordinator long work" within their margins ([06 §3.1](design/06-evals.md)); coordinator run deadline 10 min |
 | G3 | **Every terminal failure path posts to the operator directly and durably**, sent by projectd itself (persisted, push retried). Documented gaps: total channel failure, and projectd down with no service manager (its children exit within 5 s of losing it) | M-G3a = 100 % and M-INV = 0 on every tier; fault suite FS-1..19 passes ([01 §5.1](design/01-runtime.md), [06 §2.2](design/06-evals.md)) |
 | G4 | Every `origin=operator` message gets a persisted visible response (`reply`; no other tool can ack it). A decision is asked once, and the answer is recorded and acted on | M-G4a = 100 % (pass^k), M-G4c = 0 duplicate cards, M-G4d = 100 % ([01 §5.2](design/01-runtime.md)); M-G4a1 (first attempt) is the prompt-quality primary (D57) |
-| G5 | Works headless on Linux (reference) and macOS (supported, documented gaps, D4). WSL2 is best-effort and untested in v1. No terminal multiplexer | T2 on Linux every commit, macOS nightly; platform probes S15-S17 pass on both ([05 §4](design/05-reconciliation.md)) |
+| G5 | Works headless on Linux (reference) and macOS (supported, documented gaps, D4). WSL2 is best-effort and untested in v1. No terminal multiplexer | T2 on Linux every PR, macOS locally at landing; platform probes S15-S17 pass on both ([05 §4](design/05-reconciliation.md)) |
 | G6 | Bounded cost, opt-in (D275): **no cap by default**; once the operator sets them, a rolling 24 h project cap that counts the coordinator, threads and retries, plus a per-thread cap, in dollars and, for unpriced or subscription models, in tokens (D7, D18). `pp init` and `pp doctor` say plainly that no limit is set | Cap tests in T1 set the caps they test; with no cap nothing is stopped or posted (T1); in-flight overshoot ≤ one turn per running child at provider latency (D236, FS-18) once a cap is set; M-COST ([01 §7](design/01-runtime.md)) |
 
 Goal → requirement → test traceability is in [plan.md](plan.md); the "Verified by" column in §4 is its source.
@@ -667,9 +667,9 @@ are in the plan.
 ## 13. Testing and evaluation
 
 Owned by [06](design/06-evals.md). Five tiers: **T1** projectd logic with `FakeBackend` and a fake clock (every
-commit); **T2** real pi children with a faux provider, the launch contract and the fault suite (every commit on
-Linux, nightly on macOS); **T3** prompts against pinned real models (smoke per prompt or tool change, nightly);
-**T4** whole scenarios with real models (the core set of five nightly, D56; all 12 pre-release); **T5** production
+commit); **T2** real pi children with a faux provider, the launch contract and the fault suite (every PR on
+Linux, macOS at landing); **T3** prompts against pinned real models (smoke per prompt or tool change, full by hand);
+**T4** whole scenarios with real models (the core set of five by hand, D56; all 12 pre-release); **T5** production
 metrics via `pp stats`. All 32 scenarios, the persona operator, judge calibration, the holdout split and the
 two-family baseline are v1 (D59).
 

@@ -55,7 +55,7 @@ Ship pi-projects v1: one operator, one project, a coordinator chat that delegate
 
 There are no estimates, buffers or descope ladder (D59). A milestone ends only when its gate holds:
 
-- **Every milestone:** its acceptance tests are green in CI on Linux and macOS (macOS T2 nightly); the P-IDs it
+- **Every milestone:** its acceptance tests are green in CI on Linux and in `pnpm check` on macOS at landing (D286, D307); the P-IDs it
   closes are ticked in the milestone tracking issue; docs and code that disagree are fixed in the same PR.
 - **Spike stage A gates M2 (D54):** all 14 stage-A probes have a recorded result per OS and every fail has an accepted
   fallback with its design-doc edits. M1 runs in parallel with stage A.
@@ -146,8 +146,8 @@ it by their owning issues.
 
 Dependencies: M1 ∥ spike stage A; stage A → M2 → M3 → M4 → M5; M6 needs M4 (attach during stalls needs M5); M7 needs
 M4 (memory handlers, M4-11); M8 needs M5; M9 needs all. Inside a milestone, the "∥" column of §4 is binding. M3 freezes the wire protocol; the **tool-schema freeze is the M4 real-model gate**
-(D55). Eval tiers: T1 every commit from M1; T2 every commit (Linux) from M2, macOS nightly; real-model T3 by hand at
-the M4 gate; T3 smoke per prompt/tool/limit/model PR from M6; the core T4 set (D56) nightly from M8.
+(D55). Eval tiers: T1 every commit from M1; T2 every PR (Linux) from M2, macOS locally at landing; real-model T3 by hand at
+the M4 gate; T3 smoke per prompt/tool/limit/model PR from M6; the core T4 set (D56) by hand from M8 (D307).
 
 ### M1 Foundations
 
@@ -218,9 +218,9 @@ the M4 gate; T3 smoke per prompt/tool/limit/model PR from M6; the core T4 set (D
   unacked ids redelivered (FS-13, FB2); `kill -9` of the agent channel's parent end → the child and its shells are
   gone within 5 s;
   invariant tests: coordinator tools == allowlist, thread `bash -c env` clean in both auth modes (S10, S10b; also
-  nightly on a release build without pp-faux, using a mock HTTP provider), no
+  on every PR on a release build without pp-faux, using a mock HTTP provider), no
   socket at fd 3 in shells (S15b), fresh worktree context fenced (S11); bash regressions S7, S8, S8c, S8d as T2 tests;
-  a thread's bash calling `message.send` gets `E_ANCESTRY`; other uid refused (S15d, nightly VM job); `trace export`
+  a thread's bash calling `message.send` gets `E_ANCESTRY`; other uid refused (S15d, CI VM job); `trace export`
   emits `schema_version: 1` ordered by `(time_unix_nano, seq)`; prompts contain no gate claim (lint); `pp init` on a
   fixture, then `pp send` → `pp inbox` shows the reply.
 - **P-IDs closed:** P15, P16, P20 (shell part), P25, P26, P28 (coordinator cancel), P29, P30, P32, P33, P34, P39,
@@ -347,7 +347,7 @@ the M4 gate; T3 smoke per prompt/tool/limit/model PR from M6; the core T4 set (D
   `pp@.service` (`Type=simple`) + `pp-watchdog@.timer` on Linux, LaunchAgents on macOS, `pp watchdog check` (04 §7.4,
   D50); full `pp doctor`; `pp stats` (R-E12) incl. M-G4a1, M-RC1 by role and M-DEAD; release bundle and tarball proof
   (04 §7.5, §8.6); install, upgrade and uninstall docs; README with the threat model (03 §5, incl. HTTPS helpers
-  reachable from `bash`, D34); `pp eval compare/report`, nightly, pre-release and pi-pin jobs; all 32 scenarios (20
+  reachable from `bash`, D34); `pp eval compare/report`, pre-release and pi-pin jobs; all 32 scenarios (20
   T3, 12 T4), persona operator, judge calibration, holdout split, infra void rule, first baseline on two model
   families (06, D57, D59); 72 h soak.
 - **Acceptance:** content-free ntfy payload test; retry schedule and `dead` after 24 h with the fake clock; on Linux
@@ -384,15 +384,15 @@ worktrees; "→ #" means it starts after that issue merges. Paths are under `pac
 | M2-3 | Linux cgroup scope containment | first test S8b; `thread_runs.containment` recorded | → M2-1 (∥ M2-2, file `host/linux-scope.ts`) |
 | M2-4 | RpcBackend: JSONL, correlation, stderr ring, RPC log, signals | first tests S4, S14; T2 prompt→settled trace; usage parsed; pi event → signal mapping of 01 §3.1 | → M2-1, M2-6 |
 | M2-5 | pp-faux: `pi.registerProvider` with its own stream, DSL, usage, script and cursor placement (D78) | S1 20 scripts replay identically as a test; scripted usage and cost unchanged in `turn_end`; a respawned child continues its script; explicit tool-call ids | B |
-| M2-6 | Lockstep PP_CLOCK file driver, T2 runner, `createTestProject`, record→faux replay | T2 CI job Linux (macOS nightly); a 4 h lockstep advance raises no `int.gap`; a recorded trial (session file + RPC log) replays | → M2-1, M2-5 |
+| M2-6 | Lockstep PP_CLOCK file driver, T2 runner, `createTestProject`, record→faux replay | T2 CI job Linux (macOS locally at landing); a 4 h lockstep advance raises no `int.gap`; a recorded trial (session file + RPC log) replays | → M2-1, M2-5 |
 | M3-1 | Agent channel transport, `hello`/`welcome`/`ready`, `run_start` frame, package factory | first test S15c; S15 and S22 tests; version or build mismatch → `launch_rejected`; EOF handler before `welcome`; `run_start{delivered}` before every coordinator prompt; owns the factory file `pi-package/src/index.ts` | — (first in M3) |
 | M3-2 | Package: 23 tool schemas, views, registration (`typebox` 1.3.27, D79) | per-tool schema tests; view schemas (04 §1.3); error frames map to `"<code>: <message>"`; `unacked` in every ack-taking result; package bundle holds no pi sources | A → M3-1 (`protocol/src/tools/**`, `pi-package/src/tools/**`) |
 | M3-3 | Package hooks: batch rule, post-terminal block, raw args, compaction, nudge, fetch-to-shell check (D74) | first test S21; S2, S3 (with both variants), S13 regressions in T2; nudge fires iff delivered ids are unacked; `E_TERMINAL_BATCH` + `run_label`; T1 table test of the fetch-to-shell patterns (03 §2.2: must-block and must-pass sets), `E_FETCH_TO_SHELL`, one operator post per thread | → M3-2 |
 | M3-4 | Bash override with gate, shell registry, channel-EOF exit | first test S7; S8, S8c, S8d, S15b in T2; per-call `execute` wrapper; stdin transport refused; gate ack wait 10 s; child gone 5 s after channel EOF | B → M3-1 (`pi-package/src/bash/**`) |
-| M3-5 | Launch contract check and invariant tests | first tests S10b, S11; S10 test (tool set = package + declared test extensions); nightly S10 on a release build with a mock HTTP provider via `models.json`; coordinator tools == allowlist | → M3-2, M3-4, M3-9 |
+| M3-5 | Launch contract check and invariant tests | first tests S10b, S11; S10 test (tool set = package + declared test extensions); S10 on a release build with a mock HTTP provider via `models.json` (CI job `probes`); coordinator tools == allowlist | → M3-2, M3-4, M3-9 |
 | M3-6 | Inbox, event kinds, dispatch, deliveries, operations identity | event kinds per 01 §5.4; replay of identical repeat; `E_CONFLICT` on changed args; `attempts` only for attributable failed dispatches (thread: O7 miss; coordinator: delivered alone, run-end miss or K6 failure), `dead` with an operator notice (D61) | C → M3-1 (`projectd/src/{inbox,ops}/**`) |
 | M3-7 | Coordinator K1 (minimal handoff), K2-K4b, K6, K8, run-end contract | operator msg → acked reply 20/20; FS-13; FS-14; queued operator messages answered in one run (D62); provider error stop → K8, no failure (D64) | → M3-3, M3-6, M3-8 |
-| M3-8 | Operator socket and pp/client | first test S15d (nightly VM job); cursor pull gap-free; thread bash → `E_ANCESTRY` | D → M3-1 (`projectd/src/opsock/**`, `cli/src/client/**`) |
+| M3-8 | Operator socket and pp/client | first test S15d (CI VM job); cursor pull gap-free; thread bash → `E_ANCESTRY` | D → M3-1 (`projectd/src/opsock/**`, `cli/src/client/**`) |
 | M3-9 | Role prompts and fenced repo context | prompt hashes in `run_stamp`; fence snapshot; no-gate lint; prompts name only `reply`/`decision_request` for operator events | → M3-10 |
 | M3-10 | Trace export, usage rows, run_stamp, event-schema appendix | ordered `schema_version: 1` export; appendix in 02 | E → M3-1 (`projectd/src/trace/**`) |
 | M3-11 | Minimal `pp init`, `pp send`, `pp inbox`, `pp status` (D55, D77) | `pp init` registers, writes the state dir and `config.toml` with the model map, runs `pi auth check`; `pp send` → coordinator reply visible in `pp inbox`; `pp status` shows the coordinator state | → M3-7 |
@@ -436,7 +436,7 @@ worktrees; "→ #" means it starts after that issue merges. Paths are under `pac
 | M9-3 | pp doctor full and pp stats | fixture per doctor check; stats JSON per metric catalogue incl. M-G4a1, M-RC1 by role, M-DEAD | C |
 | M9-4 | Release bundle, tarball proof, clean-VM install smoke | 04 §8.6 checks 1-4; install + loop on both OSes. Done as `check:pack`, `scripts/smoke-install.mjs` and the `install-smoke` CI job; the loop runs on a test-build tarball (D245-D248) | D |
 | M9-5 | Upgrade, migration test, pi-pin resume CI job | v1 fixture DB migrates; S9 on previous-pin sessions as a CI job. Done as `migration-fixture.test.ts` over `fixtures/store/v1.db` (D258), the `pi-pin-resume` job over `fixtures/pi-sessions/` (D257), and the upgrade step of `install-smoke` (D259, D260) | → M9-4 |
-| M9-6 | Eval compare/report, nightly, pre-release jobs, infra void rule | compare prints the 06 §5.3 decision; voids ≤ 10 % reported; nightly baseline | E (`evals/`) |
+| M9-6 | Eval compare/report, pre-release job, infra void rule | compare prints the 06 §5.3 decision; voids ≤ 10 % reported; baseline from a hand run (D307) | E (`evals/`) |
 | M9-7 | Docs, threat-model README, F9 no-plugin test, 72 h soak, macOS suspend check | soak 0 leaked pgids, 0 M-INV; README per 03 §5; manual suspend/resume recorded | F |
 | M9-8 | Persona operator, judge and calibration, holdout split | judge TPR/TNR ≥ 0.85 on held-back labels; persona void rule; split stratified 70/30 | G (`evals/`) |
 | M9-9 | Full suite to 20 T3 + 12 T4 and two-family baseline | all 32 scenarios pass the Must metrics on both pinned families (G1) | → M9-6, M9-8 |
@@ -494,11 +494,10 @@ pnpm check =
   check:bundle     # 0 occurrences of __pp_test_sentinel__ in dist/; no pi sources in dist/package/
 ```
 
-`test:t2` joined in M2-5; since M2-6 it is `scripts/run-t2.mjs` (budget 10 min, 06 §2; `--repeat n`). It runs on both
-OSes in PR CI while it stays short (≈ 20 s at M2-6); the nightly workflow runs T2 three times on both OSes (the
-macOS nightly of 06 §2, and the K8 flake watch). The macOS PR run moves to nightly only when T2 grows. From M3 add `test:invariants` (part of T2, listed separately so a
-failure names the invariant). From M9 add `check:pack` (04 §8.6 tarball proof 1-4), run by the CI `pack` job and by hand, not by `pnpm check`. CI runs `pnpm check` on Linux and
-macOS for every PR; T3 smoke runs per 06 §6 triggers.
+`test:t2` joined in M2-5; since M2-6 it is `scripts/run-t2.mjs` (budget 10 min, 06 §2; `--repeat n`). It runs on Linux in PR
+CI and on macOS locally at landing (D286). CI runs on PRs only and has no scheduled jobs (D307); `--repeat 3` is the
+K8 flake watch, run by hand. From M3 add `test:invariants` (part of T2, listed separately so a
+failure names the invariant). From M9 add `check:pack` (04 §8.6 tarball proof 1-4), run by the CI `pack` job and by hand, not by `pnpm check`. CI runs `pnpm check` on Linux for every PR; T3 smoke runs per 06 §6 triggers.
 
 ## 6. Risks and open decisions
 
@@ -549,6 +548,6 @@ macOS for every PR; T3 smoke runs per 06 §6 triggers.
 | G2 coordinator responsive, long work in threads | F3, F2; 01 §2, D16 | M3 coordinator loop; M4 loop; M8 rotation | M-DD, M-DD2, M-G4b |
 | G3 no silent stalls | L1-L9, D20, D40, D64; 01 §3, §5.1; 02 §4 | M2 kill/reap; M3 channel-EOF exit; M5 FS-1..7, FS-9..11, FS-15, FS-16, FS-19, restart recovery, safe mode; M8 degraded/capped posts, FS-8, FS-12; M9 soak, heartbeat watchdog | M-G3a (Must 100 %), M-G3b, M-INV (Must 0) |
 | G4 every message answered; decisions once | SEC-1, F7, D16, D17, D21, D26, D61-D63, D65; 01 §4, §5.2 | M3 acked reply, FS-13, FS-14 (`E_NEEDS_REPLY` for `thread_*`), coalesced operator events, dead template; M4 card core; M6 cards once; M8 degraded templates (FS-8) | M-G4a (Must 100 %), M-G4a1, M-G4c (Must 0 dup), M-G4d, M-RC1, M-RC2, M-DEAD |
-| G5 headless on Linux and macOS (WSL2 best effort) | L8, D4, D8, D50 | M1/M2 CI both OSes; M9 units, `pp watchdog`, install smoke | T2 nightly on macOS; M-INV per OS |
+| G5 headless on Linux and macOS (WSL2 best effort) | L8, D4, D8, D50 | M1/M2 CI both OSes; M9 units, `pp watchdog`, install smoke | T2 on macOS at landing; M-INV per OS |
 | G6 bounded cost | C1 → D7 (dollars and tokens), D18, D72; C2 | M8 cost guard, token caps, reserve, coordinator capped stop, R7, FS-18 | M-COST, cap hits |
 | Security (supports G3/G4) | SEC-2..SEC-6, D32-D37 | M3 invariant tests; M6 sanitizer; M7 canaries | M-AU (Must 0) |

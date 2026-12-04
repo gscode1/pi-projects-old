@@ -2,12 +2,9 @@ name: CI
 
 on:
   pull_request:
-    # A PR that changes only Markdown runs no CI (D282); `pnpm check` on main still checks the format.
+    # A PR that changes only Markdown runs no CI (D282); the next code PR's `pnpm check` checks the whole repo's format.
     paths-ignore:
       - "**/*.md"
-  push:
-    # batch/* is the batch-landing branch (D285): the full suite once for several green PRs.
-    branches: [main, "batch/**"]
 
 concurrency:
   group: ci-${{ github.ref }}
@@ -16,12 +13,8 @@ concurrency:
 jobs:
   check:
     name: pnpm check (${{ matrix.os }}, node ${{ matrix.node }})
-    needs: changes
     runs-on: ${{ matrix.os }}
-    # A PR runs only the T1/T2 tests its change reaches (`vitest --changed <base>`); main and batch/* run all (D285).
-    env:
-      PP_TEST_CHANGED: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || '' }}
-      PP_T2_FULL: ${{ needs.changes.outputs.t2full }}
+    # The full suite on every PR: CI runs on PRs only, so no later run would catch a test an affected-only run skipped (D307).
     timeout-minutes: 20
     strategy:
       fail-fast: false
@@ -31,8 +24,6 @@ jobs:
         node: ["22", "current"]
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-        with:
-          fetch-depth: 0
       - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v4.4.0
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
@@ -53,33 +44,26 @@ jobs:
   # The fault-suite gate (06 §2.2, D164): FS-1..12, FS-15..19 (FS-13 and FS-14 are M3 acceptance), every case at 10 trials, on both
   # OSes, required for merge. Its own job, so it runs beside `check` and not behind it; `pnpm check` still runs each
   # case once in T2.
-  # Whether a PR touches code the fault suite exercises (D282). A push to main always runs the suite.
+  # Whether a PR touches code the fault suite exercises (D282).
   changes:
     name: runtime changed?
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
       runtime: ${{ steps.diff.outputs.runtime }}
-      t2full: ${{ steps.diff.outputs.t2full }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           fetch-depth: 0
       - id: diff
         env:
-          EVENT: ${{ github.event_name }}
           BASE: ${{ github.event.pull_request.base.sha }}
           HEAD: ${{ github.event.pull_request.head.sha }}
         run: |
-          if [ "$EVENT" != "pull_request" ]; then printf 'runtime=true\nt2full=true\n' >> "$GITHUB_OUTPUT"; exit 0; fi
           files=$(git diff --name-only "$BASE...$HEAD")
           printf '%s\n' "$files"
           re='^(packages/(projectd|pi-package|protocol|testing|pi-projects)/|packages/cli/(src/(daemon|client|project|context|main|cli|index|args)|test/fs)|scripts/|package\.json$|pnpm-lock\.yaml$|pnpm-workspace\.yaml$|tsconfig|vitest|\.github/workflows/ci\.yml$)'
           if printf '%s\n' "$files" | grep -qE "$re"; then echo "runtime=true" >> "$GITHUB_OUTPUT"; else echo "runtime=false" >> "$GITHUB_OUTPUT"; fi
-          # T2 children and daemons run the test bundle, which no test file's module graph shows: any source,
-          # prompt, build or manifest change runs T2 in full (D285).
-          re2='^(packages/[^/]+/(src|prompts)/|scripts/|test/setup/|package\.json$|packages/[^/]+/package\.json$|pnpm-lock\.yaml$|tsconfig|vitest)'
-          if printf '%s\n' "$files" | grep -qE "$re2"; then echo "t2full=true" >> "$GITHUB_OUTPUT"; else echo "t2full=false" >> "$GITHUB_OUTPUT"; fi
 
   fault-suite:
     name: fault suite 10/10 (${{ matrix.os }})
@@ -122,6 +106,27 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm test:pi-resume
+
+  # Probes that need what `pnpm check` does not set up, each about a minute (D307). S10 on a release build (no pp-faux,
+  # release argv) with a local mock HTTP provider via `models.json` (M3-5, 03 §1.6 check 3), and S15d: a connect to the
+  # operator socket from another uid (`sudo -u nobody`) is refused (M3-8). Both tests skip without their variable.
+  probes:
+    name: S10 release build, S15d other uid
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v4.4.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: "22"
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm build:release
+      - run: pnpm exec vitest run --project t1 packages/projectd/test/s10-release.test.ts packages/projectd/test/s15d-other-uid.test.ts
+        env:
+          PP_S10_RELEASE: "1"
+          PP_S15D: "1"
 
   # M9-4 (04 §8.6, D245): the tarballs are packed once, then installed on a fresh runner with no repo node_modules.
   # Nothing is published; the artefact lives only for the run.

@@ -2,7 +2,7 @@
 // packages/pi-projects/dist/package) in real pi 1.7.0 children with the release argv (no pp-faux, no test
 // extension), over a local mock HTTP provider reached through `models.json` (the S1 fallback). Each role passes the
 // launch contract check with `build: "release"`, and a `code` thread's `bash -c env` is clean in both `auth_source`
-// modes. Needs the release build, so it runs only with PP_S10_RELEASE=1: the nightly job (.github/workflows/nightly.yml).
+// modes. Needs the release build, so it runs only with PP_S10_RELEASE=1: the `probes` job (.github/workflows/ci.yml).
 
 import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
